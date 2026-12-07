@@ -47,7 +47,7 @@ Install version 1.3.0 from the GitHub tag. The CocoaPods specification declares 
 pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v1.3.0'
 ```
 
-CocoaPods Trunk is read-only and lists JHChart up to version 1.2.3. [CocoaPods announcement](https://blog.cocoapods.org/CocoaPods-Specs-Repo/)
+CocoaPods Trunk lists JHChart up to version 1.2.3. Use the GitHub tag above to install 1.3.0.
 
 You can also add the `JHChartDemo/JHChart` folder to your project, or use a local checkout:
 
