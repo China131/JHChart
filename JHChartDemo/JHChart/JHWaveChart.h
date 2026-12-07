@@ -24,11 +24,10 @@ typedef NS_ENUM(NSInteger,JHWaveChartType){
 @property (nonatomic, strong) NSArray * xLineDataArr;
 
 
-/*         值数据数组          */
+/** Y 轴采样值，支持 NSNumber 和数字字符串，NSNull 表示缺失。 */
 @property (nonatomic, strong) NSArray * valueDataArr;
 
 
-@property (nonatomic, strong) UIColor * xAndYLineColor;
 -(instancetype)initWithFrame:(CGRect)frame andType:(JHWaveChartType)waveChartType;
 
 

@@ -19,7 +19,7 @@
 
 @property (nonatomic , strong)NSIndexPath * index;//为兼容老版本所留
 @property (nonatomic , strong)JHIndexPath * indexPath;
-@property (nonatomic , assign)id<JHColumnItemActionDelegate> delegate;
+@property (nonatomic , weak)id<JHColumnItemActionDelegate> delegate;
 -(instancetype)initWithFrame:(CGRect)frame
                    perHeight:(CGFloat)perHeight
                   valueArray:(id)values

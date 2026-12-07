@@ -10,47 +10,20 @@
 
 @implementation JHPieForeBGView
 
--(void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event{
-    
-//    [self touchesBegan:touches withEvent:event];
+/// 透明方形覆盖层只接收饼图圆周内的触摸。
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    CGFloat dx = point.x - CGRectGetMidX(self.bounds);
+    CGFloat dy = point.y - CGRectGetMidY(self.bounds);
+    return hypot(dx, dy) <= CGRectGetWidth(self.bounds) / 2;
 }
 
-
--(void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event{
-    
-    UITouch *touch = [touches anyObject];
-    
-    CGPoint p = [touch locationInView:self];
-    
-    
-    
-    if ((p.x-self.frame.size.width/2)*(p.x-self.frame.size.width/2) + (p.y-self.frame.size.height/2)*(p.y-self.frame.size.height/2) >self.frame.size.height*self.frame.size.height) {
-        return;
-    }
-    
-    
-    /* 计算角度并block回调 */
-    CGFloat aLen2 = (p.x - self.frame.size.width/2)*(p.x - self.frame.size.width/2) + (p.y - self.frame.size.width/2)*(p.y - self.frame.size.width/2);
-    CGFloat aLen = sqrt(aLen2);
-    
-    CGFloat cLen2 =self.frame.size.width/2 * self.frame.size.width/2;
-    CGFloat cLen = self.frame.size.width/2;
-    
-    CGFloat bLen2 = (p.x - self.frame.size.width)*(p.x - self.frame.size.width) + (p.y - self.frame.size.width/2)*(p.y - self.frame.size.width/2);
-
-    
-    CGFloat angle = acos((aLen2 + cLen2 -bLen2)/2/aLen/cLen);
-    
-    if (p.y<self.frame.size.height/2) {
-        angle = M_PI*2 -angle;
-        
-    }
-    if (self.select) {
-        self.select(angle,p);
-    }
-    
+/// 使用极角判断扇区，忽略没有唯一方向的圆心。
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CGPoint point = [touches.anyObject locationInView:self];
+    CGFloat dx = point.x - CGRectGetMidX(self.bounds);
+    CGFloat dy = point.y - CGRectGetMidY(self.bounds);
+    if (![self pointInside:point withEvent:event] || (dx == 0 && dy == 0)) return;
+    CGFloat angle = atan2(dy, dx);
+    if (self.select) self.select(angle < 0 ? angle + 2 * M_PI : angle, point);
 }
-
-
-
 @end

@@ -14,15 +14,25 @@
 @end
 @implementation JHChart
 
--(instancetype)initWithFrame:(CGRect)frame{
-    if (self = [super initWithFrame:frame]) {
-        _xDescTextFontSize = _yDescTextFontSize = 8.0;
-        self.xAndYLineColor = [UIColor darkGrayColor];
-        self.contentInsets = UIEdgeInsetsMake(10, 20, 10, 10);
-        self.chartOrigin = P_M(self.contentInsets.left, CGRectGetHeight(self.frame) - self.contentInsets.bottom);
-        self.animationDuration = 2.0;
-    }
+/// 为程序创建的图表设置共同的绘图默认值。
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) [self configureChartDefaults];
     return self;
+}
+
+/// 解档后的图表同样具备字体、颜色与边距。
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super initWithCoder:coder])) [self configureChartDefaults];
+    return self;
+}
+
+/// 两种初始化入口共用的绘图配置。
+- (void)configureChartDefaults {
+    _xDescTextFontSize = _yDescTextFontSize = 8;
+    _xAndYLineColor = UIColor.darkGrayColor;
+    _contentInsets = UIEdgeInsetsMake(10, 20, 10, 10);
+    _chartOrigin = CGPointMake(_contentInsets.left, CGRectGetHeight(self.bounds) - _contentInsets.bottom);
+    _animationDuration = 2;
 }
 
 -(void)showAnimation{
@@ -49,6 +59,8 @@
 - (void)drawLineWithContext:(CGContextRef )context andStarPoint:(CGPoint )start andEndPoint:(CGPoint)end andIsDottedLine:(BOOL)isDotted andColor:(UIColor *)color{
     
     
+    CGContextSaveGState(context);
+    CGContextSetLineDash(context, 0, NULL, 0);
     //    移动到点
     CGContextMoveToPoint(context, start.x, start.y);
     //    连接到
@@ -68,6 +80,7 @@
     CGContextMoveToPoint(context, end.x, end.y);
     
     CGContextDrawPath(context, kCGPathFillStroke);
+    CGContextRestoreGState(context);
 }
 
 

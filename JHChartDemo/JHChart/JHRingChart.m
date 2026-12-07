@@ -10,159 +10,174 @@
 #define k_COLOR_STOCK @[[UIColor colorWithRed:1.000 green:0.783 blue:0.371 alpha:1.000], [UIColor colorWithRed:1.000 green:0.562 blue:0.968 alpha:1.000],[UIColor colorWithRed:0.313 green:1.000 blue:0.983 alpha:1.000],[UIColor colorWithRed:0.560 green:1.000 blue:0.276 alpha:1.000],[UIColor colorWithRed:0.239 green:0.651 blue:0.170 alpha:1.000]]
 
 @interface JHRingChart ()
-
-//环图间隔 单位为π
-@property (nonatomic,assign)CGFloat itemsSpace;
-
-//数值和
-@property (nonatomic,assign) CGFloat totolCount;
-
-@property (nonatomic,assign) CGFloat redius;
-
+@property (nonatomic) CGFloat itemsSpace;
+@property (nonatomic) double total;
+@property (nonatomic) CGFloat radius;
+@property (nonatomic) CGRect renderedBounds;
+@property (nonatomic) BOOL customOrigin;
+@property (nonatomic, copy) NSArray<NSNumber *> *renderedValues;
+@property (nonatomic, copy) NSArray<UIColor *> *renderedColors;
+@property (nonatomic, strong) CALayer *segmentsLayer;
 @end
-
 
 @implementation JHRingChart
 
-
-
--(instancetype)initWithFrame:(CGRect)frame {
-    
-    if (self = [super initWithFrame:frame]) {
-        self.chartOrigin = CGPointMake(CGRectGetWidth(self.frame) / 2, CGRectGetHeight(self.frame)/2);
-        _redius = (CGRectGetHeight(self.frame) -60*k_Width_Scale)/4;
-        _ringWidth = 40;
-    }
+/// 设定程序创建时的环宽和初始中心。
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) [self configureRingDefaults];
     return self;
 }
 
-
-
--(void)setValueDataArr:(NSArray *)valueDataArr{
-    
-    
-    _valueDataArr = valueDataArr;
-    
-    [self configBaseData];
-    
+/// 归档加载时也设置环宽和中心。
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super initWithCoder:coder])) [self configureRingDefaults];
+    return self;
 }
 
-- (void)configBaseData{
-    
-    _totolCount = 0;
-    _itemsSpace =  (M_PI * 2.0 * 10 / 360)/_valueDataArr.count ;
-    for (id obj in _valueDataArr) {
-        
-        _totolCount += [obj floatValue];
-        
-    }
-
+/// 使用 bounds 而非 frame 的坐标定位环图。
+- (void)configureRingDefaults {
+    _ringWidth = 40;
+    [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
 }
 
+/// 保留调用方显式指定的环中心，默认中心随容器变化。
+- (void)setChartOrigin:(CGPoint)chartOrigin {
+    [super setChartOrigin:chartOrigin];
+    _customOrigin = YES;
+}
 
+/// 移除上一轮渲染的环和标注。
+- (void)clear {
+    [_segmentsLayer removeFromSuperlayer];
+    _segmentsLayer = nil;
+    _renderedValues = nil;
+    _renderedColors = nil;
+    _total = 0;
+    [self setNeedsDisplay];
+}
 
-//开始动画
-- (void)showAnimation{
-    
-    /*        动画开始前，应当移除之前的layer         */
-    for (CALayer *layer in self.layer.sublayers) {
-        [layer removeFromSuperlayer];
+/// 绘图和标注共用本轮颜色。
+- (UIColor *)colorForSegment:(NSUInteger)index {
+    return index < _renderedColors.count ? _renderedColors[index] : k_COLOR_STOCK[index % k_COLOR_STOCK.count];
+}
+
+/// 从本轮总量换算扇段的弧度。
+- (CGFloat)angleForValue:(double)value {
+    return value / _total * (2 * M_PI - _itemsSpace * _renderedValues.count);
+}
+
+/// 更新扇段和标注所用的同一份数据快照。
+- (void)showAnimation {
+    NSMutableArray<NSNumber *> *values = [NSMutableArray array];
+    double total = 0;
+    for (id value in _valueDataArr) {
+        double number = [value doubleValue];
+        number = isfinite(number) ? MAX(number, 0) : 0;
+        total += number;
+        [values addObject:@(number)];
     }
-    
-    
-    CGFloat lastBegin = -M_PI/2;
-    
-    CGFloat totloL = 0;
-    NSInteger  i = 0;
-    for (id obj in _valueDataArr) {
-        
-        CAShapeLayer *layer = [CAShapeLayer layer] ;
+    if (total <= 0 || !isfinite(total)) {
+        [self clear];
+        return;
+    }
+    _renderedValues = [values copy];
+    _renderedColors = [_fillColorArray copy];
+    _total = total;
+    _itemsSpace = M_PI / 18 / values.count;
+    [self rebuildSegmentsWithAnimation:self.animationDuration > 0];
+}
 
-        UIBezierPath *path = [UIBezierPath bezierPath];
-        
-        layer.fillColor = [UIColor clearColor].CGColor;
-        
-        if (i<_fillColorArray.count) {
-            layer.strokeColor =[_fillColorArray[i] CGColor];
-        }else{
-             layer.strokeColor =[k_COLOR_STOCK[i%k_COLOR_STOCK.count] CGColor];
+/// Auto Layout 确定或改变尺寸时，用已显示的数据重新排版。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_renderedValues.count && !CGRectEqualToRect(self.bounds, _renderedBounds)) {
+        [self rebuildSegmentsWithAnimation:NO];
+    }
+}
+
+/// 从已显示的数据生成扇段，标注也沿用这里计算的几何范围。
+- (void)rebuildSegmentsWithAnimation:(BOOL)animated {
+    [_segmentsLayer removeFromSuperlayer];
+    _segmentsLayer = nil;
+    _renderedBounds = self.bounds;
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    if (!_customOrigin) [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
+    _radius = MAX(0, MIN(width, height - 60 * k_Width_Scale) / 4);
+    [self setNeedsDisplay];
+    if (_radius <= 0) return;
+
+    _segmentsLayer = [CALayer layer];
+    [self.layer addSublayer:_segmentsLayer];
+    CGFloat start = -M_PI_2;
+    for (NSUInteger i = 0; i < _renderedValues.count; i++) {
+        CGFloat angle = [self angleForValue:_renderedValues[i].doubleValue];
+        if (angle > 0) {
+            CAShapeLayer *segment = [CAShapeLayer layer];
+            segment.path = [UIBezierPath bezierPathWithArcCenter:self.chartOrigin radius:_radius
+                                startAngle:start endAngle:start + angle clockwise:YES].CGPath;
+            segment.fillColor = UIColor.clearColor.CGColor;
+            segment.strokeColor = [self colorForSegment:i].CGColor;
+            segment.lineWidth = _ringWidth;
+            [_segmentsLayer addSublayer:segment];
+            if (animated) {
+                CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
+                animation.fromValue = @0;
+                animation.toValue = @1;
+                animation.duration = 0.5;
+                [segment addAnimation:animation forKey:@"strokeEnd"];
+            }
         }
-        CGFloat cuttentpace = [obj floatValue] / _totolCount * (M_PI * 2 - _itemsSpace * _valueDataArr.count);
-        totloL += [obj floatValue] / _totolCount;
-
-        [path addArcWithCenter:self.chartOrigin radius:_redius startAngle:lastBegin  endAngle:lastBegin  + cuttentpace clockwise:YES];
-        
-        layer.path = path.CGPath;
-        [self.layer addSublayer:layer];
-        layer.lineWidth = _ringWidth;
-        CABasicAnimation *basic = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
-        basic.fromValue = @(0);
-        basic.toValue = @(1);
-        basic.duration = 0.5;
-        basic.fillMode = kCAFillModeForwards;
-        
-        [layer addAnimation:basic forKey:@"basic"];
-        lastBegin += (cuttentpace+_itemsSpace);
-        i++;
-
+        start += angle + _itemsSpace;
     }
-
 }
 
-
--(void)drawRect:(CGRect)rect{
-    
-    
-    CGContextRef contex = UIGraphicsGetCurrentContext();
-    
-    CGFloat lastBegin = 0;
-    CGFloat longLen = _redius +30*k_Width_Scale;
-    for (NSInteger i = 0; i<_valueDataArr.count; i++) {
-        id obj = _valueDataArr[i];
-        CGFloat currentSpace = [obj floatValue] / _totolCount * (M_PI * 2 - _itemsSpace * _valueDataArr.count);;
-        NSLog(@"%f",currentSpace);
-        CGFloat midSpace = lastBegin + currentSpace / 2;
-        
-        CGPoint begin = CGPointMake(self.chartOrigin.x + sin(midSpace) * _redius, self.chartOrigin.y - cos(midSpace)*_redius);
-        CGPoint endx = CGPointMake(self.chartOrigin.x + sin(midSpace) * longLen, self.chartOrigin.y - cos(midSpace)*longLen);
-        
-        NSLog(@"%@%@",NSStringFromCGPoint(begin),NSStringFromCGPoint(endx));
-        lastBegin += _itemsSpace + currentSpace;
-        
-        UIColor *color;
-        
-        if (_fillColorArray.count<_valueDataArr.count) {
-            color = k_COLOR_STOCK[i%k_COLOR_STOCK.count];
-        }else{
-            color = _fillColorArray[i];
-        }
-        
-        [self drawLineWithContext:contex andStarPoint:begin andEndPoint:endx andIsDottedLine:NO andColor:color];
-        
-        
-        CGPoint secondP = CGPointZero;
-        
-        CGSize size = [[NSString stringWithFormat:@"%.02f%c",[obj floatValue] / _totolCount * 100,'%'] boundingRectWithSize:CGSizeMake(200, 100) options:NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:10*k_Width_Scale]} context:nil].size;
-        
-        if (midSpace<M_PI) {
-            secondP =CGPointMake(endx.x + 20*k_Width_Scale, endx.y);
-          [self drawText:[NSString stringWithFormat:@"%.02f%c",[obj floatValue] / _totolCount * 100,'%'] andContext:contex atPoint:CGPointMake(secondP.x + 3, secondP.y - size.height / 2) WithColor:color andFontSize:10*k_Width_Scale];
-
-        }else{
-             secondP =CGPointMake(endx.x - 20*k_Width_Scale, endx.y);
-            [self drawText:[NSString stringWithFormat:@"%.02f%c",[obj floatValue] / _totolCount * 100,'%'] andContext:contex atPoint:CGPointMake(secondP.x - size.width - 3, secondP.y - size.height/2) WithColor:color andFontSize:10*k_Width_Scale];
-        }
-          [self drawLineWithContext:contex andStarPoint:endx andEndPoint:secondP andIsDottedLine:NO andColor:color];
-        [self drawPointWithRedius:3*k_Width_Scale andColor:color andPoint:secondP andContext:contex];
-       
+/// 分两列放置标注。空间不足时均匀选取可显示的标注，扇段仍完整绘制。
+- (void)drawLabelsForIndices:(NSArray<NSNumber *> *)indices angles:(NSArray<NSNumber *> *)angles
+                       right:(BOOL)right context:(CGContextRef)context {
+    CGFloat fontSize = MAX(1, 10 * k_Width_Scale);
+    CGFloat spacing = ceil([UIFont systemFontOfSize:fontSize].lineHeight) + 2;
+    CGFloat height = CGRectGetHeight(self.bounds);
+    NSUInteger count = MIN(indices.count, (NSUInteger)floor(height / spacing));
+    CGFloat lastY = -spacing / 2;
+    CGFloat length = _radius + 30 * k_Width_Scale;
+    for (NSUInteger n = 0; n < count; n++) {
+        NSUInteger rank = count > 1 ? n * (indices.count - 1) / (count - 1) : 0;
+        NSUInteger i = indices[right ? rank : indices.count - 1 - rank].unsignedIntegerValue;
+        CGFloat angle = angles[i].doubleValue;
+        CGPoint begin = CGPointMake(self.chartOrigin.x + sin(angle) * _radius, self.chartOrigin.y - cos(angle) * _radius);
+        CGFloat y = self.chartOrigin.y - cos(angle) * length;
+        y = MAX(lastY + spacing, MIN(y, height - spacing / 2 - (count - 1 - n) * spacing));
+        lastY = y;
+        NSString *text = [NSString stringWithFormat:@"%.02f%%", _renderedValues[i].doubleValue / _total * 100];
+        CGSize size = [text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]}];
+        CGFloat x = self.chartOrigin.x + sin(angle) * length;
+        CGFloat tipX = right ? MIN(x + 20 * k_Width_Scale, CGRectGetWidth(self.bounds) - size.width - 3)
+                             : MAX(x - 20 * k_Width_Scale, size.width + 3);
+        CGPoint bend = CGPointMake(x, y), tip = CGPointMake(tipX, y);
+        UIColor *color = [self colorForSegment:i];
+        [self drawLineWithContext:context andStarPoint:begin andEndPoint:bend andIsDottedLine:NO andColor:color];
+        [self drawLineWithContext:context andStarPoint:bend andEndPoint:tip andIsDottedLine:NO andColor:color];
+        [self drawPointWithRedius:3 * k_Width_Scale andColor:color andPoint:tip andContext:context];
+        [self drawText:text andContext:context atPoint:CGPointMake(right ? tipX + 3 : tipX - size.width - 3, y - size.height / 2)
+             WithColor:color andFontSize:fontSize];
     }
-    
-    
-    
-    
 }
 
-
-
-
+/// 将同侧的引线按角度排序后统一排版。
+- (void)drawRect:(CGRect)rect {
+    if (!_segmentsLayer) return;
+    NSMutableArray *left = [NSMutableArray array], *right = [NSMutableArray array], *angles = [NSMutableArray array];
+    CGFloat start = 0;
+    for (NSUInteger i = 0; i < _renderedValues.count; i++) {
+        CGFloat angle = [self angleForValue:_renderedValues[i].doubleValue];
+        CGFloat mid = start + angle / 2;
+        [angles addObject:@(mid)];
+        if (angle > 0) [(mid < M_PI ? right : left) addObject:@(i)];
+        start += angle + _itemsSpace;
+    }
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    [self drawLabelsForIndices:left angles:angles right:NO context:context];
+    [self drawLabelsForIndices:right angles:angles right:YES context:context];
+}
 @end

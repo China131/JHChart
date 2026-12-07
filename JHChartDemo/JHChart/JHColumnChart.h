@@ -19,12 +19,14 @@
 
 
 /**
- *  Each histogram of the background color, if you do not set the default value for green. Setup must ensure that the number and type of the data source array are the same, otherwise the default is not set.
+ *  Colors by column within a group. A stacked column accepts an array of segment colors.
+ *  For groups containing one column each, one entry per group colors each group independently.
+ *  Unspecified colors default to green.
  */
 @property (nonatomic, strong) NSArray * columnBGcolorsArr;
 
 /// JHColumnDelegate的代理，用以监听柱状图某一项的点击事件
-@property (nonatomic , assign)id <JHColumnChartDelegate> delegate;
+@property (nonatomic , weak)id <JHColumnChartDelegate> delegate;
 
 /**
  *  Data source array
