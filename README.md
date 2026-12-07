@@ -1,4 +1,4 @@
-# JHChart 1.2.4
+# JHChart 1.2.5
 
 [![CI Status](http://img.shields.io/travis/简豪/JHChart.svg?style=flat)](https://travis-ci.org/简豪/JHChart)
 [![Version](https://img.shields.io/github/v/release/China131/JHChart)](https://github.com/China131/JHChart/releases)
@@ -21,19 +21,33 @@ A simple, feature rich and customizable iOS development chart library.
 [Click here](http://www.jianshu.com/p/299066102982) if you want to see the usage of the Chinese description.
 
 
-## Requirement
-* Xcode 7.0+
-* iOS 8.0+
+## Installation
 
-## Import library
+### Swift Package Manager
 
-Install version 1.2.4 with CocoaPods from its GitHub tag:
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`.
+Select **Up to Next Major Version**, enter `1.2.5`, and add the **JHChart** product to your app target.
+The package supports iOS 12 and later and Mac Catalyst 14 and later. It requires Swift tools 5.5 or later.
 
-```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v1.2.4'
+```swift
+import JHChart
+import UIKit
+
+let chart = JHLineChart(frame: CGRect(x: 0, y: 0, width: 320, height: 220))
+chart.xLineDataArr = ["Mon", "Tue", "Wed"]
+chart.valueArr = [[12, 18, 15]]
+chart.showAnimation()
 ```
 
-CocoaPods Trunk is read-only and lists JHChart up to version 1.2.3. Use the GitHub tag above for releases starting with 1.2.4. [CocoaPods announcement](https://blog.cocoapods.org/CocoaPods-Specs-Repo/)
+### CocoaPods
+
+Install version 1.2.5 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
+
+```ruby
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v1.2.5'
+```
+
+CocoaPods Trunk is read-only and lists JHChart up to version 1.2.3. [CocoaPods announcement](https://blog.cocoapods.org/CocoaPods-Specs-Repo/)
 
 You can also add the `JHChartDemo/JHChart` folder to your project, or use a local checkout:
 
