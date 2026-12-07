@@ -12,6 +12,9 @@
 
 @interface JHRadarChart : JHChart
 
+/// 点击维度名时显示该维度各组数值，默认 NO。
+@property (nonatomic, assign) BOOL showsAxisValuesOnTap;
+
 
 /**
  *  Data Source Arrays

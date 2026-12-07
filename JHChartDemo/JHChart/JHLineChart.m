@@ -65,6 +65,8 @@
     _layerArr = [NSMutableArray array];
     _hasPoint = YES;
     _showYLine = YES;
+    _yGridLinesDashed = YES;
+    _referenceLineColor = UIColor.redColor;
     _showValueLeadingLine = YES;
     _valueFontSize = 8;
     _showPointDescription = YES;
@@ -157,17 +159,26 @@
 }
 
 
+/// 自动刻度单正向轴可以使用非零起点，手动刻度与双轴沿用既有规则。
+- (double)scaleMinimum {
+    return !_customYScale && ![self hasNegativeY] && ![self hasRightAxis] && isfinite(_minimumYValue)
+        ? MAX(0, _minimumYValue) : 0;
+}
+
 /**
  *  更新Y轴的刻度大小
  */
 - (void)updateYScale {
     if (_customYScale) return;
     BOOL signedAxis = [self hasNegativeY];
-    double maximum = 0;
+    double minimum = [self scaleMinimum];
+    double maximum = minimum;
+    double reference = _referenceLineValue.doubleValue;
+    if (_referenceLineValue && isfinite(reference)) maximum = MAX(maximum, signedAxis ? fabs(reference) : reference);
     for (NSArray *series in _valueArr) {
         for (id value in series) {
             double number = [value doubleValue];
-            maximum = MAX(maximum, signedAxis ? fabs(number) : number);
+            if (isfinite(number)) maximum = MAX(maximum, signedAxis ? fabs(number) : number);
         }
     }
     double rounded = ceil(maximum / 5) * 5;
@@ -183,10 +194,16 @@
     } else if (rounded > 5) {
         step = 2;
     }
+    if (_yGridLineCount > 0 || minimum > 0) {
+        count = _yGridLineCount > 0 ? MIN(100, _yGridLineCount) : 5;
+        double required = (maximum - minimum) / count;
+        step = required > 0 && required < 1 ? required : MAX(1, ceil(required));
+    }
     NSMutableArray *upper = [NSMutableArray array];
+    if (minimum > 0) [upper addObject:[@(minimum) stringValue]];
     NSMutableArray *lower = [NSMutableArray array];
     for (NSUInteger i = 1; i <= count; i++) {
-        [upper addObject:[@(step * i) stringValue]];
+        [upper addObject:[@(minimum + step * i) stringValue]];
         if (signedAxis) [lower addObject:[@(-step * i) stringValue]];
     }
     if (signedAxis) {
@@ -257,7 +274,7 @@
 /// 显式零刻度放在原点，正负侧和右轴各自均分可用空间。
 - (CGFloat)spacingForTicks:(NSArray *)ticks {
     if (!ticks.count) return 0;
-    NSUInteger intervals = ticks.count - ([ticks.firstObject doubleValue] == 0 ? 1 : 0);
+    NSUInteger intervals = ticks.count - ([ticks.firstObject doubleValue] == [self scaleMinimum] ? 1 : 0);
     CGFloat length = [self hasNegativeY] ? _yLength / 2 : _yLength;
     return intervals ? MAX(0, length - kXandYSpaceForSuperView) / intervals : 0;
 }
@@ -266,13 +283,15 @@
 - (void)drawYTicks:(NSArray *)ticks right:(BOOL)right descending:(BOOL)descending context:(CGContextRef)context {
     CGFloat x = right ? self.contentInsets.left + _xLength : self.chartOrigin.x;
     CGFloat spacing = [self spacingForTicks:ticks];
-    CGFloat offset = [ticks.firstObject doubleValue] == 0 ? 0 : 1;
+    CGFloat offset = [ticks.firstObject doubleValue] == [self scaleMinimum] ? 0 : 1;
     for (NSUInteger i = 0; i < ticks.count; i++) {
         CGFloat y = self.chartOrigin.y + (descending ? 1 : -1) * (i + offset) * spacing;
         CGPoint point = CGPointMake(x, y);
         if (_showYLevelLine && !right) {
-            [self drawLineWithContext:context andStarPoint:CGPointMake(self.contentInsets.left, y)
-                 andEndPoint:CGPointMake(self.contentInsets.left + _xLength, y) andIsDottedLine:YES andColor:self.xAndYLineColor];
+            if (i + offset > 0) {
+                [self drawLineWithContext:context andStarPoint:CGPointMake(self.contentInsets.left, y)
+                     andEndPoint:CGPointMake(self.contentInsets.left + _xLength, y) andIsDottedLine:_yGridLinesDashed andColor:self.xAndYLineColor];
+            }
         } else {
             [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(x + (right ? -3 : 3), y)
                      andIsDottedLine:NO andColor:self.xAndYLineColor];
@@ -340,13 +359,41 @@
     if ([self hasRightAxis] || [self hasNegativeY]) {
         [self drawYTicks:[self ticksForSide:1] right:[self hasRightAxis] descending:[self hasNegativeY] context:context];
     }
+    [self drawReferenceLineInContext:context];
+    if (_topDescription.length && top > 0) {
+        [self drawText:_topDescription context:context atPoint:CGRectMake(left, 0, MAX(0, _xLength), top)
+             WithColor:_xAndYNumberColor font:[UIFont systemFontOfSize:self.xDescTextFontSize]];
+    }
     if (_isEndAnimation) [self drawPositionLineWithContext:context];
+}
+
+/// 参考线与数据点使用同一个坐标变换，超出显式刻度范围时不绘制。
+- (void)drawReferenceLineInContext:(CGContextRef)context {
+    double value = _referenceLineValue.doubleValue;
+    if (!_referenceLineValue || !isfinite(value) || (value < [self scaleMinimum] && ![self hasNegativeY])) return;
+    BOOL negative = [self hasNegativeY] && value < 0;
+    if (value < 0 && !negative) return;
+    NSArray *ticks = [self ticksForSide:negative ? 1 : 0];
+    if (!ticks.count || fabs(value) > fabs([ticks.lastObject doubleValue])) return;
+    CGFloat y = self.chartOrigin.y - [self heightForValue:value ticks:ticks];
+    CGFloat left = self.contentInsets.left, right = left + _xLength;
+    UIColor *color = _referenceLineColor ?: UIColor.redColor;
+    [self drawLineWithContext:context andStarPoint:CGPointMake(left, y)
+                  andEndPoint:CGPointMake(right, y) andIsDottedLine:YES andColor:color];
+    if (_referenceLineTitle.length) {
+        CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(MAX(0, _xLength), 30)
+                                       textFont:_valueFontSize aimString:_referenceLineTitle];
+        [self drawText:_referenceLineTitle andContext:context atPoint:CGPointMake(right - ceil(size.width), MAX(0, y - size.height - 2))
+             WithColor:color andFontSize:_valueFontSize];
+    }
 }
 
 /// 在相邻刻度间插值，同时支持自定义的非等差刻度。
 - (CGFloat)heightForValue:(double)value ticks:(NSArray *)ticks {
-    double magnitude = fabs(value), previous = 0;
-    NSUInteger first = [ticks.firstObject doubleValue] == 0 ? 1 : 0;
+    double minimum = [self scaleMinimum];
+    double magnitude = minimum > 0 ? MAX(minimum, value) : fabs(value);
+    double previous = minimum;
+    NSUInteger first = [ticks.firstObject doubleValue] == minimum ? 1 : 0;
     CGFloat spacing = [self spacingForTicks:ticks];
     for (NSUInteger i = first; i < ticks.count; i++) {
         double next = fabs([ticks[i] doubleValue]);
