@@ -179,6 +179,24 @@ typedef NS_ENUM(NSInteger,JHLineChartQuadrantType){
  */
 @property (nonatomic,assign) BOOL showYLevelLine;
 
+/// 水平网格是否用虚线绘制，默认 YES。
+@property (nonatomic, assign) BOOL yGridLinesDashed;
+
+/// 自动生成的水平刻度数，0 保留原有自动刻度规则。手动 yLineDataArr 优先。
+@property (nonatomic, assign) NSUInteger yGridLineCount;
+
+/// 单 Y 轴且不包含负半轴时的自动刻度下限，默认 0。低于下限的点贴在基线上。
+@property (nonatomic, assign) CGFloat minimumYValue;
+
+/// 左 Y 轴上的水平参考线值，nil 隐藏参考线。
+@property (nonatomic, copy) NSNumber *referenceLineValue;
+@property (nonatomic, copy) NSString *referenceLineTitle;
+@property (nonatomic, strong) UIColor *referenceLineColor;
+
+/// 可选的顶部说明，绘制在 contentInsets.top 留出的区域中。
+@property (nonatomic, copy) NSString *topDescription;
+
+
 /**
  *  whether this chart shows leading lines for value point or not,default is YES
  */

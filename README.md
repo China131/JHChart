@@ -1,4 +1,4 @@
-# JHChart 1.2.5
+# JHChart 1.3.0
 
 [![CI Status](http://img.shields.io/travis/简豪/JHChart.svg?style=flat)](https://travis-ci.org/简豪/JHChart)
 [![Version](https://img.shields.io/github/v/release/China131/JHChart)](https://github.com/China131/JHChart/releases)
@@ -26,7 +26,7 @@ A simple, feature rich and customizable iOS development chart library.
 ### Swift Package Manager
 
 In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`.
-Select **Up to Next Major Version**, enter `1.2.5`, and add the **JHChart** product to your app target.
+Select **Up to Next Major Version**, enter `1.3.0`, and add the **JHChart** product to your app target.
 The package supports iOS 12 and later and Mac Catalyst 14 and later. It requires Swift tools 5.5 or later.
 
 ```swift
@@ -41,10 +41,10 @@ chart.showAnimation()
 
 ### CocoaPods
 
-Install version 1.2.5 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
+Install version 1.3.0 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
 
 ```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v1.2.5'
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v1.3.0'
 ```
 
 CocoaPods Trunk is read-only and lists JHChart up to version 1.2.3. [CocoaPods announcement](https://blog.cocoapods.org/CocoaPods-Specs-Repo/)
@@ -56,6 +56,40 @@ pod 'JHChart', :path => '../JHChart'
 ```
 
 ## Detailed usage
+
+### Community-requested options in 1.3.0
+
+Set these options before calling `showAnimation` to draw or refresh the chart.
+
+**Line charts.** Enable `showYLevelLine` to show grid lines. Set `yGridLineCount` to choose the number of automatic levels and `yGridLinesDashed` to choose dashed or solid lines. Set `minimumYValue` to raise the baseline of an automatically scaled, positive-only Y axis. If you set `yLineDataArr`, the explicit ticks take precedence. The reference line uses the left Y axis. Use `xDescTextFontSize` and `yDescTextFontSize` to size axis labels independently. [#38](https://github.com/China131/JHChart/issues/38) · [#42](https://github.com/China131/JHChart/issues/42) · [#51](https://github.com/China131/JHChart/issues/51) · [#72](https://github.com/China131/JHChart/issues/72) · [PR #64](https://github.com/China131/JHChart/pull/64)
+
+```objc
+line.contentInsets = UIEdgeInsetsMake(24, 30, 20, 10);
+line.showYLevelLine = YES;
+line.yGridLineCount = 4;
+line.yGridLinesDashed = NO;
+line.minimumYValue = 40;
+line.topDescription = @"Heart rate";
+line.referenceLineValue = @60;
+line.referenceLineTitle = @"Resting rate";
+[line showAnimation];
+```
+
+**Bar charts.** Set `orientation` to `JHColumnChartOrientationHorizontal` to place categories on the left and values on the horizontal axis. Each outer array is a group and each nested array inside a group is a stacked bar. Positive and negative segments extend from the same zero axis; the existing delegate still reports group, bar and segment indexes. `gridLineCount` configures the value-axis guides in either orientation. [#33](https://github.com/China131/JHChart/issues/33) · [#36](https://github.com/China131/JHChart/issues/36) · [PR #52](https://github.com/China131/JHChart/pull/52)
+
+```objc
+column.orientation = JHColumnChartOrientationHorizontal;
+column.xShowInfoText = @[@"January", @"February"];
+column.valueArr = @[@[@[@-2, @4, @3]], @[@[@-3, @6, @2]]];
+column.gridLineCount = 4;
+[column showAnimation];
+```
+
+**Tables.** Set `automaticallySizesRows = YES` to wrap text and grow body rows. Call `heightFromThisDataSource` after setting the table width and data. Implement one or more methods on `JHTableChartDelegate`: `tableChartDidSelectTitle:`, `tableChart:didSelectColumnTitleAtIndex:`, or `tableChart:didSelectCellAtRow:column:subRow:value:`. The latter returns zero-based indexes and the original cell value. [#56](https://github.com/China131/JHChart/issues/56) · [PR #46](https://github.com/China131/JHChart/pull/46)
+
+**Ring charts.** Supply `segmentTitles` in data order. Choose `JHRingChartLabelPositionBelow` for a legend below the ring or `JHRingChartLabelPositionHidden` for just the ring. Set `segmentSpacingDegrees = 0` for a continuous ring and use `centerText` for a caption in the hole. [#55](https://github.com/China131/JHChart/issues/55) · [PR #64](https://github.com/China131/JHChart/pull/64)
+
+**Radar charts.** Set `showsAxisValuesOnTap = YES` to show all series values when a dimension label is tapped. [#43](https://github.com/China131/JHChart/issues/43)
 
 ### JHLineChart
 **Description: JHLineChart can create a variety of data sources linear charts, including broken lines and curves, can be based on the data source to determine whether the multiple linear table. And, according to the needs of the interval fill color. At the same time the table supports the different needs of different quadrant, here is just set the first quadrant of the sample, the other quadrant of the use of the same method.**

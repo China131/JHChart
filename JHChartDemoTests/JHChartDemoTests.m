@@ -39,6 +39,8 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 @interface JHObservedLine : JHLineChart
 @property (nonatomic, strong) NSMutableArray<NSString *> *texts;
 @property (nonatomic) BOOL drewRightTick;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *gridDashStyles;
+@property (nonatomic, strong) NSNumber *referenceY;
 @property (nonatomic, copy) void (^displayRequested)(JHObservedLine *line);
 @end
 @implementation JHObservedLine
@@ -53,17 +55,33 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     [self.texts addObject:text];
     [super drawText:text andContext:context atPoint:p WithColor:color andFontSize:size];
 }
-/// 检查右侧刻度是否从右轴向内绘制。
+/// 记录在矩形内绘制的说明文字。
+- (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect WithColor:(UIColor *)color font:(UIFont *)font {
+    [self.texts addObject:text];
+    [super drawText:text context:context atPoint:rect WithColor:color font:font];
+}
+/// 记录右轴、参考线和横跨整个绘图区的网格。
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
     CGFloat right = CGRectGetWidth(self.bounds) - self.contentInsets.right;
     if (start.x == right && end.x == right - 3 && start.y == end.y) self.drewRightTick = YES;
+    if (start.x == self.contentInsets.left && end.x == right && start.y == end.y && start.y != self.chartOrigin.y) {
+        if ([color isEqual:UIColor.magentaColor]) self.referenceY = @(start.y);
+        else [self.gridDashStyles addObject:@(dotted)];
+    }
     [super drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:dotted andColor:color];
 }
+@end
+
+@interface JHRingChart (TestLegend)
+- (NSString *)textForSegment:(NSUInteger)index;
 @end
 
 @interface JHObservedRing : JHRingChart
 @property (nonatomic, strong) NSMutableArray<NSValue *> *labelFrames;
 @property (nonatomic, strong) NSMutableArray<NSString *> *labelTexts;
+@property (nonatomic, strong) NSMutableArray<NSString *> *segmentTexts;
+@property (nonatomic, copy) NSString *drawnCenter;
+@property (nonatomic) CGRect centerTextFrame;
 @end
 @implementation JHObservedRing
 /// 记录每个百分比文字占用的区域，验证同侧间距。
@@ -72,6 +90,18 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     CGSize extent = [text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:size]}];
     [self.labelFrames addObject:[NSValue valueWithCGRect:(CGRect){p, extent}]];
     [super drawText:text andContext:context atPoint:p WithColor:color andFontSize:size];
+}
+/// 记录下方图例与环外引线实际请求的名称。
+- (NSString *)textForSegment:(NSUInteger)index {
+    NSString *text = [super textForSegment:index];
+    [self.segmentTexts addObject:text];
+    return text;
+}
+/// 记录中心文字的实际绘制范围。
+- (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect WithColor:(UIColor *)color font:(UIFont *)font {
+    self.drawnCenter = text;
+    self.centerTextFrame = rect;
+    [super drawText:text context:context atPoint:rect WithColor:color font:font];
 }
 @end
 
@@ -122,9 +152,19 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 - (void)itemsClick:(UITapGestureRecognizer *)recognizer;
 @end
 
+@interface JHTableChart (TestSelection)
+- (void)selectCellAtPoint:(CGPoint)point;
+@end
+
+@interface JHRadarChart (TestSelection)
+- (void)handleAxisTap:(UITapGestureRecognizer *)tap;
+@end
+
 @interface JHChartDemoTests : XCTestCase <JHTableChartDelegate, JHColumnChartDelegate>
 @property (nonatomic, strong) JHIndexPath *selectedIndex;
 @property (nonatomic, strong) NSIndexPath *legacyIndex;
+@property (nonatomic, copy) NSArray *selectedTableLocation;
+@property (nonatomic, strong) id selectedTableValue;
 @end
 
 @implementation JHChartDemoTests
@@ -833,5 +873,346 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertTrue(radar.layer.sublayers.count > 3);
     [radar clear];
     XCTAssertEqual(radar.layer.sublayers.count, 0u);
+}
+
+/// #38、#42、#51：非零下限、参考线和数据点采用同一条数值轴。
+- (void)testLineBaselineGridAndReference {
+    JHObservedLine *line = [self lineChart];
+    line.gridDashStyles = [NSMutableArray array];
+    line.contentInsets = UIEdgeInsetsMake(24, 30, 20, 10);
+    line.minimumYValue = 50;
+    line.valueArr = @[@[@45, @55, @60]];
+    line.showYLevelLine = YES;
+    line.yGridLineCount = 3;
+    line.yGridLinesDashed = NO;
+    line.referenceLineValue = @55;
+    line.referenceLineTitle = @"Target";
+    line.referenceLineColor = UIColor.magentaColor;
+    line.topDescription = @"Heart rate";
+    [line showAnimation];
+    DrawChart(line);
+
+    XCTAssertEqualObjects(line.yLineDataArr, (@[@"50", @"54", @"58", @"62"]));
+    XCTAssertEqualObjects(line.gridDashStyles, (@[@NO, @NO, @NO]));
+    XCTAssertTrue([line.texts containsObject:@"50"]);
+    XCTAssertTrue([line.texts containsObject:@"Target"]);
+    XCTAssertTrue([line.texts containsObject:@"Heart rate"]);
+    NSArray<CALayer *> *layers = line.layer.sublayers;
+    XCTAssertEqualWithAccuracy(layers[layers.count - 3].position.y, line.chartOrigin.y, 0.001);
+    XCTAssertEqualWithAccuracy(layers[layers.count - 2].position.y, line.referenceY.doubleValue, 0.001);
+
+    NSArray *manual = @[@10, @20];
+    line.yLineDataArr = manual;
+    line.yGridLinesDashed = YES;
+    [line.gridDashStyles removeAllObjects];
+    line.referenceY = nil;
+    [line showAnimation];
+    DrawChart(line);
+    XCTAssertEqualObjects(line.yLineDataArr, manual);
+    XCTAssertEqualObjects(line.gridDashStyles, (@[@YES, @YES]));
+    XCTAssertNil(line.referenceY);
+}
+
+/// 负参考线与负半轴的数据点对齐，也参与自动范围计算。
+- (void)testNegativeReferenceExtendsSignedScale {
+    JHObservedLine *line = [self lineChart];
+    line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
+    line.valueArr = @[@[@-2, @2]];
+    line.referenceLineValue = @-9;
+    line.referenceLineColor = UIColor.magentaColor;
+    [line showAnimation];
+    DrawChart(line);
+    NSArray *lowerTicks = line.yLineDataArr[1];
+    XCTAssertTrue([lowerTicks.lastObject doubleValue] <= -9);
+    XCTAssertTrue(line.referenceY.doubleValue > line.chartOrigin.y);
+    line.referenceLineValue = @-2;
+    [line showAnimation];
+    DrawChart(line);
+    NSArray<CALayer *> *layers = line.layer.sublayers;
+    XCTAssertEqualWithAccuracy(line.referenceY.doubleValue, layers[layers.count - 2].position.y, 0.001);
+}
+
+/// #36：横条共用零轴，正负分段分别累加，点击回传原始组、柱与段。
+- (void)testHorizontalBarsShareZeroAndPreserveClickIndex {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
+    chart.orientation = JHColumnChartOrientationHorizontal;
+    chart.animationDuration = 0;
+    chart.delegate = self;
+    chart.valueArr = @[@[@-5, @4], @[@[@2, @-3, @0, @4, @-1]]];
+    chart.columnBGcolorsArr = @[@[UIColor.redColor, UIColor.blueColor], UIColor.greenColor];
+    chart.xShowInfoText = @[@"First", @"Second"];
+    chart.isShowLineChart = YES;
+    chart.lineValueArray = @[@-2, @5];
+    chart.gridLineCount = 3;
+    [chart showAnimation];
+
+    UIScrollView *scroll = SubviewsOfClass(chart, UIScrollView.class).firstObject;
+    NSArray<JHColumnItem *> *bars = SubviewsOfClass(scroll, JHColumnItem.class);
+    XCTAssertEqual(bars.count, 3u);
+    JHColumnItem *stack = bars.lastObject;
+    CGFloat zero = CGRectGetMaxX(bars[0].frame);
+    XCTAssertEqualWithAccuracy(zero, CGRectGetMinX(bars[1].frame), 0.001);
+    XCTAssertEqual(stack.subviews.count, 4u);
+    CGFloat localZero = zero - CGRectGetMinX(stack.frame);
+    XCTAssertEqualWithAccuracy(CGRectGetMinX(stack.subviews[0].frame), localZero, 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxX(stack.subviews[1].frame), localZero, 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxX(stack.subviews[0].frame), CGRectGetMinX(stack.subviews[2].frame), 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMinX(stack.subviews[1].frame), CGRectGetMaxX(stack.subviews[3].frame), 0.001);
+    XCTAssertEqualObjects(stack.subviews[1].backgroundColor, UIColor.blueColor);
+    [stack itemsClick:(UITapGestureRecognizer *)stack.subviews[3].gestureRecognizers.firstObject];
+    XCTAssertEqual(self.selectedIndex.section, 1);
+    XCTAssertEqual(self.selectedIndex.row, 0);
+    XCTAssertEqual(self.selectedIndex.index, 4);
+    XCTAssertEqualObjects(self.legacyIndex, [NSIndexPath indexPathForRow:0 inSection:1]);
+
+    CAShapeLayer *overlay = nil;
+    CATextLayer *categoryLabel = nil;
+    CATextLayer *negativeStackLabel = nil;
+    CATextLayer *positiveStackLabel = nil;
+    NSUInteger axisLabels = 0;
+    for (CALayer *layer in scroll.layer.sublayers) {
+        if ([layer isKindOfClass:CAShapeLayer.class] && [(CAShapeLayer *)layer lineWidth] == 2.5) overlay = (CAShapeLayer *)layer;
+        if (![layer isKindOfClass:CATextLayer.class]) continue;
+        CATextLayer *label = (CATextLayer *)layer;
+        if (CGRectGetMinY(label.frame) == 0) axisLabels++;
+        if ([label.string isEqual:@"Second"]) categoryLabel = label;
+        if ([label.string isEqual:@"-4.00"]) negativeStackLabel = label;
+        if ([label.string isEqual:@"6.00"]) positiveStackLabel = label;
+    }
+    XCTAssertEqual(axisLabels, 4u);
+    XCTAssertNotNil(overlay);
+    XCTAssertEqualWithAccuracy(CGPathGetCurrentPoint(overlay.path).y, CGRectGetMidY(stack.frame), 0.001);
+    XCTAssertEqualWithAccuracy(CGPathGetCurrentPoint(overlay.path).x, zero + (CGRectGetMaxX(stack.frame) - zero) * 5 / 6, 0.001);
+    XCTAssertNotNil(negativeStackLabel);
+    XCTAssertNotNil(positiveStackLabel);
+    XCTAssertTrue(CGRectGetMaxX(categoryLabel.frame) < CGRectGetMinX(negativeStackLabel.frame));
+    XCTAssertTrue(CGRectGetMinX(positiveStackLabel.frame) >= CGRectGetMaxX(stack.frame));
+
+    chart.orientation = JHColumnChartOrientationVertical;
+    chart.valueArr = @[@[@3, @4], @[@6]];
+    [chart showAnimation];
+    bars = SubviewsOfClass(scroll, JHColumnItem.class);
+    XCTAssertNil(stack.superview);
+    XCTAssertEqual(bars.count, 3u);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxY(bars[0].frame), CGRectGetMaxY(bars[1].frame), 0.001);
+    XCTAssertTrue(CGRectGetMinX(bars[1].frame) > CGRectGetMinX(bars[0].frame));
+}
+
+/// Auto Layout 先给零宽再改变宽度时，横条和数值标签按当前宽度重新排版。
+- (void)testHorizontalBarsRebuildAfterResize {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectZero];
+    chart.orientation = JHColumnChartOrientationHorizontal;
+    chart.animationDuration = 0;
+    chart.yDescTextFontSize = 16;
+    chart.gridLineCount = 20;
+    chart.valueArr = @[@[@-8], @[@16]];
+    [chart showAnimation];
+    chart.frame = CGRectMake(0, 0, 320, 240);
+    [chart layoutIfNeeded];
+
+    UIScrollView *scroll = SubviewsOfClass(chart, UIScrollView.class).firstObject;
+    NSArray<JHColumnItem *> *bars = SubviewsOfClass(scroll, JHColumnItem.class);
+    XCTAssertEqual(bars.count, 2u);
+    XCTAssertEqualWithAccuracy(scroll.contentSize.width, 320, 0.001);
+    JHColumnItem *oldBar = bars.lastObject;
+    chart.frame = CGRectMake(0, 0, 190, 240);
+    [chart layoutIfNeeded];
+    bars = SubviewsOfClass(scroll, JHColumnItem.class);
+    XCTAssertNil(oldBar.superview);
+    XCTAssertEqualWithAccuracy(scroll.contentSize.width, 190, 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxX(bars.firstObject.frame), CGRectGetMinX(bars.lastObject.frame), 0.001);
+    XCTAssertTrue(CGRectGetMaxX(bars.lastObject.frame) < CGRectGetMaxX(chart.bounds));
+    CGFloat previousRight = 0;
+    NSUInteger labels = 0;
+    for (CALayer *layer in scroll.layer.sublayers) {
+        if (![layer isKindOfClass:CATextLayer.class] || CGRectGetMinY(layer.frame) != 0) continue;
+        XCTAssertTrue(CGRectGetMinX(layer.frame) >= previousRight);
+        previousRight = CGRectGetMaxX(layer.frame);
+        labels++;
+    }
+    XCTAssertTrue(labels > 0 && labels < 21);
+    [chart clear];
+    chart.frame = CGRectMake(0, 0, 250, 240);
+    [chart layoutIfNeeded];
+    XCTAssertEqual(SubviewsOfClass(scroll, JHColumnItem.class).count, 0u);
+}
+
+/// 记录表格标题点击。
+- (void)tableChartDidSelectTitle:(JHTableChart *)chart {
+    self.selectedTableLocation = @[@"title"];
+}
+
+/// 记录列标题的零基索引。
+- (void)tableChart:(JHTableChart *)chart didSelectColumnTitleAtIndex:(NSInteger)column {
+    self.selectedTableLocation = @[@"column", @(column)];
+}
+
+/// 记录表格正文的索引及原始值。
+- (void)tableChart:(JHTableChart *)chart didSelectCellAtRow:(NSInteger)row column:(NSInteger)column
+             subRow:(NSInteger)subRow value:(id)value {
+    self.selectedTableLocation = @[@(row), @(column), @(subRow)];
+    self.selectedTableValue = value;
+}
+
+/// #56：调整宽度会改变自动行高，需对照实际绘制的子行测试命中。
+- (void)testTableAutomaticHeightAndSelection {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 170, 1000)];
+    table.delegate = self;
+    table.tableTitleString = @"Inventory";
+    table.colTitleArr = @[@"Item", @"Count"];
+    table.minHeightItems = 24;
+    table.bodyTextFont = [UIFont boldSystemFontOfSize:17];
+    NSString *notes = [@"Long description " stringByPaddingToLength:270 withString:@"about available items " startingAtIndex:0];
+    table.dataArr = @[@[notes, @[@1, @2]], @[@"Small", @3]];
+    CGFloat fixedHeight = [table heightFromThisDataSource];
+    table.automaticallySizesRows = YES;
+    CGFloat narrowHeight = [table heightFromThisDataSource];
+    table.frame = CGRectMake(0, 0, 340, 1000);
+    CGFloat wideHeight = [table heightFromThisDataSource];
+    XCTAssertTrue(narrowHeight > wideHeight && wideHeight > fixedHeight);
+    XCTAssertTrue(table.gestureRecognizers.firstObject.enabled);
+    DrawChart(table);
+
+    [table selectCellAtPoint:CGPointMake(table.beginSpace + 2, table.beginSpace + 2)];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@"title"]));
+    UIView *subRowView = table.subviews[2];
+    [table selectCellAtPoint:CGPointMake(subRowView.center.x, table.beginSpace + table.tableChartTitleItemsHeight + 2)];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@"column", @1]));
+    [table selectCellAtPoint:subRowView.center];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@0, @1, @1]));
+    XCTAssertEqualObjects(self.selectedTableValue, @2);
+    [table selectCellAtPoint:table.subviews.lastObject.center];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@1, @1, @0]));
+    XCTAssertEqualObjects(self.selectedTableValue, @3);
+    [table selectCellAtPoint:CGPointMake(subRowView.center.x, wideHeight)];
+    XCTAssertEqualObjects(self.selectedTableValue, @3);
+    table.delegate = nil;
+    XCTAssertFalse(table.gestureRecognizers.firstObject.enabled);
+}
+
+/// 测量和绘制使用相同的列宽，长文本的最后一行也能渲染。
+- (void)testTableAutomaticHeightRendersLastWrappedLine {
+    size_t width = 180, height = 150;
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, width, height)];
+    table.lineColor = UIColor.clearColor;
+    table.bodyTextFont = [UIFont systemFontOfSize:16];
+    table.dataArr = @[@[@"Monthly report and reference data should wrap to another line at the width of the table."]];
+    table.automaticallySizesRows = YES;
+
+    NSMutableData *pixels = [NSMutableData dataWithLength:width * height * 4];
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, width * 4, rgb,
+                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(rgb);
+    UIGraphicsPushContext(bitmap);
+    [table drawRect:table.bounds];
+    UIGraphicsPopContext();
+    CGContextRelease(bitmap);
+
+    const uint8_t *bytes = pixels.bytes;
+    NSUInteger lines = 0;
+    BOOL previousRowHasInk = NO;
+    for (NSUInteger y = 0; y < height; y++) {
+        BOOL rowHasInk = NO;
+        for (NSUInteger x = 0; x < width; x++) {
+            if (bytes[(y * width + x) * 4 + 3] > 128) {
+                rowHasInk = YES;
+                break;
+            }
+        }
+        if (rowHasInk && !previousRowHasInk) lines++;
+        previousRowHasInk = rowHasInk;
+    }
+    XCTAssertEqual(lines, 5u);
+}
+
+/// #55：名称对应原始扇段，切换显示方式后中心文字仍独立绘制。
+- (void)testRingLegendModesAndSpacing {
+    JHObservedRing *ring = [[JHObservedRing alloc] initWithFrame:CGRectMake(0, 0, 320, 280)];
+    ring.labelTexts = [NSMutableArray array];
+    ring.segmentTexts = [NSMutableArray array];
+    ring.animationDuration = 0;
+    ring.ringWidth = 24;
+    ring.valueDataArr = @[@1, @0, @3];
+    ring.segmentTitles = @[@"Tea", @"Empty", @"Coffee"];
+    ring.centerText = @"Total";
+    ring.segmentSpacingDegrees = 0;
+    [ring showAnimation];
+    DrawChart(ring);
+    XCTAssertTrue([ring.labelTexts containsObject:@"Tea 25.00%"]);
+    XCTAssertTrue([ring.labelTexts containsObject:@"Coffee 75.00%"]);
+    XCTAssertEqual(ring.labelTexts.count, 2u);
+    XCTAssertEqualObjects(ring.drawnCenter, @"Total");
+    XCTAssertEqualWithAccuracy(CGRectGetMidX(ring.centerTextFrame), ring.chartOrigin.x, 0.001);
+    CAShapeLayer *lastSegment = (CAShapeLayer *)ring.layer.sublayers.firstObject.sublayers.lastObject;
+    XCTAssertEqualWithAccuracy(CGPathGetCurrentPoint(lastSegment.path).x, ring.chartOrigin.x, 0.001);
+
+    ring.segmentSpacingDegrees = 40;
+    ring.labelPosition = JHRingChartLabelPositionBelow;
+    [ring.labelTexts removeAllObjects];
+    [ring.segmentTexts removeAllObjects];
+    [ring showAnimation];
+    DrawChart(ring);
+    XCTAssertEqual(ring.labelTexts.count, 0u);
+    XCTAssertEqualObjects(ring.segmentTexts, (@[@"Tea 25.00%", @"Coffee 75.00%"]));
+    XCTAssertTrue(ring.chartOrigin.y < CGRectGetMidY(ring.bounds));
+    lastSegment = (CAShapeLayer *)ring.layer.sublayers.firstObject.sublayers.lastObject;
+    XCTAssertTrue(CGPathGetCurrentPoint(lastSegment.path).x < ring.chartOrigin.x);
+
+    ring.labelPosition = JHRingChartLabelPositionHidden;
+    [ring.segmentTexts removeAllObjects];
+    ring.drawnCenter = nil;
+    [ring showAnimation];
+    DrawChart(ring);
+    XCTAssertEqual(ring.segmentTexts.count, 0u);
+    XCTAssertEqualObjects(ring.drawnCenter, @"Total");
+}
+
+/// #43：点击标签时使用已经绘制的系列数据，刷新后移除旧提示。
+- (void)testRadarAxisValuesFollowRenderedSeries {
+    JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
+    radar.showsAxisValuesOnTap = YES;
+    radar.valueDescArray = @[@"Speed", @"Power", @"Range"];
+    radar.valueDataArray = @[@[@10, @20, @30], @[@40, @50, @60]];
+    [radar showAnimation];
+    UIView *axis = radar.subviews[1];
+    UITapGestureRecognizer *tap = (UITapGestureRecognizer *)axis.gestureRecognizers.firstObject;
+    XCTAssertNotNil(tap);
+    radar.valueDataArray = @[@[@11, @22, @33]];
+    [radar handleAxisTap:tap];
+    UILabel *tooltip = (UILabel *)radar.subviews.lastObject;
+    XCTAssertEqualObjects(tooltip.text, @"Power  20 / 50");
+    XCTAssertTrue(CGRectContainsRect(radar.bounds, tooltip.frame));
+    [radar showAnimation];
+    XCTAssertNil(tooltip.superview);
+    XCTAssertEqual(radar.subviews.count, 3u);
+    [radar handleAxisTap:(UITapGestureRecognizer *)radar.subviews[1].gestureRecognizers.firstObject];
+    XCTAssertEqualObjects([(UILabel *)radar.subviews.lastObject text], @"Power  22");
+    [radar clear];
+    XCTAssertEqual(radar.subviews.count, 0u);
+}
+
+/// 无数据的维度和从旧布局移除的标签都不能保留或恢复旧提示。
+- (void)testRadarClearsTooltipForMissingAxisAndRelayout {
+    JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
+    radar.showsAxisValuesOnTap = YES;
+    radar.valueDescArray = @[@"Speed", @"Power", @"Range", @"Handling"];
+    radar.valueDataArray = @[@[@10, @20]];
+    [radar showAnimation];
+    UITapGestureRecognizer *oldTap = (UITapGestureRecognizer *)radar.subviews[1].gestureRecognizers.firstObject;
+    [radar handleAxisTap:oldTap];
+    XCTAssertEqualObjects([(UILabel *)radar.subviews.lastObject text], @"Power  20");
+    [radar handleAxisTap:(UITapGestureRecognizer *)radar.subviews[2].gestureRecognizers.firstObject];
+    XCTAssertEqual(radar.subviews.count, 4u);
+
+    radar.frame = CGRectMake(0, 0, 140, 320);
+    [radar layoutIfNeeded];
+    XCTAssertEqualWithAccuracy(radar.chartOrigin.x, 70, 0.001);
+    for (UIView *label in radar.subviews) XCTAssertTrue(CGRectContainsRect(radar.bounds, label.frame));
+    [radar handleAxisTap:oldTap];
+    XCTAssertEqual(radar.subviews.count, 4u);
+    [radar handleAxisTap:(UITapGestureRecognizer *)radar.subviews[1].gestureRecognizers.firstObject];
+    XCTAssertEqualObjects([(UILabel *)radar.subviews.lastObject text], @"Power  20");
+    XCTAssertTrue(CGRectContainsRect(radar.bounds, radar.subviews.lastObject.frame));
 }
 @end

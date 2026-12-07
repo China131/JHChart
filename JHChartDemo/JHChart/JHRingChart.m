@@ -17,6 +17,9 @@
 @property (nonatomic) BOOL customOrigin;
 @property (nonatomic, copy) NSArray<NSNumber *> *renderedValues;
 @property (nonatomic, copy) NSArray<UIColor *> *renderedColors;
+@property (nonatomic, copy) NSArray<NSString *> *renderedTitles;
+@property (nonatomic) JHRingChartLabelPosition renderedLabelPosition;
+@property (nonatomic) NSUInteger visibleSegmentCount;
 @property (nonatomic, strong) CALayer *segmentsLayer;
 @end
 
@@ -37,6 +40,7 @@
 /// 使用 bounds 而非 frame 的坐标定位环图。
 - (void)configureRingDefaults {
     _ringWidth = 40;
+    _segmentSpacingDegrees = 10;
     [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
 }
 
@@ -52,6 +56,7 @@
     _segmentsLayer = nil;
     _renderedValues = nil;
     _renderedColors = nil;
+    _renderedTitles = nil;
     _total = 0;
     [self setNeedsDisplay];
 }
@@ -63,16 +68,18 @@
 
 /// 从本轮总量换算扇段的弧度。
 - (CGFloat)angleForValue:(double)value {
-    return value / _total * (2 * M_PI - _itemsSpace * _renderedValues.count);
+    return value / _total * (2 * M_PI - _itemsSpace * _visibleSegmentCount);
 }
 
 /// 更新扇段和标注所用的同一份数据快照。
 - (void)showAnimation {
     NSMutableArray<NSNumber *> *values = [NSMutableArray array];
     double total = 0;
+    NSUInteger visibleCount = 0;
     for (id value in _valueDataArr) {
         double number = [value doubleValue];
         number = isfinite(number) ? MAX(number, 0) : 0;
+        if (number > 0) visibleCount++;
         total += number;
         [values addObject:@(number)];
     }
@@ -83,7 +90,11 @@
     _renderedValues = [values copy];
     _renderedColors = [_fillColorArray copy];
     _total = total;
-    _itemsSpace = M_PI / 18 / values.count;
+    _renderedTitles = [_segmentTitles copy];
+    _renderedLabelPosition = _labelPosition;
+    _visibleSegmentCount = visibleCount;
+    CGFloat degrees = isfinite(_segmentSpacingDegrees) ? MIN(359, MAX(0, _segmentSpacingDegrees)) : 10;
+    _itemsSpace = degrees * M_PI / 180 / visibleCount;
     [self rebuildSegmentsWithAnimation:self.animationDuration > 0];
 }
 
@@ -102,8 +113,13 @@
     _renderedBounds = self.bounds;
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat height = CGRectGetHeight(self.bounds);
-    if (!_customOrigin) [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
-    _radius = MAX(0, MIN(width, height - 60 * k_Width_Scale) / 4);
+    CGFloat plotHeight = height;
+    if (_renderedLabelPosition == JHRingChartLabelPositionBelow) {
+        CGFloat needed = ceil(_visibleSegmentCount / 2.0) * [self legendRowHeight] + 4;
+        plotHeight -= MIN(needed, height * 0.35);
+    }
+    if (!_customOrigin) [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), plotHeight / 2)];
+    _radius = MAX(0, MIN(width, plotHeight - 60 * k_Width_Scale) / 4);
     [self setNeedsDisplay];
     if (_radius <= 0) return;
 
@@ -127,8 +143,8 @@
                 animation.duration = 0.5;
                 [segment addAnimation:animation forKey:@"strokeEnd"];
             }
+            start += angle + _itemsSpace;
         }
-        start += angle + _itemsSpace;
     }
 }
 
@@ -149,7 +165,11 @@
         CGFloat y = self.chartOrigin.y - cos(angle) * length;
         y = MAX(lastY + spacing, MIN(y, height - spacing / 2 - (count - 1 - n) * spacing));
         lastY = y;
-        NSString *text = [NSString stringWithFormat:@"%.02f%%", _renderedValues[i].doubleValue / _total * 100];
+        NSString *text = [self textForSegment:i];
+        CGFloat maxWidth = MAX(0, CGRectGetWidth(self.bounds) / 2 - 8);
+        if ([text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]}].width > maxWidth) {
+            text = [NSString stringWithFormat:@"%.02f%%", _renderedValues[i].doubleValue / _total * 100];
+        }
         CGSize size = [text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]}];
         CGFloat x = self.chartOrigin.x + sin(angle) * length;
         CGFloat tipX = right ? MIN(x + 20 * k_Width_Scale, CGRectGetWidth(self.bounds) - size.width - 3)
@@ -164,19 +184,82 @@
     }
 }
 
+/// 为图例和引线生成相同的名称及占比。
+- (NSString *)textForSegment:(NSUInteger)index {
+    NSString *percent = [NSString stringWithFormat:@"%.02f%%", _renderedValues[index].doubleValue / _total * 100];
+    NSString *title = index < _renderedTitles.count ? _renderedTitles[index] : nil;
+    return title.length ? [NSString stringWithFormat:@"%@ %@", title, percent] : percent;
+}
+
+/// 图例使用可读的字号。
+- (UIFont *)legendFont {
+    return [UIFont systemFontOfSize:MAX(10, 10 * k_Width_Scale)];
+}
+
+/// 计算下方图例的行距，防止标签相互遮挡。
+- (CGFloat)legendRowHeight {
+    return ceil([self legendFont].lineHeight) + 6;
+}
+
+/// 下方图例使用两列截断文本，保留完整的扇段。
+- (void)drawBottomLegendWithContext:(CGContextRef)context {
+    CGFloat rowHeight = [self legendRowHeight];
+    CGFloat plotBottom = self.chartOrigin.y + _radius + _ringWidth / 2 + 4;
+    CGFloat width = CGRectGetWidth(self.bounds) / 2;
+    UIFont *font = [self legendFont];
+    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+    paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSUInteger slot = 0;
+    for (NSUInteger i = 0; i < _renderedValues.count; i++) {
+        if (_renderedValues[i].doubleValue <= 0) continue;
+        CGFloat y = plotBottom + (slot / 2) * rowHeight;
+        if (y + rowHeight > CGRectGetHeight(self.bounds)) break;
+        CGFloat x = (slot % 2) * width + 4;
+        UIColor *color = [self colorForSegment:i];
+        CGContextSetFillColorWithColor(context, color.CGColor);
+        CGContextFillRect(context, CGRectMake(x, y + 2, 6, 6));
+        [[self textForSegment:i] drawWithRect:CGRectMake(x + 9, y, MAX(0, width - 17), font.lineHeight)
+                                    options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine
+                                 attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:self.xAndYLineColor,
+                                              NSParagraphStyleAttributeName:paragraph} context:nil];
+        slot++;
+    }
+}
+
+/// 在孔径范围内居中绘制可选的中心文字。
+- (void)drawCenterTextWithContext:(CGContextRef)context {
+    CGFloat width = _radius * 2 - _ringWidth - 4;
+    if (!_centerText.length || width <= 0) return;
+    CGFloat fontSize = MIN(20, width / 4);
+    CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(width, width) textFont:fontSize aimString:_centerText];
+    size = CGSizeMake(ceil(size.width), ceil(size.height));
+    CGRect frame = CGRectMake(self.chartOrigin.x - size.width / 2, self.chartOrigin.y - size.height / 2,
+                              size.width, size.height);
+    [self drawText:_centerText context:context atPoint:frame WithColor:self.xAndYLineColor
+             font:[UIFont systemFontOfSize:fontSize]];
+}
+
 /// 将同侧的引线按角度排序后统一排版。
 - (void)drawRect:(CGRect)rect {
     if (!_segmentsLayer) return;
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    [self drawCenterTextWithContext:context];
+    if (_renderedLabelPosition == JHRingChartLabelPositionHidden) return;
+    if (_renderedLabelPosition == JHRingChartLabelPositionBelow) {
+        [self drawBottomLegendWithContext:context];
+        return;
+    }
     NSMutableArray *left = [NSMutableArray array], *right = [NSMutableArray array], *angles = [NSMutableArray array];
     CGFloat start = 0;
     for (NSUInteger i = 0; i < _renderedValues.count; i++) {
         CGFloat angle = [self angleForValue:_renderedValues[i].doubleValue];
         CGFloat mid = start + angle / 2;
         [angles addObject:@(mid)];
-        if (angle > 0) [(mid < M_PI ? right : left) addObject:@(i)];
-        start += angle + _itemsSpace;
+        if (angle > 0) {
+            [(mid < M_PI ? right : left) addObject:@(i)];
+            start += angle + _itemsSpace;
+        }
     }
-    CGContextRef context = UIGraphicsGetCurrentContext();
     [self drawLabelsForIndices:left angles:angles right:NO context:context];
     [self drawLabelsForIndices:right angles:angles right:YES context:context];
 }

@@ -68,6 +68,9 @@
         {
             [self showScatterChart];
         }break;
+        case 10:
+            [self showHorizontalBars];
+            break;
         default:
             break;
     }
@@ -85,7 +88,10 @@
     /* The scale value of the X axis can be passed into the NSString or NSNumber type and the data structure changes with the change of the line chart type. The details look at the document or other quadrant X axis data source sample.*/
     
     lineChart.xLineDataArr = @[@"一月份",@"二月份",@"三月份",@"四月份",@"五月份",@"六月份",@"七月份",@"八月份"];
-    lineChart.contentInsets = UIEdgeInsetsMake(0, 25, 20, 25);
+    lineChart.contentInsets = UIEdgeInsetsMake(24, 25, 20, 25);
+    lineChart.topDescription = @"月度数据";
+    lineChart.referenceLineValue = @18;
+    lineChart.referenceLineTitle = @"目标 18";
     /* The different types of the broken line chart, according to the quadrant division, different quadrant correspond to different X axis scale data source and different value data source. */
     
     lineChart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstQuardrant;
@@ -264,6 +270,9 @@
     ring.backgroundColor = [UIColor whiteColor];
     /*        Data source array, only the incoming value, the corresponding ratio will be automatically calculated         */
     ring.valueDataArr = @[@"0.5",@"5",@"2",@"10",@"6",@"6"];
+    ring.segmentTitles = @[@"华北", @"东北", @"华东", @"华南", @"西南", @"西北"];
+    ring.labelPosition = JHRingChartLabelPositionBelow;
+    ring.centerText = @"地区占比";
     /*         Width of ring graph        */
     ring.ringWidth = 35.0;
     /*        Fill color for each section of the ring diagram         */
@@ -336,6 +345,21 @@
     [self.view addSubview:column];
 }
 
+/// 展示分组横条、正负堆叠和数值轴配置。
+- (void)showHorizontalBars {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(10, 64, k_MainBoundsWidth - 20, 300)];
+    chart.orientation = JHColumnChartOrientationHorizontal;
+    chart.xShowInfoText = @[@"一月", @"二月", @"三月"];
+    chart.valueArr = @[@[@[@-2, @4, @3]], @[@[@-3, @6, @2]], @[@[@-1, @4, @2]]];
+    NSArray *colors = @[UIColor.orangeColor, UIColor.blueColor, UIColor.greenColor];
+    chart.columnBGcolorsArr = @[colors, colors, colors];
+    chart.columnWidth = 28;
+    chart.gridLineCount = 4;
+    chart.delegate = self;
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
 /**
  *  创建表格视图
  */
@@ -354,7 +378,8 @@
     /*        Text color of the table body         */
     table.bodyTextColor = textColor;
     
-    table.bodyTextFont = [UIFont systemFontOfSize:5];
+    table.bodyTextFont = [UIFont systemFontOfSize:13];
+    table.automaticallySizesRows = YES;
     /*        Text color for every column         */
     table.bodyTextColorArr = @[textColor,textColor,textColor,textColor,[UIColor blueColor]];
     /*        Minimum grid height         */
@@ -400,6 +425,7 @@
     radarChart.backgroundColor = [UIColor whiteColor];
     /*       Each point of the description text, according to the number of the array to determine the number of basic modules         */
     radarChart.valueDescArray = @[@"击杀",@"能力",@"生存",@"推塔",@"补兵",@"其他"];
+    radarChart.showsAxisValuesOnTap = YES;
     
     /*         Number of basic module layers        */
     radarChart.layerCount = 5;
@@ -523,31 +549,20 @@
     NSLog(@"%@",indexPath);
 }
 
--(UIView *)tableChart:(JHTableChart*)chart viewForContentAtRow:(NSInteger)row column:(NSInteger)column subRow:(NSInteger)subRow contentSize:(CGSize)contentSize{
-    
-    if (1) {
-        UIView *vi = [[UIView alloc] initWithFrame:CGRectMake(0, 0, contentSize.width, contentSize.height)];
-        vi.backgroundColor = [UIColor greenColor];
-        return vi;
-    }
-    return nil;
+/// 在导航栏显示选中的原始单元格值。
+- (void)tableChart:(JHTableChart *)chart didSelectCellAtRow:(NSInteger)row column:(NSInteger)column
+             subRow:(NSInteger)subRow value:(id)value {
+    self.navigationItem.title = [value description];
 }
 
--(UIView *)tableChart:(JHTableChart*)chart viewForPropertyAtColumn:(NSInteger)column contentSize:(CGSize)contentSize{
-    if (1) {
-        UIView *vi = [[UIView alloc] initWithFrame:CGRectMake(0, 0, contentSize.width, contentSize.height)];
-        vi.backgroundColor = [UIColor greenColor];
-        return vi;
-    }
-    return nil;
+/// 显示选中的列标题。
+- (void)tableChart:(JHTableChart *)chart didSelectColumnTitleAtIndex:(NSInteger)column {
+    self.navigationItem.title = chart.colTitleArr[column];
 }
 
--(UIView *)tableChart:(JHTableChart*)chart viewForTableHeaderWithContentSize:(CGSize)contentSize{
-    
-//    return nil;
-    UIView *vi = [[UIView alloc] initWithFrame:CGRectMake(0, 0, contentSize.width, contentSize.height)];
-    vi.backgroundColor = [UIColor greenColor];
-    return vi;
+/// 点击表头时显示表格标题。
+- (void)tableChartDidSelectTitle:(JHTableChart *)chart {
+    self.navigationItem.title = chart.tableTitleString;
 }
 
 

@@ -16,6 +16,10 @@
 @property (nonatomic,strong)NSMutableArray * drawPointArray;
 
 @property (nonatomic,strong)NSMutableArray * baseDrawPointArray;
+@property (nonatomic, copy) NSArray<NSArray *> *displayedValues;
+@property (nonatomic, strong) UILabel *axisValueLabel;
+@property (nonatomic) BOOL customOrigin;
+@property (nonatomic) CGRect renderedBounds;
 @end
 
 
@@ -67,14 +71,34 @@
     _chartLayers = [NSMutableArray array];
     _axisLabels = [NSMutableArray array];
     self.layerCount = 3;
-    self.chartRadius = MAX(0, (CGRectGetHeight(self.bounds) - 100) / 2);
-    self.chartOrigin = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    [self updateRadarGeometry];
     self.layerFillColor = [UIColor colorWithWhite:0.5 alpha:0.3];
     self.layerBoardColor = [UIColor colorWithWhite:0.5 alpha:0.3];
     self.speraLineColor = UIColor.whiteColor;
     self.perfectNumber = 100;
     self.descTextFont = [UIFont systemFontOfSize:14];
     self.descTextColor = UIColor.darkGrayColor;
+}
+
+/// 保留调用方显式设置的中心点。
+- (void)setChartOrigin:(CGPoint)chartOrigin {
+    [super setChartOrigin:chartOrigin];
+    _customOrigin = YES;
+}
+
+/// 根据短边确定半径，为雷达维度名称保留可点击空间。
+- (void)updateRadarGeometry {
+    CGFloat size = MIN(CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds));
+    _chartRadius = MAX(0, (size - 100) / 2);
+    if (!_customOrigin) {
+        [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
+    }
+}
+
+/// 尺寸变化时重建当前图形和标签，避免继续点击旧位置。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_axisLabels.count && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self showAnimation];
 }
 
 /**
@@ -133,12 +157,26 @@
             
             if (i==0) {
                 
-                CGFloat width = [self sizeOfStringWithMaxSize:CGSizeMake(100, 20) textFont:self.descTextFont.pointSize aimString:self.valueDescArray[j]].width;
-                UILabel *cacheLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, 20)];
+                CGFloat widthLimit = MIN(100, CGRectGetWidth(self.bounds));
+                CGFloat width = MIN(widthLimit, ceil([self sizeOfStringWithMaxSize:CGSizeMake(widthLimit, 20)
+                                                                                 textFont:self.descTextFont.pointSize
+                                                                                aimString:self.valueDescArray[j]].width));
+                CGFloat height = MIN(20, CGRectGetHeight(self.bounds));
+                UILabel *cacheLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)];
                 cacheLabel.font = self.descTextFont;
-                cacheLabel.center = CGPointMake(self.chartOrigin.x + (self.chartRadius + width / 2 + 5) * sin(j * perAngle) ,self.chartOrigin.y - (self.chartRadius + 20 / 2 + 5) * cos(j * perAngle));
+                CGFloat x = self.chartOrigin.x + (self.chartRadius + width / 2 + 5) * sin(j * perAngle);
+                CGFloat y = self.chartOrigin.y - (self.chartRadius + 15) * cos(j * perAngle);
+                x = MIN(CGRectGetMaxX(self.bounds) - width / 2, MAX(CGRectGetMinX(self.bounds) + width / 2, x));
+                CGFloat halfHeight = height / 2;
+                y = MIN(CGRectGetMaxY(self.bounds) - halfHeight, MAX(CGRectGetMinY(self.bounds) + halfHeight, y));
+                cacheLabel.center = CGPointMake(x, y);
                 cacheLabel.text = self.valueDescArray[j];
                 cacheLabel.textColor = self.descTextColor;
+                cacheLabel.tag = j;
+                if (_showsAxisValuesOnTap) {
+                    cacheLabel.userInteractionEnabled = YES;
+                    [cacheLabel addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAxisTap:)]];
+                }
                 [_axisLabels addObject:cacheLabel];
                 [self addSubview:cacheLabel];
             }
@@ -171,7 +209,6 @@
             CGPoint currentCachePoint = [cacheValue CGPointValue];
             
             
-            NSLog(@"i== %ld     ======%@",i,NSStringFromCGPoint(currentCachePoint));
             if (j==0) {
                 [path moveToPoint:currentCachePoint];
             }else if(j==cacheArray.count){
@@ -271,6 +308,9 @@
     for (UIView *label in _axisLabels) [label removeFromSuperview];
     [_chartLayers removeAllObjects];
     [_axisLabels removeAllObjects];
+    [_axisValueLabel removeFromSuperview];
+    _axisValueLabel = nil;
+    _displayedValues = nil;
     [_drawPointArray removeAllObjects];
     [_baseDrawPointArray removeAllObjects];
 }
@@ -279,7 +319,11 @@
 -(void)showAnimation{
     [self clear];
     if (_valueDescArray.count == 0 || self.perfectNumber <= 0) return;
-    
+    _renderedBounds = self.bounds;
+    [self updateRadarGeometry];
+    if (_showsAxisValuesOnTap) {
+        _displayedValues = [[NSArray alloc] initWithArray:self.valueDataArray ?: @[] copyItems:YES];
+    }
     [self configBaseViewDataArray];
     [self configDrawingData];
     [self drawBaseView];
@@ -291,4 +335,47 @@
 
 
 
+/// 显示点击的维度对应的所有系列数值。
+- (void)handleAxisTap:(UITapGestureRecognizer *)tap {
+    if (tap.view.superview != self) return;
+    [self showValuesForAxis:(NSUInteger)tap.view.tag];
+}
+
+/// 取本轮绘制的数据，并把提示限制在雷达图的边界内。
+- (void)showValuesForAxis:(NSUInteger)index {
+    if (!_showsAxisValuesOnTap || index >= _axisLabels.count) return;
+    NSMutableArray<NSString *> *values = [NSMutableArray array];
+    for (NSArray *row in _displayedValues) {
+        if (index < row.count) [values addObject:[row[index] description]];
+    }
+    if (!values.count) {
+        [_axisValueLabel removeFromSuperview];
+        _axisValueLabel = nil;
+        return;
+    }
+    CGRect inset = CGRectInset(self.bounds, 4, 4);
+    if (CGRectIsEmpty(inset)) return;
+    UILabel *axis = _axisLabels[index];
+    if (!_axisValueLabel) {
+        _axisValueLabel = [UILabel new];
+        _axisValueLabel.font = [UIFont systemFontOfSize:12];
+        _axisValueLabel.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.9];
+        _axisValueLabel.textColor = UIColor.whiteColor;
+        _axisValueLabel.textAlignment = NSTextAlignmentCenter;
+        _axisValueLabel.numberOfLines = 0;
+        _axisValueLabel.layer.cornerRadius = 4;
+        _axisValueLabel.clipsToBounds = YES;
+        [self addSubview:_axisValueLabel];
+    }
+    _axisValueLabel.text = [NSString stringWithFormat:@"%@  %@", axis.text, [values componentsJoinedByString:@" / "]];
+    CGFloat widthLimit = CGRectGetWidth(inset);
+    CGFloat heightLimit = CGRectGetHeight(inset);
+    CGSize size = [_axisValueLabel sizeThatFits:CGSizeMake(widthLimit, heightLimit)];
+    CGFloat width = MIN(widthLimit, ceil(size.width) + 12), height = MIN(heightLimit, ceil(size.height) + 8);
+    CGFloat x = MIN(CGRectGetMaxX(inset) - width, MAX(CGRectGetMinX(inset), axis.center.x - width / 2));
+    CGFloat y = CGRectGetMaxY(axis.frame) + 4;
+    if (y + height > CGRectGetMaxY(inset)) y = CGRectGetMinY(axis.frame) - height - 4;
+    y = MIN(CGRectGetMaxY(inset) - height, MAX(CGRectGetMinY(inset), y));
+    _axisValueLabel.frame = CGRectMake(x, y, width, height);
+}
 @end

@@ -22,6 +22,12 @@
 - (UIView *)tableChart:(JHTableChart *)chart viewForContentAtRow:(NSInteger)row column:(NSInteger)column subRow:(NSInteger)subRow contentSize:(CGSize)contentSize;
 - (UIView *)tableChart:(JHTableChart *)chart viewForPropertyAtColumn:(NSInteger)column contentSize:(CGSize)contentSize;
 - (UIView *)tableChart:(JHTableChart *)chart viewForTableHeaderWithContentSize:(CGSize)contentSize;
+
+/// 点击正文单元格时返回原始数据与从零开始的行列位置，普通单元格 subRow 为 0。
+- (void)tableChart:(JHTableChart *)chart didSelectCellAtRow:(NSInteger)row column:(NSInteger)column
+             subRow:(NSInteger)subRow value:(id)value;
+- (void)tableChart:(JHTableChart *)chart didSelectColumnTitleAtIndex:(NSInteger)column;
+- (void)tableChartDidSelectTitle:(JHTableChart *)chart;
 @end
 @interface JHTableChart : JHChart
 /**
@@ -65,6 +71,9 @@
  *  The smallest line is high, the default is 50
  */
 @property (nonatomic, assign) CGFloat minHeightItems;
+
+/// 根据文字和当前列宽扩展正文行高，默认 NO。
+@property (nonatomic, assign) BOOL automaticallySizesRows;
 
 /**
  *  Table data font , default : [UIFont systemFontOfSize:15]

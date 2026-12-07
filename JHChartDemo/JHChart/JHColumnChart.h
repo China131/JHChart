@@ -15,7 +15,18 @@
 - (void)columnChart:(JHColumnChart *)chart columnItem:(JHColumnItem *)item didClickAtIndexPath:(JHIndexPath *)indexPath;//1.2.1
 @end
 
+typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
+    JHColumnChartOrientationVertical,
+    JHColumnChartOrientationHorizontal
+};
+
 @interface JHColumnChart : JHChart
+
+/// 默认为竖向。横向复用分组、堆叠、颜色和点击配置，支持零点左侧的负值。
+@property (nonatomic, assign) JHColumnChartOrientation orientation;
+
+/// 数值方向的辅助线数量，默认 5，设为 0 时隐藏辅助线与对应刻度。
+@property (nonatomic, assign) NSUInteger gridLineCount;
 
 
 /**
