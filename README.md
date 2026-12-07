@@ -1,7 +1,7 @@
-# JHChart(最新版本1.2.3)（cocopods 拉取资源包异常已经处理。最近实在太忙，没有及时回复大家的邮件，望见谅见谅！有任何需求添加至Issues即可，谢谢！）
+# JHChart 1.2.4
 
 [![CI Status](http://img.shields.io/travis/简豪/JHChart.svg?style=flat)](https://travis-ci.org/简豪/JHChart)
-[![Version](https://img.shields.io/cocoapods/v/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
+[![Version](https://img.shields.io/github/v/release/China131/JHChart)](https://github.com/China131/JHChart/releases)
 [![License](https://img.shields.io/cocoapods/l/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 [![Platform](https://img.shields.io/cocoapods/p/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 
@@ -23,18 +23,24 @@ A simple, feature rich and customizable iOS development chart library.
 
 ## Requirement
 * Xcode 7.0+
-* iOS 7.0+
+* iOS 8.0+
 
 ## Import library
 
-There are two ways to use the JHChart library.
-* 
-Download the current Demo directly, and then add the JHChart folder to your project
-* 
-Use CocoaPod import, only need to add the following statement in your Podfile:
-pod 'JHChart','~>1.2.3'
+Install version 1.2.4 with CocoaPods from its GitHub tag:
 
-**(If you don't know about [cocoapods](https://guides.cocoapods.org/), [click here](https://guides.cocoapods.org/) to go to the official website.)**
+```ruby
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v1.2.4'
+```
+
+CocoaPods Trunk is read-only and lists JHChart up to version 1.2.3. Use the GitHub tag above for releases starting with 1.2.4. [CocoaPods announcement](https://blog.cocoapods.org/CocoaPods-Specs-Repo/)
+
+You can also add the `JHChartDemo/JHChart` folder to your project, or use a local checkout:
+
+```ruby
+pod 'JHChart', :path => '../JHChart'
+```
+
 ## Detailed usage
 
 ### JHLineChart
