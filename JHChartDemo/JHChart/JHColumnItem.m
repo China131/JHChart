@@ -38,21 +38,22 @@
 }
 
 
+/// 从柱底累计各段高度，确保相邻色块共享同一条边。
 - (void)configBaseView{
-    UIView *last = nil;
+    CGFloat bottom = CGRectGetHeight(self.bounds);
     for (int i = 0; i < _valueArray.count; i++) {
         UIView *item = [[UIView alloc] init];
         CGFloat heigth = [NSString stringWithFormat:@"%@",_valueArray[i]].floatValue * _perHeight;
         item.translatesAutoresizingMaskIntoConstraints = NO;
         [item addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(itemsClick:)]];
         item.tag = i;
-        if (!last) {
-            item.frame = CGRectMake(0, CGRectGetHeight(self.frame) - heigth, CGRectGetWidth(self.frame), heigth);
-        }else{
-            item.frame = CGRectMake(0, CGRectGetHeight(self.frame) - heigth - CGRectGetHeight(last.frame), CGRectGetWidth(self.frame), heigth);
+        bottom -= heigth;
+        item.frame = CGRectMake(0, bottom, CGRectGetWidth(self.bounds), heigth);
+        if ([_colors isKindOfClass:NSArray.class]) {
+            item.backgroundColor = i < [_colors count] ? _colors[i] : UIColor.greenColor;
+        } else {
+            item.backgroundColor = _colors;
         }
-        last = item;
-        item.backgroundColor = _colors[i];
         [self addSubview:item];
     }
 }

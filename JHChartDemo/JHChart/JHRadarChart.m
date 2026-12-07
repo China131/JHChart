@@ -11,6 +11,8 @@
 @interface JHRadarChart ()
 
 @property (nonatomic,assign)CGFloat chartRadius;
+@property (nonatomic,strong)NSMutableArray *chartLayers;
+@property (nonatomic,strong)NSMutableArray *axisLabels;
 @property (nonatomic,strong)NSMutableArray * drawPointArray;
 
 @property (nonatomic,strong)NSMutableArray * baseDrawPointArray;
@@ -48,27 +50,32 @@
     
 }
 
--(instancetype)initWithFrame:(CGRect)frame{
-    
-
-    if (self = [super initWithFrame:frame]) {
-        
-        self.layerCount = 3;
-        self.chartRadius = (self.frame.size.height - 50 * 2) / 2.0;
-        self.chartOrigin = CGPointMake(CGRectGetWidth(self.frame) / 2.0, CGRectGetHeight(self.frame) / 2.0);
-        self.layerFillColor = [UIColor colorWithWhite:0.5 alpha:0.3];
-        self.layerBoardColor = [UIColor colorWithWhite:0.5 alpha:0.3];
-        self.speraLineColor = [UIColor whiteColor];
-        self.perfectNumber = 100.0;
-        self.descTextFont = [UIFont systemFontOfSize:14];
-        self.descTextColor = [UIColor darkGrayColor];
-    }
-    
-    
+/// 初始化程序创建的雷达图。
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) [self configureRadarDefaults];
     return self;
-    
 }
 
+/// 解档后也需要刻度、颜色和图层缓存。
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super initWithCoder:coder])) [self configureRadarDefaults];
+    return self;
+}
+
+/// 使用当前尺寸设置雷达图的默认绘制属性。
+- (void)configureRadarDefaults {
+    _chartLayers = [NSMutableArray array];
+    _axisLabels = [NSMutableArray array];
+    self.layerCount = 3;
+    self.chartRadius = MAX(0, (CGRectGetHeight(self.bounds) - 100) / 2);
+    self.chartOrigin = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    self.layerFillColor = [UIColor colorWithWhite:0.5 alpha:0.3];
+    self.layerBoardColor = [UIColor colorWithWhite:0.5 alpha:0.3];
+    self.speraLineColor = UIColor.whiteColor;
+    self.perfectNumber = 100;
+    self.descTextFont = [UIFont systemFontOfSize:14];
+    self.descTextColor = UIColor.darkGrayColor;
+}
 
 /**
  *  初始化点数组
@@ -132,6 +139,7 @@
                 cacheLabel.center = CGPointMake(self.chartOrigin.x + (self.chartRadius + width / 2 + 5) * sin(j * perAngle) ,self.chartOrigin.y - (self.chartRadius + 20 / 2 + 5) * cos(j * perAngle));
                 cacheLabel.text = self.valueDescArray[j];
                 cacheLabel.textColor = self.descTextColor;
+                [_axisLabels addObject:cacheLabel];
                 [self addSubview:cacheLabel];
             }
 
@@ -178,6 +186,7 @@
         shapeLayer.path = path.CGPath;
         shapeLayer.fillColor = self.layerFillColor.CGColor;
         shapeLayer.strokeColor = self.layerBoardColor.CGColor;
+        [_chartLayers addObject:shapeLayer];
         [self.layer addSublayer:shapeLayer];
     }
     
@@ -196,6 +205,7 @@
     }
     shapeLayer.path = path.CGPath;
     shapeLayer.strokeColor = self.speraLineColor.CGColor;
+    [_chartLayers addObject:shapeLayer];
     [self.layer addSublayer:shapeLayer];
     
     
@@ -246,6 +256,7 @@
         shaper.strokeColor = cacheColor.CGColor;
         
         
+        [_chartLayers addObject:shaper];
         [self.layer addSublayer:shaper];
         
     }
@@ -254,7 +265,20 @@
     
 }
 
+/// 移除所有自有图层、轴标签和数据点，包括每一级背景网格。
+- (void)clear {
+    for (CALayer *layer in _chartLayers) [layer removeFromSuperlayer];
+    for (UIView *label in _axisLabels) [label removeFromSuperview];
+    [_chartLayers removeAllObjects];
+    [_axisLabels removeAllObjects];
+    [_drawPointArray removeAllObjects];
+    [_baseDrawPointArray removeAllObjects];
+}
+
+/// 根据新数据完整重建雷达图。
 -(void)showAnimation{
+    [self clear];
+    if (_valueDescArray.count == 0 || self.perfectNumber <= 0) return;
     
     [self configBaseViewDataArray];
     [self configDrawingData];

@@ -63,7 +63,8 @@ typedef NS_ENUM(NSInteger,JHLineChartQuadrantType){
 
 
 /**
- *  Y axis scale data of a broken line graph, the proposed use of NSNumber or the number of strings
+ *  Y axis ticks accept numbers or numeric strings. Set nil or an empty array to restore automatic ticks.
+ *  Explicit ticks remain in effect across value updates. Provide two arrays for signed or dual Y axes.
  */
 @property (nonatomic, strong) NSArray * yLineDataArr;
 

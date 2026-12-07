@@ -12,7 +12,7 @@
 #define k_Width_Scale  (self.frame.size.width / [UIScreen mainScreen].bounds.size.width)
 
 /**
- *  Data source Array
+ *  Data source. Call showAnimation to apply updated values and colors together.
  */
 @property (nonatomic, strong) NSArray * valueDataArr;
 

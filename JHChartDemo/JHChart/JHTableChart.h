@@ -56,7 +56,8 @@
 
 
 /**
- *  Width of each column
+ *  Configured column widths. The last column fills the remaining space. If the widths
+ *  do not fit, that layout uses equal columns and preserves the original configuration.
  */
 @property (nonatomic, strong) NSArray * colWidthArr;
 
@@ -115,7 +116,7 @@
  */
 @property (nonatomic, assign) CGFloat beginSpace;
 
-@property (nonatomic , assign)id <JHTableChartDelegate> delegate;
+@property (nonatomic , weak)id <JHTableChartDelegate> delegate;
 
 /**
  *  According to the current data source to determine the desired table view

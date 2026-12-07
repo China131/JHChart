@@ -16,7 +16,7 @@
 
 
 /**
- *  散点图数据源
+ *  散点图数据源，元素为包装 CGPoint 的 NSValue
  */
 @property (nonatomic,strong)NSArray * valueDataArray;
 
@@ -27,19 +27,19 @@
 
 
 /**
- *  等级划分区间数组
+ *  按升序排列的 Y 值分界，分界值归入较低区间
  */
 @property (nonatomic,strong)NSArray * levelValueArray;
 
 
 /**
- *  等级颜色数组
+ *  每个区间一个 UIColor，最后一项对应超过最后分界的值
  */
 @property (nonatomic,strong)NSArray * levelColorArray;
 
 
 /**
- *  X轴刻度值数组 会均分刻度数组
+ *  X 轴数值刻度，位置由刻度数值决定
  */
 @property (nonatomic,strong)NSArray * xLineDataArray;
 

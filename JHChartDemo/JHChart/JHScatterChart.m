@@ -8,166 +8,131 @@
 
 #import "JHScatterChart.h"
 
-@interface JHScatterChart()
-
-@property (nonatomic , assign)int32_t maxY;
-
-@property (nonatomic,assign) float perY;
-
-@property (nonatomic,assign) float perX;
-@property (nonatomic,assign) float drawHeight;
-
-@property (nonatomic,assign) float drawWidth;
-
-@property (nonatomic,assign) float valuePerX;
+@interface JHScatterChart ()
+@property (nonatomic) CGFloat minX;
+@property (nonatomic) CGFloat maxX;
+@property (nonatomic) CGFloat maxY;
+@property (nonatomic) CGFloat plotWidth;
+@property (nonatomic) CGFloat plotHeight;
+@property (nonatomic, copy) NSArray *displayTicks;
+@property (nonatomic, strong) CALayer *pointsLayer;
 @end
 
 @implementation JHScatterChart
 
-
--(instancetype)initWithFrame:(CGRect)frame{
-    
-    self = [super initWithFrame:frame];
-    if (self) {
-        _maxY = 0;
-        _perY = 0;
-        self.maxRadius = 15.0f;
-        self.backgroundColor = [UIColor whiteColor];
-    }
-    return  self;
+/// 设置默认散点样式。
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) [self configureScatterDefaults];
+    return self;
 }
 
-
-- (void)updatePerY{
-
-    
-    self.chartOrigin = P_M(self.contentInsets.left, CGRectGetHeight(self.frame) - self.contentInsets.bottom);
-    if (_valueDataArray.count == 0) {
-        return;
-    }
-    
-    for (NSValue * value in _valueDataArray) {
-        
-        CGPoint p = value.CGPointValue;
-        
-        float s = p.y;
-        if (s>_maxY) {
-            _maxY = s;
-        }
-        
-    }
-    
-    if (_maxY %5 != 0) {
-        
-        if (_maxY < 5) {
-            _maxY = 5;
-        }else if (_maxY<10){
-            _maxY = 10;
-        }else{
-            _maxY += 5;
-        }
-        
-    }
-    _drawHeight = CGRectGetHeight(self.frame) - self.contentInsets.top - self.contentInsets.bottom -10;
-    _perY = _drawHeight / _maxY;
-    
-    _drawWidth = CGRectGetWidth(self.frame) - self.chartOrigin.x - self.contentInsets.right;
-    
-    _perX = (_drawWidth - 10)/(_xLineDataArray.count-1);
-    
-    
-    [self setNeedsDisplay];
+/// 解档时恢复默认半径和背景色。
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super initWithCoder:coder])) [self configureScatterDefaults];
+    return self;
 }
 
-
--(void)setValueDataArray:(NSArray *)valueDataArray{
-    
-    _valueDataArray = valueDataArray;
-    
-    if (_valueDataArray.count == 0) {
-        return;
-    }
-    
-    
-    
-    
-    
+/// 为两个初始化入口提供同样的样式。
+- (void)configureScatterDefaults {
+    _maxRadius = 15;
+    self.backgroundColor = UIColor.whiteColor;
 }
 
--(void)clear{
-    
-}
-
--(void)drawRect:(CGRect)rect{
-    
-    CGContextRef context = UIGraphicsGetCurrentContext();
-    
-    /*        绘制Y轴         */
-    [self drawLineWithContext:context andStarPoint:self.chartOrigin andEndPoint:P_M(self.chartOrigin.x, self.contentInsets.top) andIsDottedLine:NO andColor:[UIColor blackColor]];
-   
-    /*        绘制刻度及文字         */
-    for (int32_t i = 0; i<7; i++) {
-        
-        CGPoint drawP = P_M(self.chartOrigin.x , self.chartOrigin.y - _drawHeight * i / 6);
-        [self drawLineWithContext:context andStarPoint:drawP andEndPoint:P_M(drawP.x - 3, drawP.y ) andIsDottedLine:NO andColor:[UIColor blackColor]];
-        NSString *drawText = [NSString stringWithFormat:@"%0.1f",_maxY / 6.0 * i];
-        CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(_perX, 30) textFont:self.xDescTextFontSize aimString:drawText];
-        [self drawText:drawText andContext:context atPoint:P_M(drawP.x - size.width - 3, drawP.y -size.height / 2) WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
-        
+/// 以数值刻度为坐标范围，散点与轴刻度共用相同的变换。
+- (void)updateScale {
+    _displayTicks = [_xLineDataArray copy];
+    self.chartOrigin = CGPointMake(self.contentInsets.left, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
+    _plotWidth = MAX(0, CGRectGetWidth(self.bounds) - self.contentInsets.left - self.contentInsets.right - 10);
+    _plotHeight = MAX(0, CGRectGetHeight(self.bounds) - self.contentInsets.top - self.contentInsets.bottom - 10);
+    _minX = [_displayTicks.firstObject doubleValue];
+    _maxX = _minX;
+    for (id tick in _displayTicks) {
+        double x = [tick doubleValue];
+        _minX = MIN(_minX, x);
+        _maxX = MAX(_maxX, x);
     }
-    
-    
-    
-    /*        绘制X轴         */
-    [self drawLineWithContext:context andStarPoint:self.chartOrigin andEndPoint:P_M(self.chartOrigin.x + self.drawWidth, self.chartOrigin.y ) andIsDottedLine:NO andColor:self.xAndYLineColor];
-    
-    
-    /*        绘制刻度及文字         */
-    for (int32_t i = 0; i<_xLineDataArray.count; i++) {
-        CGPoint drawP = P_M(self.chartOrigin.x + i * _perX, self.chartOrigin.y);
-        [self drawLineWithContext:context andStarPoint:drawP andEndPoint:P_M(drawP.x, drawP.y - 3) andIsDottedLine:NO andColor:[UIColor blackColor]];
-        NSString *drawText = [NSString stringWithFormat:@"%@",_xLineDataArray[i]];
-        CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(_perX, 30) textFont:self.xDescTextFontSize aimString:drawText];
-        [self drawText:drawText andContext:context atPoint:P_M(drawP.x - size.width / 2, drawP.y + 5) WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
-        
-        if (i == _xLineDataArray.count - 1) {
-            
-            _valuePerX = (_drawWidth - 10)/[_xLineDataArray[i] floatValue];
-            
-        }
-        
-    }
-}
-
-
--(void)showAnimation{
-    [self updatePerY];
-    
-    _valuePerX = (_drawWidth - 10)/[[_xLineDataArray lastObject] floatValue];
-    
-    
+    CGFloat maximum = 0;
     for (NSValue *value in _valueDataArray) {
-        CGPoint p = value.CGPointValue;
-        UIBezierPath *path = [UIBezierPath bezierPathWithArcCenter:P_M(p.x * _valuePerX + self.chartOrigin.x, self.chartOrigin.y - p.y * _perY) radius:p.y / _maxY * _maxRadius startAngle:M_PI endAngle:M_PI + 2 * M_PI clockwise:YES];
-        
-        CAShapeLayer *shaper = [CAShapeLayer layer];
-        shaper.frame = CGRectMake(0, 0, 30, 30);
-        shaper.path = path.CGPath;
-        shaper.fillColor = [UIColor blueColor].CGColor;
-        [self.layer addSublayer:shaper];
-        
-        
+        CGFloat y = value.CGPointValue.y;
+        if (isfinite(y)) maximum = MAX(maximum, y);
     }
-    
-    
-    
-    
-    
-    
-    
-    
+    _maxY = maximum > 0 && maximum < 1 ? maximum : MAX(5, ceil(maximum / 5) * 5);
 }
 
+/// 单个 X 刻度落在原点；有范围时保留区间比例。
+- (CGFloat)xForValue:(double)value {
+    if (_maxX <= _minX) return self.chartOrigin.x;
+    return self.chartOrigin.x + (value - _minX) / (_maxX - _minX) * _plotWidth;
+}
 
+/// 由 Y 值所属的区间选择颜色，缺少配置时使用默认蓝色。
+- (UIColor *)colorForValue:(CGFloat)value {
+    if (!_levelEnable) return UIColor.blueColor;
+    NSUInteger index = 0;
+    while (index < _levelValueArray.count && value > [_levelValueArray[index] doubleValue]) index++;
+    return index < _levelColorArray.count ? _levelColorArray[index] : UIColor.blueColor;
+}
 
+/// 仅移除散点图自己的图层。
+- (void)clear {
+    [_pointsLayer removeFromSuperlayer];
+    _pointsLayer = nil;
+}
+
+/// 绘制共享坐标范围的轴和刻度，小数值使用有效数字。
+- (void)drawRect:(CGRect)rect {
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGPoint origin = self.chartOrigin;
+    [self drawLineWithContext:context andStarPoint:origin andEndPoint:CGPointMake(origin.x, self.contentInsets.top)
+             andIsDottedLine:NO andColor:self.xAndYLineColor];
+    [self drawLineWithContext:context andStarPoint:origin
+                  andEndPoint:CGPointMake(CGRectGetWidth(self.bounds) - self.contentInsets.right, origin.y)
+             andIsDottedLine:NO andColor:self.xAndYLineColor];
+
+    for (NSUInteger i = 0; i <= 6; i++) {
+        CGFloat fraction = i / 6.0;
+        CGPoint point = CGPointMake(origin.x, origin.y - _plotHeight * fraction);
+        [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x - 3, point.y)
+                 andIsDottedLine:NO andColor:self.xAndYLineColor];
+        NSString *text = [NSString stringWithFormat:(_maxY < 1 ? @"%.3g" : @"%.1f"), _maxY * fraction];
+        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];
+        [self drawText:text andContext:context atPoint:CGPointMake(point.x - size.width - 3, point.y - size.height / 2)
+             WithColor:self.xAndYLineColor andFontSize:self.yDescTextFontSize];
+    }
+
+    for (id tick in _displayTicks) {
+        CGPoint point = CGPointMake([self xForValue:[tick doubleValue]], origin.y);
+        [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x, point.y - 3)
+                 andIsDottedLine:NO andColor:self.xAndYLineColor];
+        NSString *text = [tick description];
+        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:text];
+        [self drawText:text andContext:context atPoint:CGPointMake(point.x - size.width / 2, point.y + 5)
+             WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
+    }
+}
+
+/// 替换上一轮的散点，半径按当前 Y 轴的最大值确定。
+- (void)showAnimation {
+    [self clear];
+    [self updateScale];
+    [self setNeedsDisplay];
+    if (!_displayTicks.count) return;
+
+    for (NSValue *value in _valueDataArray) {
+        CGPoint point = value.CGPointValue;
+        if (point.y <= 0 || !isfinite(point.x) || !isfinite(point.y)) continue;
+        if (!_pointsLayer) {
+            _pointsLayer = [CALayer layer];
+            [self.layer addSublayer:_pointsLayer];
+        }
+        CGFloat fraction = point.y / _maxY;
+        CGPoint center = CGPointMake([self xForValue:point.x], self.chartOrigin.y - fraction * _plotHeight);
+        CGFloat radius = fraction * MAX(0, _maxRadius);
+        CAShapeLayer *dot = [CAShapeLayer layer];
+        dot.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(center.x - radius, center.y - radius,
+                                                                     2 * radius, 2 * radius)].CGPath;
+        dot.fillColor = [self colorForValue:point.y].CGColor;
+        [_pointsLayer addSublayer:dot];
+    }
+}
 @end
