@@ -71,6 +71,66 @@
         case 10:
             [self showHorizontalBars];
             break;
+        case 11:
+            [self showBubbleChart];
+            break;
+        case 12:
+            [self showStackedAreas:JHLineChartAreaStackingAbsolute];
+            break;
+        case 13:
+            [self showStackedAreas:JHLineChartAreaStackingPercent];
+            break;
+        case 14:
+            [self showHistogram];
+            break;
+        case 15:
+            [self showHeatmap:NO];
+            break;
+        case 16:
+            [self showHeatmap:YES];
+            break;
+        case 17:
+            [self showIntervals:JHIntervalChartStyleRangeArea];
+            break;
+        case 18:
+            [self showIntervals:JHIntervalChartStyleRangeColumn];
+            break;
+        case 19:
+            [self showIntervals:JHIntervalChartStyleErrorBar];
+            break;
+        case 20:
+            [self showIntervals:JHIntervalChartStyleBoxPlot];
+            break;
+        case 21:
+            [self showFinancialChart:JHFinancialChartStyleCandlestick];
+            break;
+        case 22:
+            [self showFinancialChart:JHFinancialChartStyleOHLC];
+            break;
+        case 23:
+            [self showWaterfall];
+            break;
+        case 24:
+            [self showFunnel];
+            break;
+        case 25:
+            [self showGauge];
+            break;
+        case 26:
+            [self showGantt];
+            break;
+        case 27:
+            [self showHierarchy:JHHierarchyChartStyleTreemap];
+            break;
+        case 28:
+            [self showHierarchy:JHHierarchyChartStyleSunburst];
+            break;
+        case 29:
+            [self showSankey];
+            break;
+        case 30:
+            [self showMapChart];
+            break;
         default:
             break;
     }
@@ -226,10 +286,10 @@
     lineChart.pointColorArr = @[[UIColor orangeColor],[UIColor yellowColor]];
     
     /* X和Y轴的颜色 默认暗黑色 */
-    lineChart.xAndYLineColor = [UIColor greenColor];
+    lineChart.xAndYLineColor = [UIColor darkGrayColor];
     
     /* XY轴的刻度颜色 m */
-    lineChart.xAndYNumberColor = [UIColor blueColor];
+    lineChart.xAndYNumberColor = [UIColor darkGrayColor];
 
     [self.view addSubview:lineChart];
     
@@ -242,13 +302,12 @@
  */
 - (void)showPieChartUpView{
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(100, 100, 321, 421)];
-    pie.backgroundColor = [UIColor greenColor];
+    pie.backgroundColor = [UIColor whiteColor];
     pie.center = CGPointMake(CGRectGetMaxX(self.view.frame)/2, CGRectGetMaxY(self.view.frame)/2);
     /* Pie chart value, will automatically according to the percentage of numerical calculation */
     pie.valueArr = @[@18,@14,@25,@40,@18,@18,@25,@40];
     /* The description of each sector must be filled, and the number must be the same as the pie chart. */
     pie.descArr = @[@"第一个元素",@"第二个元素",@"第三个元素",@"第四个元素",@"5",@"6",@"7",@"8"];
-//    pie.backgroundColor = [UIColor whiteColor];
     pie.didClickType = JHPieChartDidClickTranslateToBig;
     pie.animationDuration = 1.0;
     [self.view addSubview:pie];
@@ -306,20 +365,22 @@
     column.originSize = CGPointMake(30, 20);
     /*    The first column of the distance from the starting point     */
     column.drawFromOriginX = 20;
-    column.backgroundColor = [UIColor yellowColor];
+    column.backgroundColor = [UIColor whiteColor];
     column.typeSpace = 10;
     column.isShowYLine = NO;
     column.contentInsets = UIEdgeInsetsMake(5, 0, 0, 0);
     /*        Column width         */
     column.columnWidth = 30;
     /*        Column backgroundColor         */
-    column.bgVewBackgoundColor = [UIColor yellowColor];
+    column.bgVewBackgoundColor = [UIColor whiteColor];
     /*        X, Y axis font color         */
     column.drawTextColorForX_Y = [UIColor blackColor];
     /*        X, Y axis line color         */
     column.colorForXYLine = [UIColor darkGrayColor];
-    /*    Each module of the color array, such as the A class of the language performance of the color is red, the color of the math achievement is green     */
-    column.columnBGcolorsArr = @[@[[UIColor redColor],[UIColor greenColor]],@[[UIColor redColor],[UIColor greenColor]],@[[UIColor redColor],[UIColor greenColor]]];//如果为复合型柱状图 即每个柱状图分段 需要传入如上颜色数组 达到同时指定复合型柱状图分段颜色的效果
+    /* Separate colors for stacked values. */
+    UIColor *blue = [UIColor colorWithRed:0.16 green:0.40 blue:0.72 alpha:1];
+    UIColor *teal = [UIColor colorWithRed:0.06 green:0.53 blue:0.54 alpha:1];
+    column.columnBGcolorsArr = @[@[blue, teal]];
     /*        Module prompt         */
     column.xShowInfoText = @[@"A班级",@"B班级",@"C班级",@"D班级",@"E班级",@"F班级",@"G班级",@"H班级",@"i班级",@"J班级",@"L班级",@"M班级",@"N班级"];
     column.isShowLineChart = YES;
@@ -400,20 +461,12 @@
     table.backgroundColor = [UIColor whiteColor];
     /*       Data source array, in accordance with the data from top to bottom that each line of data, if one of the rows of a column in a number of cells, can be stored in an array of         */
     table.dataArr = @[
-                      @[@"2.4L优越版",@"2016皓白标准漆蓝棕",@[@"鸽子白",@"鹅黄",@"炫彩绿"],@[@"4"],@"价格十分优惠，相信市场会非常好"],
-                      @[@"2.4专业版",@[@"2016皓白标准漆蓝棕",@"2016晶黑珠光漆黑",@"2016流沙金珠光漆蓝棕"],@[@"鸽子白",@"鹅黄",@"炫彩绿",@"彩虹多样色"],@[@"4",@"5",@"3"],@"性价比还不错，内部配置较为不错，值得入手"]                      ];
-    table.delegate = self;
-    /*        show                            */
-    [table showAnimation];
-    [self.view addSubview:table];
-    
-    /*        Automatic calculation table height        */
-    table.frame = CGRectMake(10, 64, k_MainBoundsWidth-20, [table heightFromThisDataSource]);
-    
-    [table clear];
-    table.dataArr = @[
                       @[@"2.0L优越版",@"2016皓白标准漆蓝棕",@[@"鸽子白",@"鹅黄",@"炫彩绿"],@[@"4"],@"价格十分优惠，相信市场会非常好"],
                       @[@"2.4专业版",@[@"2016皓白标准漆蓝棕",@"2016晶黑珠光漆黑",@"2016流沙金珠光漆蓝棕"],@[@"鸽子白",@"鹅黄",@"炫彩绿",@"彩虹多样色"],@[@"4",@"5",@"3"],@"性价比还不错，内部配置较为不错，值得入手"]                      ];
+    table.delegate = self;
+    // 先确定高度，再提交一次绘制。
+    table.frame = CGRectMake(10, 64, k_MainBoundsWidth-20, [table heightFromThisDataSource]);
+    [self.view addSubview:table];
     [table showAnimation];
 }
 
@@ -449,6 +502,258 @@
 
 
 
+
+/// 用访客来源、页面与结果三列展示多入多出的真实比例。
+- (void)showSankey {
+    JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 275)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.nodeTitles = @[@"搜索", @"分享", @"首页", @"活动页", @"下单", @"离开"];
+    chart.links = @[[[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:2 value:80],
+                    [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:2 value:28],
+                    [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:3 value:50],
+                    [[JHSankeyLink alloc] initWithSourceIndex:2 targetIndex:4 value:28],
+                    [[JHSankeyLink alloc] initWithSourceIndex:2 targetIndex:5 value:80],
+                    [[JHSankeyLink alloc] initWithSourceIndex:3 targetIndex:4 value:22],
+                    [[JHSankeyLink alloc] initWithSourceIndex:3 targetIndex:5 value:28]];
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 使用简化的美国四角州地理边界，展示离线分区着色和缺测区域。
+- (void)showMapChart {
+    JHMapChart *chart = [[JHMapChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 300)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    NSString *json = @"{\"type\":\"FeatureCollection\",\"features\":["
+      "{\"type\":\"Feature\",\"id\":\"UT\",\"properties\":{\"name\":\"犹他州\"},\"geometry\":{\"type\":\"Polygon\","
+      "\"coordinates\":[[[-114.05,37],[-109.05,37],[-109.05,41],[-111.05,41],[-111.05,42],[-114.05,42],[-114.05,37]]]}},"
+      "{\"type\":\"Feature\",\"id\":\"CO\",\"properties\":{\"name\":\"科罗拉多州\"},\"geometry\":{\"type\":\"Polygon\","
+      "\"coordinates\":[[[-109.05,37],[-102.05,37],[-102.05,41],[-109.05,41],[-109.05,37]]]}},"
+      "{\"type\":\"Feature\",\"id\":\"AZ\",\"properties\":{\"name\":\"亚利桑那州\"},\"geometry\":{\"type\":\"Polygon\","
+      "\"coordinates\":[[[-114.05,37],[-109.05,37],[-109.05,31.33],[-111.08,31.33],[-114.73,32.72],[-114.05,37]]]}},"
+      "{\"type\":\"Feature\",\"id\":\"NM\",\"properties\":{\"name\":\"新墨西哥州\"},\"geometry\":{\"type\":\"Polygon\","
+      "\"coordinates\":[[[-109.05,37],[-103,37],[-103,32],[-106.62,32],[-106.62,31.33],[-109.05,31.33],[-109.05,37]]]}}]}";
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    chart.regions = [JHMapRegion regionsFromGeoJSONData:data identifierProperty:nil error:NULL];
+    chart.valuesByRegion = @{@"UT": @42, @"CO": @78, @"AZ": @55};
+    chart.colorDomain = @[@0, @100];
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 让矩形树图和旭日图对照展示同一组类别及其子分类的权重。
+- (void)showHierarchy:(JHHierarchyChartStyle)style {
+    JHHierarchyChart *chart = [[JHHierarchyChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 300)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.style = style;
+    JHHierarchyNode *electronics = [[JHHierarchyNode alloc] initWithTitle:@"电子产品" children:@[
+        [[JHHierarchyNode alloc] initWithTitle:@"手机" weight:42],
+        [[JHHierarchyNode alloc] initWithTitle:@"平板" weight:18],
+        [[JHHierarchyNode alloc] initWithTitle:@"配件" weight:10]]];
+    JHHierarchyNode *home = [[JHHierarchyNode alloc] initWithTitle:@"家居" children:@[
+        [[JHHierarchyNode alloc] initWithTitle:@"灯具" weight:12],
+        [[JHHierarchyNode alloc] initWithTitle:@"布艺" weight:10]]];
+    JHHierarchyNode *books = [[JHHierarchyNode alloc] initWithTitle:@"图书" children:@[
+        [[JHHierarchyNode alloc] initWithTitle:@"科普" weight:4],
+        [[JHHierarchyNode alloc] initWithTitle:@"小说" weight:4]]];
+    chart.root = [[JHHierarchyNode alloc] initWithTitle:@"销售分类" children:@[electronics, home, books]];
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 将设计、开发、测试与发布里程碑排到同一条时间轴上。
+- (void)showGantt {
+    JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 280)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800];
+    NSDate *designEnd = [start dateByAddingTimeInterval:4 * 86400];
+    NSDate *developmentEnd = [start dateByAddingTimeInterval:10 * 86400];
+    NSDate *release = [start dateByAddingTimeInterval:15 * 86400];
+    chart.tasks = @[[[JHGanttTask alloc] initWithTitle:@"设计" startDate:start endDate:designEnd progress:1],
+                    [[JHGanttTask alloc] initWithTitle:@"开发" startDate:designEnd endDate:developmentEnd progress:0.65],
+                    [[JHGanttTask alloc] initWithTitle:@"回归测试" startDate:developmentEnd endDate:release progress:0.20],
+                    [[JHGanttTask alloc] initWithTitle:@"发布" startDate:release endDate:release progress:0]];
+    chart.predecessorsByTaskIndex = @{@1: [NSIndexSet indexSetWithIndex:0], @2: [NSIndexSet indexSetWithIndex:1],
+                                     @3: [NSIndexSet indexSetWithIndex:2]};
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 显示收入减掉成本和费用后的累计结果。
+- (void)showWaterfall {
+    JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 290)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.xLabels = @[@"收入", @"成本", @"毛利", @"费用", @"其他", @"净额"];
+    chart.values = @[@150, @-58, NSNull.null, @-37, @12, NSNull.null];
+    NSMutableIndexSet *totals = [NSMutableIndexSet indexSetWithIndex:2];
+    [totals addIndex:5];
+    chart.totalIndexes = totals;
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 显示每个转化阶段的计数及其相对访客数的比例。
+- (void)showFunnel {
+    JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 260)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.stageLabels = @[@"访客", @"查看商品", @"加入购物车", @"结账", @"付款完成"];
+    chart.values = @[@1200, @870, @480, @350, @240];
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 用三个色段展示目标达成率当前的位置。
+- (void)showGauge {
+    JHGaugeChart *chart = [[JHGaugeChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 260)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.value = 76;
+    chart.unit = @"%";
+    chart.bands = @[[[JHGaugeBand alloc] initWithUpperBound:45 color:[UIColor colorWithRed:0.78 green:0.29 blue:0.24 alpha:1]],
+                    [[JHGaugeBand alloc] initWithUpperBound:70 color:[UIColor colorWithRed:0.82 green:0.53 blue:0.14 alpha:1]],
+                    [[JHGaugeBand alloc] initWithUpperBound:100 color:[UIColor colorWithRed:0.14 green:0.55 blue:0.42 alpha:1]]];
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 生成可缩放的日线样本，价格和成交量随窗口一起移动。
+- (void)showFinancialChart:(JHFinancialChartStyle)style {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 330)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.style = style;
+    chart.risingColor = [UIColor colorWithRed:0.74 green:0.20 blue:0.19 alpha:1];
+    chart.fallingColor = [UIColor colorWithRed:0.08 green:0.54 blue:0.32 alpha:1];
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = @"MM-dd";
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    chart.dateFormatter = formatter;
+    NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800]; // 2026-09-01 UTC
+    NSMutableArray *samples = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 90; i++) {
+        double open = 75 + i * 0.22 + sin(i * 0.41) * 4;
+        double close = open + cos(i * 1.6) * 2.8;
+        double low = MIN(open, close) - 0.8 - i % 4 * 0.3;
+        double high = MAX(open, close) + 0.9 + i % 5 * 0.2;
+        NSDate *day = [start dateByAddingTimeInterval:i * 86400];
+        [samples addObject:[[JHFinancialSample alloc] initWithDate:day open:open high:high low:low
+                                                          close:close volume:80 + (i * 37) % 280]];
+    }
+    chart.visibleRange = NSMakeRange(NSNotFound, 38);
+    chart.samples = samples;
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 展示分组区间、带估计值的置信区间或样本分布。
+- (void)showIntervals:(JHIntervalChartStyle)style {
+    JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 290)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.style = style;
+    if (style == JHIntervalChartStyleBoxPlot) {
+        chart.xLabels = @[@"A 组", @"B 组", @"C 组", @"D 组"];
+        chart.samples = @[[JHIntervalSample boxWithValues:@[@11, @14, @15, @16, @18, @18, @20, @37]],
+                          [JHIntervalSample boxWithValues:@[@8, @13, @15, @19, @21, @23, @25]],
+                          [JHIntervalSample boxWithValues:@[@11, @12, @16, @22, @25, @25, @29, @32]],
+                          [JHIntervalSample boxWithValues:@[@2, @18, @20, @22, @23, @27, @28, @30]]];
+    } else {
+        chart.xLabels = @[@"一月", @"二月", @"三月", @"四月", @"五月", @"六月"];
+        chart.samples = @[[JHIntervalSample rangeFrom:8 to:19 estimate:12],
+                          [JHIntervalSample rangeFrom:12 to:24 estimate:16],
+                          [JHIntervalSample rangeFrom:13 to:26 estimate:19],
+                          [JHIntervalSample rangeFrom:11 to:22 estimate:17],
+                          [JHIntervalSample rangeFrom:16 to:33 estimate:26],
+                          [JHIntervalSample rangeFrom:17 to:37 estimate:29]];
+    }
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 展示工作时段的矩阵热力图，或将日数据排成按周浏览的日历。
+- (void)showHeatmap:(BOOL)calendarStyle {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 270)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.colorDomain = @[@0, @60];
+    if (calendarStyle) {
+        NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+        calendar.firstWeekday = 2;
+        NSDateComponents *components = [NSDateComponents new];
+        components.year = 2026;
+        components.month = 9;
+        components.day = 1;
+        NSDate *start = [calendar dateFromComponents:components], *end = start;
+        NSMutableDictionary *daily = [NSMutableDictionary dictionary];
+        for (NSUInteger day = 0; day < 66; day++) {
+            end = [calendar dateByAddingUnit:NSCalendarUnitDay value:day toDate:start options:0];
+            if (day % 9) daily[end] = @((day * day + 11 * day + 5) % 61);
+        }
+        [chart setCalendarValues:daily fromDate:start throughDate:end calendar:calendar];
+    } else {
+        chart.xLabels = @[@"08:00", @"10:00", @"12:00", @"14:00", @"16:00", @"18:00"];
+        chart.yLabels = @[@"周一", @"周二", @"周三", @"周四", @"周五"];
+        chart.values = @[@[@10, @28, @37, @53, @39, @12],
+                         @[@15, @33, @45, @57, @34, @16],
+                         @[@9, @40, NSNull.null, @60, @44, @13],
+                         @[@12, @34, @39, @49, @37, @14],
+                         @[@17, @29, @32, @42, @32, @21]];
+    }
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 将一组原始测量值分箱，展示相邻区间的频数。
+- (void)showHistogram {
+    JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 290)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.samples = @[@36, @41, @42, @45, @48, @50, @50, @52, @53, @54, @56, @58,
+                      @59, @60, @62, @64, @65, @66, @67, @71, @75, @81];
+    chart.binEdges = @[@30, @40, @50, @60, @70, @80, @90];
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 在同一组时间数据上展示实际累计值或百分比构成。
+- (void)showStackedAreas:(JHLineChartAreaStacking)stacking {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 290)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.contentInsets = UIEdgeInsetsMake(24, 38, 24, 16);
+    chart.xLineDataArr = @[@"一月", @"二月", @"三月", @"四月", @"五月", @"六月"];
+    chart.valueArr = @[@[@12, @18, @17, @25, @20, @29],
+                       @[@15, @14, @19, @21, @26, @18],
+                       @[@7, @12, @11, @15, @19, @22]];
+    NSArray<UIColor *> *colors = @[[UIColor colorWithRed:0.13 green:0.36 blue:0.70 alpha:1],
+                                   [UIColor colorWithRed:0.07 green:0.52 blue:0.42 alpha:1],
+                                   [UIColor colorWithRed:0.75 green:0.35 blue:0.10 alpha:1]];
+    chart.valueLineColorArr = colors;
+    chart.contentFillColorArr = @[[colors[0] colorWithAlphaComponent:0.36],
+                                 [colors[1] colorWithAlphaComponent:0.36],
+                                 [colors[2] colorWithAlphaComponent:0.36]];
+    chart.contentFill = YES;
+    chart.areaStacking = stacking;
+    chart.hasPoint = NO;
+    chart.showPointDescription = NO;
+    chart.showValueLeadingLine = NO;
+    chart.showYLevelLine = YES;
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
+
+/// 用纵横坐标与独立的面积值展示气泡图。
+- (void)showBubbleChart {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 290)];
+    chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    chart.contentInsets = UIEdgeInsetsMake(24, 38, 28, 16);
+    chart.maxRadius = 28;
+    chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(-2, -1)],
+                             [NSValue valueWithCGPoint:CGPointMake(0, 2)],
+                             [NSValue valueWithCGPoint:CGPointMake(3, 2)],
+                             [NSValue valueWithCGPoint:CGPointMake(7, 5)]];
+    chart.bubbleSizeArray = @[@3, @4, @9, @16];
+    chart.levelEnable = YES;
+    chart.levelValueArray = @[@0, @3];
+    chart.levelColorArray = @[[UIColor colorWithRed:0.85 green:0.30 blue:0.24 alpha:0.8],
+                             [UIColor colorWithRed:0.16 green:0.46 blue:0.76 alpha:0.8],
+                             [UIColor colorWithRed:0.13 green:0.60 blue:0.48 alpha:0.8]];
+    [self.view addSubview:chart];
+    [chart showAnimation];
+}
 
 - (void)showScatterChart{
     

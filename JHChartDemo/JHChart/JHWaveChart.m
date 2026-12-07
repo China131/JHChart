@@ -8,10 +8,32 @@
 
 #import "JHWaveChart.h"
 
+static const NSUInteger JHWaveCanvasThreshold = 1024;
+static const CGFloat JHWaveCanvasMaxPixels = 2000000;
+
+@interface JHWaveCanvas : CALayer
+@property (nonatomic, strong) CAShapeLayer *stroke;
+@end
+
+@implementation JHWaveCanvas
+/// 使用同一条路径和圆端点描边，将密集静态波形直接绘制到画布。
+- (void)drawInContext:(CGContextRef)context {
+    if (!_stroke.path || !_stroke.strokeColor) return;
+    CGContextSetLineWidth(context, _stroke.lineWidth);
+    CGContextSetMiterLimit(context, _stroke.miterLimit);
+    CGContextSetLineCap(context, kCGLineCapRound);
+    CGContextSetStrokeColorWithColor(context, _stroke.strokeColor);
+    CGContextAddPath(context, _stroke.path);
+    CGContextStrokePath(context);
+}
+@end
+
 @interface JHWaveChart ()
 @property (nonatomic) JHWaveChartType waveChartType;
 @property (nonatomic, strong) CAShapeLayer *waveLayer;
+@property (nonatomic, strong) JHWaveCanvas *waveCanvas;
 @property (nonatomic) CGRect drawnBounds;
+@property (nonatomic) CGRect drawnPlot;
 @end
 
 @implementation JHWaveChart
@@ -52,8 +74,14 @@
 
 /// 修改 X 刻度后重新对齐波形与标签。
 - (void)setXLineDataArr:(NSArray *)xLineDataArr {
+    NSUInteger oldCount = MAX(_valueDataArr.count, _xLineDataArr.count);
     _xLineDataArr = [xLineDataArr copy];
-    [self renderWaveWithAnimation:NO];
+    if (oldCount != MAX(_valueDataArr.count, _xLineDataArr.count) ||
+        !CGRectEqualToRect(_drawnPlot, [self plotBounds])) {
+        [self renderWaveWithAnimation:NO];
+    } else {
+        [self setNeedsDisplay];
+    }
 }
 
 /// 布局确定尺寸后按新尺寸绘图。
@@ -87,28 +115,23 @@
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat baseline = [self baselineForPlot:plot];
     CGFloat step = [self xStepForPlot:plot];
-    [self drawLineWithContext:context andStarPoint:CGPointMake(CGRectGetMinX(plot), baseline)
+    CGPoint origin = CGPointMake(CGRectGetMinX(plot), baseline);
+    [self drawLineWithContext:context andStarPoint:origin
                   andEndPoint:CGPointMake(CGRectGetMaxX(plot), baseline) andIsDottedLine:NO andColor:self.xAndYLineColor];
-    for (NSUInteger i = 0; i < _xLineDataArr.count; i++) {
-        CGFloat x = CGRectGetMinX(plot) + i * step;
-        [self drawLineWithContext:context andStarPoint:CGPointMake(x, baseline)
-                      andEndPoint:CGPointMake(x, baseline - 3) andIsDottedLine:NO andColor:self.xAndYLineColor];
-        NSString *text = [_xLineDataArr[i] description];
-        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:text];
-        [self drawText:text andContext:context atPoint:CGPointMake(x - size.width / 2, baseline + 3)
-             WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
-    }
+    [self drawHorizontalTicks:_xLineDataArr origin:origin width:CGRectGetWidth(plot) labelOffset:3
+                     position:^CGFloat(NSUInteger index) { return origin.x + index * step; } context:context];
 }
 
 /// 将相邻采样点连成曲线，缺失数值开始新的线段。
 - (void)renderWaveWithAnimation:(BOOL)animated {
-    [_waveLayer removeFromSuperlayer];
-    _waveLayer = nil;
     _drawnBounds = self.bounds;
-    [self setNeedsDisplay];
-
     CGRect plot = [self plotBounds];
-    if (CGRectIsEmpty(plot) || !_valueDataArr.count) return;
+    _drawnPlot = plot;
+    [self setNeedsDisplay];
+    if (CGRectIsEmpty(plot) || !_valueDataArr.count) {
+        [self removeWaveLayers];
+        return;
+    }
     CGFloat baseline = [self baselineForPlot:plot];
     self.chartOrigin = CGPointMake(CGRectGetMinX(plot), baseline);
     BOOL signedWave = _waveChartType == JHWaveChartUpAndDownType;
@@ -119,8 +142,9 @@
         if (isfinite(number)) maximum = MAX(maximum, signedWave ? fabs(number) : number);
     }
     CGFloat step = [self xStepForPlot:plot];
+    BOOL curveIsVisible = step >= 2 / MAX(1, self.contentScaleFactor);
     CGFloat height = baseline - CGRectGetMinY(plot);
-    UIBezierPath *path = [UIBezierPath bezierPath];
+    CGMutablePathRef path = CGPathCreateMutable();
     CGPoint previous = CGPointZero;
     BOOL hasPrevious = NO;
     for (NSUInteger i = 0; i < _valueDataArr.count; i++) {
@@ -133,26 +157,78 @@
         if (!signedWave) number = MAX(0, number);
         CGFloat y = maximum ? baseline - number / maximum * height : baseline;
         CGPoint point = CGPointMake(self.chartOrigin.x + i * step, y);
-        if (hasPrevious) {
+        if (hasPrevious && curveIsVisible) {
             CGFloat middleX = (previous.x + point.x) / 2;
-            [path addCurveToPoint:point controlPoint1:CGPointMake(middleX, previous.y)
-                                   controlPoint2:CGPointMake(middleX, point.y)];
+            CGPathAddCurveToPoint(path, NULL, middleX, previous.y, middleX, point.y, point.x, point.y);
+        } else if (hasPrevious) {
+            CGPathAddLineToPoint(path, NULL, point.x, point.y);
         } else {
-            [path moveToPoint:CGPointMake(point.x - 0.5, point.y)];
-            [path addLineToPoint:point];
+            CGPathMoveToPoint(path, NULL, point.x - 0.5, point.y);
+            CGPathAddLineToPoint(path, NULL, point.x, point.y);
         }
         previous = point;
         hasPrevious = YES;
     }
-    if (CGPathIsEmpty(path.CGPath)) return;
-    _waveLayer = [CAShapeLayer layer];
-    _waveLayer.path = path.CGPath;
+    if (CGPathIsEmpty(path)) {
+        CGPathRelease(path);
+        [self removeWaveLayers];
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_waveLayer) {
+        _waveLayer = [CAShapeLayer layer];
+        _waveLayer.fillColor = UIColor.clearColor.CGColor;
+        _waveLayer.lineWidth = 1.5;
+        _waveLayer.lineCap = kCALineCapRound;
+    }
+    _waveLayer.path = path;
+    CGPathRelease(path);
     _waveLayer.strokeColor = self.xAndYLineColor.CGColor;
-    _waveLayer.fillColor = UIColor.clearColor.CGColor;
-    _waveLayer.lineWidth = 1.5;
-    _waveLayer.lineCap = kCALineCapRound;
-    [self.layer addSublayer:_waveLayer];
-    if (animated && self.animationDuration > 0) {
+    [_waveLayer removeAnimationForKey:@"strokeEnd"];
+    [self presentWaveAnimated:animated && self.animationDuration > 0];
+    [CATransaction commit];
+    if (animated) [self animateWave];
+}
+
+/// 静态密集波形使用定尺寸缓冲，显式描边动画直接使用原矢量图层。
+- (void)presentWaveAnimated:(BOOL)animated {
+    if (!animated && _valueDataArr.count >= JHWaveCanvasThreshold) {
+        CGFloat margin = _waveLayer.lineWidth * _waveLayer.miterLimit;
+        CGRect area = CGRectInset(CGPathGetPathBoundingBox(_waveLayer.path), -margin, -margin);
+        if (self.clipsToBounds) area = CGRectIntersection(area, self.bounds);
+        CGFloat scale = MAX(1, self.contentScaleFactor);
+        area = CGRectIntegral(area);
+        if (!CGRectIsEmpty(area) && area.size.width * area.size.height * scale * scale <= JHWaveCanvasMaxPixels) {
+            [_waveLayer removeFromSuperlayer];
+            if (!_waveCanvas) {
+                _waveCanvas = [JHWaveCanvas layer];
+                _waveCanvas.stroke = _waveLayer;
+                [self.layer addSublayer:_waveCanvas];
+            }
+            _waveCanvas.frame = area;
+            _waveCanvas.bounds = area;
+            _waveCanvas.contentsScale = scale;
+            [_waveCanvas setNeedsDisplay];
+            return;
+        }
+    }
+    [_waveCanvas removeFromSuperlayer];
+    _waveCanvas = nil;
+    if (!_waveLayer.superlayer) [self.layer addSublayer:_waveLayer];
+}
+
+/// 空数据时合并清理路径与画布。
+- (void)removeWaveLayers {
+    [_waveCanvas removeFromSuperlayer];
+    [_waveLayer removeFromSuperlayer];
+    _waveCanvas = nil;
+    _waveLayer = nil;
+}
+
+/// 对已生成的路径执行显式动画。
+- (void)animateWave {
+    if (self.animationDuration > 0) {
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         animation.fromValue = @0;
         animation.toValue = @1;
@@ -163,7 +239,19 @@
 
 /// 开始绘制数据曲线。
 - (void)showAnimation {
-    [self renderWaveWithAnimation:YES];
+    if (!_waveLayer || !CGRectEqualToRect(_drawnBounds, self.bounds) ||
+        !CGRectEqualToRect(_drawnPlot, [self plotBounds])) {
+        [self renderWaveWithAnimation:YES];
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _waveLayer.strokeColor = self.xAndYLineColor.CGColor;
+    [_waveLayer removeAnimationForKey:@"strokeEnd"];
+    [self presentWaveAnimated:self.animationDuration > 0];
+    [CATransaction commit];
+    [self animateWave];
+    [self setNeedsDisplay];
 }
 
 /// 清空波形数据并移除曲线。

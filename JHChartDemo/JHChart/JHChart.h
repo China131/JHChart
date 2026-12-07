@@ -150,4 +150,12 @@
 - (CGSize)sizeOfStringWithMaxSize:(CGSize)maxSize
                          textFont:(CGFloat)fontSize
                         aimString:(NSString *)aimString;
+
+/// 按可用宽度绘制水平刻度。position 返回原始下标对应的视图 X 坐标。
+- (void)drawHorizontalTicks:(NSArray *)ticks
+                     origin:(CGPoint)origin
+                      width:(CGFloat)width
+                 labelOffset:(CGFloat)labelOffset
+                   position:(CGFloat (^)(NSUInteger index))position
+                    context:(CGContextRef)context;
 @end

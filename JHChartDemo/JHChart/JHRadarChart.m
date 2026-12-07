@@ -11,11 +11,11 @@
 @interface JHRadarChart ()
 
 @property (nonatomic,assign)CGFloat chartRadius;
-@property (nonatomic,strong)NSMutableArray *chartLayers;
+@property (nonatomic, strong) NSMutableArray<CAShapeLayer *> *gridLayers;
+@property (nonatomic, strong) NSMutableArray<CAShapeLayer *> *seriesLayers;
+@property (nonatomic, copy) NSArray *gridConfiguration;
+@property (nonatomic, strong) NSData *axisDirections;
 @property (nonatomic,strong)NSMutableArray *axisLabels;
-@property (nonatomic,strong)NSMutableArray * drawPointArray;
-
-@property (nonatomic,strong)NSMutableArray * baseDrawPointArray;
 @property (nonatomic, copy) NSArray<NSArray *> *displayedValues;
 @property (nonatomic, strong) UILabel *axisValueLabel;
 @property (nonatomic) BOOL customOrigin;
@@ -25,24 +25,6 @@
 
 @implementation JHRadarChart
 
-
--(NSMutableArray *)drawPointArray{
-    
-    if (!_drawPointArray) {
-        _drawPointArray = [NSMutableArray array];
-    }
-    
-    return _drawPointArray;
-}
-
-
--(NSMutableArray *)baseDrawPointArray{
-    
-    if (!_baseDrawPointArray) {
-        _baseDrawPointArray = [NSMutableArray array];
-    }
-    return _baseDrawPointArray;
-}
 
 -(void)setLayerCount:(NSInteger)layerCount{
     
@@ -68,7 +50,8 @@
 
 /// 使用当前尺寸设置雷达图的默认绘制属性。
 - (void)configureRadarDefaults {
-    _chartLayers = [NSMutableArray array];
+    _gridLayers = [NSMutableArray array];
+    _seriesLayers = [NSMutableArray array];
     _axisLabels = [NSMutableArray array];
     self.layerCount = 3;
     [self updateRadarGeometry];
@@ -101,239 +84,155 @@
     if (_axisLabels.count && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self showAnimation];
 }
 
-/**
- *  初始化点数组
- */
-- (void)configDrawingData{
-    
-    
-    if (self.valueDataArray.count==0) {
-        return;
-    }
-    
-
-    CGFloat perAngle = M_PI * 2 / self.valueDescArray.count;
-    for (NSInteger i = 0; i<self.valueDataArray.count; i++) {
-        
-        NSArray *valueArray = [self.valueDataArray objectAtIndex:i];
-        NSMutableArray *cacheArray = [NSMutableArray array];
-        
-        for (NSInteger j = 0; j<valueArray.count; j++) {
-            CGFloat value = [[valueArray objectAtIndex:j] floatValue];
-            
-            value = (value>self.perfectNumber?self.perfectNumber:value);
-            
-            CGPoint cachePoint = CGPointMake(self.chartOrigin.x + value / self.perfectNumber * self.chartRadius * sin(j * perAngle), self.chartOrigin.y - value / self.perfectNumber * self.chartRadius * cos(j * perAngle));
-            [cacheArray addObject:[NSValue valueWithCGPoint:cachePoint]];
-            
-        }
-        
-        [self.drawPointArray addObject:[cacheArray copy]];
-        
-    }
-    
+/// 将会改变网格或标签的配置和纯数据刷新区分开。
+- (NSArray *)currentGridConfiguration {
+    id empty = NSNull.null;
+    return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithCGPoint:self.chartOrigin],
+             @(_layerCount), @(_showsAxisValuesOnTap), [[NSArray alloc] initWithArray:_valueDescArray copyItems:YES],
+             _descTextFont ?: empty, _descTextColor ?: empty, _layerFillColor ?: empty,
+             _layerBoardColor ?: empty, _speraLineColor ?: empty];
 }
 
-
-- (void)configBaseViewDataArray{
-    
-    [self.baseDrawPointArray removeAllObjects];
-    CGFloat perLength = self.chartRadius / self.layerCount;
-    
-    CGFloat perAngle = M_PI * 2 / self.valueDescArray.count;
-    
-    for (NSInteger i = 0; i<self.layerCount; i++) {
-        
-        NSMutableArray *cacheArray = [NSMutableArray array];
-        CGFloat cacheLength = (i+1) * perLength;
-        for (NSInteger j = 0; j<self.valueDescArray.count; j++) {
-            
-            CGPoint cachePoint = CGPointMake(self.chartOrigin.x + cacheLength * sin(j * perAngle) , self.chartOrigin.y - cacheLength * cos(j * perAngle));
-            
-//            NSLog(@"-----%-----i== %ld     ======%@",j * perAngle,i,NSStringFromCGPoint(cachePoint));
-            NSValue *cacheValue = [NSValue valueWithCGPoint:cachePoint];
-            [cacheArray addObject:cacheValue];
-            
-            
-            if (i==0) {
-                
-                CGFloat widthLimit = MIN(100, CGRectGetWidth(self.bounds));
-                CGFloat width = MIN(widthLimit, ceil([self sizeOfStringWithMaxSize:CGSizeMake(widthLimit, 20)
-                                                                                 textFont:self.descTextFont.pointSize
-                                                                                aimString:self.valueDescArray[j]].width));
-                CGFloat height = MIN(20, CGRectGetHeight(self.bounds));
-                UILabel *cacheLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)];
-                cacheLabel.font = self.descTextFont;
-                CGFloat x = self.chartOrigin.x + (self.chartRadius + width / 2 + 5) * sin(j * perAngle);
-                CGFloat y = self.chartOrigin.y - (self.chartRadius + 15) * cos(j * perAngle);
-                x = MIN(CGRectGetMaxX(self.bounds) - width / 2, MAX(CGRectGetMinX(self.bounds) + width / 2, x));
-                CGFloat halfHeight = height / 2;
-                y = MIN(CGRectGetMaxY(self.bounds) - halfHeight, MAX(CGRectGetMinY(self.bounds) + halfHeight, y));
-                cacheLabel.center = CGPointMake(x, y);
-                cacheLabel.text = self.valueDescArray[j];
-                cacheLabel.textColor = self.descTextColor;
-                cacheLabel.tag = j;
-                if (_showsAxisValuesOnTap) {
-                    cacheLabel.userInteractionEnabled = YES;
-                    [cacheLabel addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAxisTap:)]];
-                }
-                [_axisLabels addObject:cacheLabel];
-                [self addSubview:cacheLabel];
-            }
-
-            
-        }
-        
-        [self.baseDrawPointArray addObject:[cacheArray copy]];
-        [cacheArray removeAllObjects];
-        
+/// 绘制共享网格并预计算各轴方向，数值刷新沿用静态的布局。
+- (void)drawRadarGrid {
+    NSUInteger count = _valueDescArray.count;
+    NSMutableData *directions = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
+    CGPoint *axes = directions.mutableBytes;
+    CGFloat angle = 2 * M_PI / count;
+    for (NSUInteger i = 0; i < count; i++) {
+        axes[i] = CGPointMake(sin(i * angle), -cos(i * angle));
+        [self addLabelForAxis:i direction:axes[i]];
     }
-    
-    
-    
+
+    _axisDirections = directions;
+    CGPoint origin = self.chartOrigin;
+    for (NSInteger ring = self.layerCount; ring > 0; ring--) {
+        CGFloat radius = _chartRadius * ring / self.layerCount;
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPathMoveToPoint(path, NULL, origin.x + axes[0].x * radius, origin.y + axes[0].y * radius);
+        for (NSUInteger i = 1; i < count; i++) {
+            CGPathAddLineToPoint(path, NULL, origin.x + axes[i].x * radius, origin.y + axes[i].y * radius);
+        }
+        CGPathCloseSubpath(path);
+        [_gridLayers addObject:[self addRadarPath:path fill:self.layerFillColor stroke:self.layerBoardColor]];
+        CGPathRelease(path);
+    }
+
+    CGMutablePathRef spokes = CGPathCreateMutable();
+    for (NSUInteger i = 0; i < count; i++) {
+        CGPathMoveToPoint(spokes, NULL, origin.x, origin.y);
+        CGPathAddLineToPoint(spokes, NULL, origin.x + axes[i].x * _chartRadius, origin.y + axes[i].y * _chartRadius);
+    }
+    [_gridLayers addObject:[self addRadarPath:spokes fill:UIColor.clearColor stroke:self.speraLineColor]];
+    CGPathRelease(spokes);
 }
 
-
-/**
- *  添加基本的视图模块
- */
-- (void)drawBaseView{
-    for (NSInteger i = self.baseDrawPointArray.count-1; i>=0; i--) {
-        CAShapeLayer *shapeLayer = [CAShapeLayer layer];
-        
-        UIBezierPath *path = [UIBezierPath bezierPath];
-        NSArray * cacheArray = [self.baseDrawPointArray objectAtIndex:i];
-        for (NSInteger j = 0; j<cacheArray.count; j++) {
-            
-            NSValue *cacheValue = [cacheArray objectAtIndex:j];
-            CGPoint currentCachePoint = [cacheValue CGPointValue];
-            
-            
-            if (j==0) {
-                [path moveToPoint:currentCachePoint];
-            }else if(j==cacheArray.count){
-                [path addLineToPoint:currentCachePoint];
-                [path moveToPoint:currentCachePoint];
-            }else{
-                [path addLineToPoint:currentCachePoint];
-            }
+/// 只替换数据多边形，几何和配色不变的网格留在原处。
+- (void)drawRadarSeries {
+    const CGPoint *axes = _axisDirections.bytes;
+    NSUInteger count = _axisDirections.length / sizeof(CGPoint);
+    CGPoint origin = self.chartOrigin;
+    for (NSUInteger series = 0; series < _valueDataArray.count; series++) {
+        NSArray *values = _valueDataArray[series];
+        if (!values.count) continue;
+        CGMutablePathRef path = CGPathCreateMutable();
+        for (NSUInteger i = 0; i < values.count; i++) {
+            CGFloat fraction = MIN([values[i] doubleValue], (double)self.perfectNumber) / self.perfectNumber;
+            CGPoint direction = axes[i % count];
+            CGFloat x = origin.x + direction.x * _chartRadius * fraction;
+            CGFloat y = origin.y + direction.y * _chartRadius * fraction;
+            if (i == 0) CGPathMoveToPoint(path, NULL, x, y);
+            else CGPathAddLineToPoint(path, NULL, x, y);
         }
-        
-        [path closePath];
-        shapeLayer.path = path.CGPath;
-        shapeLayer.fillColor = self.layerFillColor.CGColor;
-        shapeLayer.strokeColor = self.layerBoardColor.CGColor;
-        [_chartLayers addObject:shapeLayer];
-        [self.layer addSublayer:shapeLayer];
+        CGPathCloseSubpath(path);
+        UIColor *fill = series < _valueDrawFillColorArray.count ? _valueDrawFillColorArray[series] : UIColor.clearColor;
+        UIColor *stroke = series < _valueBoardColorArray.count ? _valueBoardColorArray[series] : UIColor.clearColor;
+        [_seriesLayers addObject:[self addRadarPath:path fill:fill stroke:stroke]];
+        CGPathRelease(path);
     }
-    
-    CAShapeLayer *shapeLayer = [CAShapeLayer layer];
-    
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    [path closePath];
-    [path moveToPoint:self.chartOrigin];
-    NSMutableArray * cacheArray = [self.baseDrawPointArray lastObject];
-    for (NSInteger j = 0; j<cacheArray.count; j++) {
-        NSValue *cacheValue = [cacheArray objectAtIndex:j];
-        CGPoint currentCachePoint = [cacheValue CGPointValue];
-        
-        [path addLineToPoint:currentCachePoint];
-        [path moveToPoint:self.chartOrigin];
-    }
-    shapeLayer.path = path.CGPath;
-    shapeLayer.strokeColor = self.speraLineColor.CGColor;
-    [_chartLayers addObject:shapeLayer];
-    [self.layer addSublayer:shapeLayer];
-    
-    
-    
-
 }
 
-
-- (void)drawValueView{
-    
-    
-    if (self.drawPointArray.count==0) {
-        return;
-    }
-    
-    
-    for (NSInteger i = 0 ; i<self.drawPointArray.count; i++) {
-        
-        NSArray *cacheArray = [self.drawPointArray objectAtIndex:i];
-        UIBezierPath *path = [UIBezierPath bezierPath];
-        for (NSInteger j = 0; j<cacheArray.count; j++) {
-            
-            
-            
-            if (j==0) {
-                [path moveToPoint:[[cacheArray objectAtIndex:j] CGPointValue]];
-            }else{
-                [path addLineToPoint:[[cacheArray objectAtIndex:j] CGPointValue]];
-            }
-
-        }
-        [path closePath];
-        CAShapeLayer *shaper = [CAShapeLayer layer];
-        shaper.path = path.CGPath;
-        shaper.borderWidth = 1.0;
-        UIColor *cacheColor = [UIColor clearColor];
-        if (self.valueDrawFillColorArray.count>i) {
-            cacheColor = self.valueDrawFillColorArray[i];
-        }
-        shaper.fillColor = cacheColor.CGColor;
-        
-        
-        if (self.valueBoardColorArray.count>i) {
-            cacheColor = self.valueBoardColorArray[i];
-        }else{
-            cacheColor = [UIColor clearColor];
-        }
-        shaper.strokeColor = cacheColor.CGColor;
-        
-        
-        [_chartLayers addObject:shaper];
-        [self.layer addSublayer:shaper];
-        
-    }
-    
-    
-    
+/// 创建统一样式的网格或数据图层。
+- (CAShapeLayer *)addRadarPath:(CGPathRef)path fill:(UIColor *)fill stroke:(UIColor *)stroke {
+    CAShapeLayer *layer = [CAShapeLayer layer];
+    layer.path = path;
+    layer.fillColor = fill.CGColor;
+    layer.strokeColor = stroke.CGColor;
+    [self.layer addSublayer:layer];
+    return layer;
 }
 
-/// 移除所有自有图层、轴标签和数据点，包括每一级背景网格。
-- (void)clear {
-    for (CALayer *layer in _chartLayers) [layer removeFromSuperlayer];
+/// 依据共享方向放置可点击的轴标签。
+- (void)addLabelForAxis:(NSUInteger)index direction:(CGPoint)direction {
+    NSString *text = _valueDescArray[index];
+    CGFloat widthLimit = MIN(100, CGRectGetWidth(self.bounds));
+    CGSize textSize = [self sizeOfStringWithMaxSize:CGSizeMake(widthLimit, 20)
+                                           textFont:self.descTextFont.pointSize aimString:text];
+    CGFloat width = MIN(widthLimit, ceil(textSize.width));
+    CGFloat height = MIN(20, CGRectGetHeight(self.bounds));
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)];
+    label.font = self.descTextFont;
+    CGFloat x = self.chartOrigin.x + (_chartRadius + width / 2 + 5) * direction.x;
+    CGFloat y = self.chartOrigin.y + (_chartRadius + 15) * direction.y;
+    x = MIN(CGRectGetMaxX(self.bounds) - width / 2, MAX(CGRectGetMinX(self.bounds) + width / 2, x));
+    y = MIN(CGRectGetMaxY(self.bounds) - height / 2, MAX(CGRectGetMinY(self.bounds) + height / 2, y));
+    label.center = CGPointMake(x, y);
+    label.text = text;
+    label.textColor = self.descTextColor;
+    label.tag = index;
+    if (_showsAxisValuesOnTap) {
+        label.userInteractionEnabled = YES;
+        [label addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAxisTap:)]];
+    }
+    [_axisLabels addObject:label];
+    [self addSubview:label];
+}
+
+/// 清理网格与标签，保留调用方添加的其他视图。
+- (void)clearRadarGrid {
+    for (CALayer *layer in _gridLayers) [layer removeFromSuperlayer];
     for (UIView *label in _axisLabels) [label removeFromSuperview];
-    [_chartLayers removeAllObjects];
+    [_gridLayers removeAllObjects];
     [_axisLabels removeAllObjects];
+    _axisDirections = nil;
+    _gridConfiguration = nil;
+}
+
+/// 清理上轮数据显示和提示。
+- (void)clearRadarSeries {
+    for (CALayer *layer in _seriesLayers) [layer removeFromSuperlayer];
+    [_seriesLayers removeAllObjects];
     [_axisValueLabel removeFromSuperview];
     _axisValueLabel = nil;
     _displayedValues = nil;
-    [_drawPointArray removeAllObjects];
-    [_baseDrawPointArray removeAllObjects];
 }
 
-/// 根据新数据完整重建雷达图。
--(void)showAnimation{
-    [self clear];
-    if (_valueDescArray.count == 0 || self.perfectNumber <= 0) return;
+/// 移除图表持有的所有视图和图层。
+- (void)clear {
+    [self clearRadarSeries];
+    [self clearRadarGrid];
+}
+
+/// 根据配置决定是否重建网格，数据更新始终刷新曲面和点击快照。
+- (void)showAnimation {
+    if (!_valueDescArray.count || self.perfectNumber <= 0) {
+        [self clear];
+        return;
+    }
     _renderedBounds = self.bounds;
     [self updateRadarGeometry];
+    NSArray *configuration = [self currentGridConfiguration];
+    [self clearRadarSeries];
+    if (![_gridConfiguration isEqual:configuration]) {
+        [self clearRadarGrid];
+        _gridConfiguration = configuration;
+        [self drawRadarGrid];
+    }
     if (_showsAxisValuesOnTap) {
         _displayedValues = [[NSArray alloc] initWithArray:self.valueDataArray ?: @[] copyItems:YES];
     }
-    [self configBaseViewDataArray];
-    [self configDrawingData];
-    [self drawBaseView];
-    [self drawValueView];
-    
+    [self drawRadarSeries];
 }
-
-
-
-
 
 /// 显示点击的维度对应的所有系列数值。
 - (void)handleAxisTap:(UITapGestureRecognizer *)tap {

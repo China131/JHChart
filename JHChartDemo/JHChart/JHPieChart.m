@@ -10,7 +10,31 @@
 #import "JHPieItemsView.h"
 #import "JHPieForeBGView.h"
 #import "JHShowInfoView.h"
-#define k_COLOR_STOCK @[[UIColor colorWithRed:244/255.0 green:161/255.0 blue:100/255.0 alpha:1],[UIColor colorWithRed:87/255.0 green:255/255.0 blue:191/255.0 alpha:1],[UIColor colorWithRed:254/255.0 green:224/255.0 blue:90/255.0 alpha:1],[UIColor colorWithRed:240/255.0 green:58/255.0 blue:63/255.0 alpha:1],[UIColor colorWithRed:147/255.0 green:111/255.0 blue:255/255.0 alpha:1],[UIColor colorWithRed:255/255.0 green:255/255.0 blue:199/255.0 alpha:1],[UIColor colorWithRed:90/255.0 green:159/255.0 blue:229/255.0 alpha:1],[UIColor colorWithRed:100/255.0 green:230/255.0 blue:95/255.0 alpha:1],[UIColor colorWithRed:33/255.0 green:255/255.0 blue:255/255.0 alpha:1],[UIColor colorWithRed:249/255.0 green:110/255.0 blue:176/255.0 alpha:1],[UIColor colorWithRed:192/255.0 green:168/255.0 blue:250/255.0 alpha:1],[UIColor colorWithRed:166/255.0 green:134/255.0 blue:54/255.0 alpha:1],[UIColor colorWithRed:217/255.0 green:221/255.0 blue:228/255.0 alpha:1],[UIColor colorWithRed:99/255.0 green:106/255.0 blue:192/255.0 alpha:1]]
+
+/// 缓存固定调色板，避免每个扇区重复创建颜色对象。
+static NSArray<UIColor *> *JHPiePalette(void) {
+    static NSArray<UIColor *> *colors;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        colors = @[
+            [UIColor colorWithRed:244/255.0 green:161/255.0 blue:100/255.0 alpha:1],
+            [UIColor colorWithRed:87/255.0 green:255/255.0 blue:191/255.0 alpha:1],
+            [UIColor colorWithRed:254/255.0 green:224/255.0 blue:90/255.0 alpha:1],
+            [UIColor colorWithRed:240/255.0 green:58/255.0 blue:63/255.0 alpha:1],
+            [UIColor colorWithRed:147/255.0 green:111/255.0 blue:255/255.0 alpha:1],
+            [UIColor colorWithRed:255/255.0 green:255/255.0 blue:199/255.0 alpha:1],
+            [UIColor colorWithRed:90/255.0 green:159/255.0 blue:229/255.0 alpha:1],
+            [UIColor colorWithRed:100/255.0 green:230/255.0 blue:95/255.0 alpha:1],
+            [UIColor colorWithRed:33/255.0 green:255/255.0 blue:255/255.0 alpha:1],
+            [UIColor colorWithRed:249/255.0 green:110/255.0 blue:176/255.0 alpha:1],
+            [UIColor colorWithRed:192/255.0 green:168/255.0 blue:250/255.0 alpha:1],
+            [UIColor colorWithRed:166/255.0 green:134/255.0 blue:54/255.0 alpha:1],
+            [UIColor colorWithRed:217/255.0 green:221/255.0 blue:228/255.0 alpha:1],
+            [UIColor colorWithRed:99/255.0 green:106/255.0 blue:192/255.0 alpha:1]
+        ];
+    });
+    return colors;
+}
 
 @interface JHPieChart () <JHPieChartDelegate>
 @property (nonatomic, strong) JHPieForeBGView *pieForeView;
@@ -22,7 +46,9 @@
 @property (nonatomic) NSInteger saveIndex;
 @property (nonatomic) CGFloat chartArcLength;
 @property (nonatomic) NSUInteger legendRowCount;
+@property (nonatomic) CGRect renderedBounds;
 @property (nonatomic, weak) JHPieItemsView *animatingSlice;
+@property (nonatomic, copy) NSArray *staticRenderingInputs;
 @end
 
 @implementation JHPieChart
@@ -48,7 +74,7 @@
 
 /// 返回扇区和图例共用的颜色。
 - (UIColor *)colorAtIndex:(NSUInteger)index {
-    NSArray *colors = _colorArr.count == _displayValues.count ? _colorArr : k_COLOR_STOCK;
+    NSArray *colors = _colorArr.count == _displayValues.count ? _colorArr : JHPiePalette();
     return colors[index % colors.count];
 }
 
@@ -91,6 +117,7 @@
 
 /// 仅移除图表创建的视图，并取消上次选中状态和串行动画回调。
 - (void)clear {
+    _staticRenderingInputs = nil;
     for (JHPieItemsView *slice in _layersArr) {
         slice.delegate = nil;
         [slice removeFromSuperview];
@@ -128,8 +155,36 @@
 
 /// 按数值的累计占比建立扇区，直径同时受可用宽高限制。
 - (void)showAnimation {
+    NSTimeInterval duration = self.animationDuration;
+    NSArray *inputs = duration <= 0 ? [self staticPieInputs] : nil;
+    if (inputs && _saveIndex == NSNotFound && [_staticRenderingInputs isEqualToArray:inputs] &&
+        CGPointEqualToPoint(self.chartOrigin, _pieForeView.center)) return;
+
+    [self renderValues:_valueArr duration:duration];
+    if (_pieForeView) _staticRenderingInputs = inputs;
+}
+
+/// 静态扇区可以复用，但尺寸、图例、颜色与数字字符串的变化仍会重绘。
+- (NSArray *)staticPieInputs {
+    return @[[NSValue valueWithCGRect:self.bounds], @(_showDescripotion), self.traitCollection,
+             _valueArr ? [[NSArray alloc] initWithArray:_valueArr copyItems:YES] : @[],
+             _descArr ? [[NSArray alloc] initWithArray:_descArr copyItems:YES] : @[], [_colorArr copy] ?: @[]];
+}
+
+/// 调整尺寸时沿用已提交的数值，重建扇区和点击区域。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_allValueCount > 0 && !CGRectEqualToRect(_renderedBounds, self.bounds)) {
+        [self renderValues:_displayValues duration:0];
+    }
+}
+
+/// 绘制指定数值快照，可在重排时立即完成。
+- (void)renderValues:(NSArray *)values duration:(NSTimeInterval)duration {
+    NSArray *snapshot = [values copy];
     [self clear];
-    _displayValues = [_valueArr copy];
+    _renderedBounds = self.bounds;
+    _displayValues = snapshot;
     for (id value in _displayValues) {
         double amount = [value doubleValue];
         if (!isfinite(amount) || amount < 0) {
@@ -152,7 +207,7 @@
     self.chartOrigin = CGPointMake(CGRectGetMidX(self.bounds), 10 + _chartArcLength);
     NSMutableArray *angles = [NSMutableArray array];
     double sum = 0, start = 0;
-    BOOL ordered = _animationType == JHPieChartAnimationByOrder && self.animationDuration > 0;
+    BOOL ordered = _animationType == JHPieChartAnimationByOrder && duration > 0;
     for (NSUInteger i = 0; i < _displayValues.count; i++) {
         sum += [_displayValues[i] doubleValue];
         double end = sum / _allValueCount * (2 * M_PI);
@@ -162,7 +217,7 @@
         slice.tag = i;
         if (ordered) slice.delegate = self;
         slice.center = self.chartOrigin;
-        slice.animationDuration = ordered ? (end - start) / (2 * M_PI) * self.animationDuration : self.animationDuration;
+        slice.animationDuration = ordered ? (end - start) / (2 * M_PI) * duration : duration;
         [_layersArr addObject:slice];
         [self addSubview:slice];
         start = end;
@@ -190,29 +245,38 @@
     [self addSubview:_pieForeView];
 }
 
+/// 按累计角度二分定位扇区，重复边界自然跳过零值扇区。
+- (NSUInteger)sliceIndexAtAngle:(CGFloat)angle {
+    NSUInteger start = 0, end = _endAngles.count;
+    while (start < end) {
+        NSUInteger middle = start + (end - start) / 2;
+        if (angle < _endAngles[middle].doubleValue) end = middle;
+        else start = middle + 1;
+    }
+    return start < _endAngles.count ? start : NSNotFound;
+}
+
 /// 根据角度切换提示；重复点击同一扇区时收起。
 - (void)judgeWhitchOneIsNowAngle:(CGFloat)angle andShowPoint:(CGPoint)point {
-    for (NSUInteger i = 0; i < _endAngles.count; i++) {
-        if (angle >= _endAngles[i].doubleValue) continue;
-        if (_animatingSlice && i >= (NSUInteger)_animatingSlice.tag) return;
-        BOOL deselect = _saveIndex == i;
-        if (_didClickType == JHPieChartDidClickTranslateToBig) {
-            if (_saveIndex != NSNotFound) [_layersArr[_saveIndex] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
-            if (!deselect) [_layersArr[i] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
-        } else {
-            if (_saveIndex != NSNotFound) _layersArr[_saveIndex].center = self.chartOrigin;
-            if (!deselect) {
-                CGFloat start = i ? _endAngles[i - 1].doubleValue : 0;
-                CGFloat middle = (start + _endAngles[i].doubleValue) / 2;
-                _layersArr[i].center = CGPointMake(self.chartOrigin.x + cos(middle) * self.positionChangeLengthWhenClick,
-                                                   self.chartOrigin.y + sin(middle) * self.positionChangeLengthWhenClick);
-            }
+    NSUInteger i = [self sliceIndexAtAngle:angle];
+    if (i == NSNotFound) return;
+    if (_animatingSlice && i >= (NSUInteger)_animatingSlice.tag) return;
+    BOOL deselect = _saveIndex == i;
+    if (_didClickType == JHPieChartDidClickTranslateToBig) {
+        if (_saveIndex != NSNotFound) [_layersArr[_saveIndex] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
+        if (!deselect) [_layersArr[i] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
+    } else {
+        if (_saveIndex != NSNotFound) _layersArr[_saveIndex].center = self.chartOrigin;
+        if (!deselect) {
+            CGFloat start = i ? _endAngles[i - 1].doubleValue : 0;
+            CGFloat middle = (start + _endAngles[i].doubleValue) / 2;
+            _layersArr[i].center = CGPointMake(self.chartOrigin.x + cos(middle) * self.positionChangeLengthWhenClick,
+                                               self.chartOrigin.y + sin(middle) * self.positionChangeLengthWhenClick);
         }
-        _saveIndex = deselect ? NSNotFound : (NSInteger)i;
-        _showInfoView.hidden = deselect;
-        if (!deselect) [_showInfoView updateFrameTo:(CGRect){point, _showInfoView.bounds.size}
-                                         andBGColor:[self colorAtIndex:i] andShowContentString:[self descriptionAtIndex:i]];
-        return;
     }
+    _saveIndex = deselect ? NSNotFound : (NSInteger)i;
+    _showInfoView.hidden = deselect;
+    if (!deselect) [_showInfoView updateFrameTo:(CGRect){point, _showInfoView.bounds.size}
+                                     andBGColor:[self colorAtIndex:i] andShowContentString:[self descriptionAtIndex:i]];
 }
 @end

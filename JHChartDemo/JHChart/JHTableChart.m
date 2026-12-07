@@ -7,7 +7,59 @@
 //
 
 #import "JHTableChart.h"
-#import "JHTableDataRowModel.h"
+
+static void *JHTableViewportObservation = &JHTableViewportObservation;
+
+@interface JHTableBackingLayer : CALayer
+@property (nonatomic) BOOL drawsInViewport;
+@end
+
+@implementation JHTableBackingLayer
+/// 长表格的正文由小画布绘制，父图层不创建与整表等高的位图。
+- (void)display {
+    if (self.drawsInViewport) self.contents = nil;
+    else [super display];
+}
+@end
+
+@interface JHTableChart (ViewportDrawing)
+- (void)drawTableInRect:(CGRect)visibleRect;
+@end
+
+@interface JHTableViewportView : UIView
+@property (nonatomic, weak) JHTableChart *table;
+@end
+
+@implementation JHTableViewportView
+/// 将局部画布转换回表格坐标，复用同一套网格、文字和单元格代理。
+- (void)drawRect:(CGRect)rect {
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, -CGRectGetMinX(self.frame), -CGRectGetMinY(self.frame));
+    [self.table drawTableInRect:self.frame];
+    CGContextRestoreGState(context);
+}
+@end
+
+/// 正文的段落样式与单元格无关，多个单元格可共用这份不可变配置。
+static NSParagraphStyle *JHCenteredTableTextStyle(void) {
+    static NSParagraphStyle *paragraph;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        style.alignment = NSTextAlignmentCenter;
+        paragraph = [style copy];
+    });
+    return paragraph;
+}
+
+/// 用绘制时的字体测量文本，避免粗体和等宽字形超出测量宽度。
+static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
+    return [[value description] boundingRectWithSize:available
+                   options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                attributes:@{NSFontAttributeName:font} context:nil].size;
+}
+
 @interface JHTableChart () <UIGestureRecognizerDelegate>
 
 @property (nonatomic,assign)CGFloat tableWidth;
@@ -15,13 +67,25 @@
 @property (nonatomic, copy) NSArray<NSNumber *> *resolvedColumnWidths;
 @property (nonatomic,assign) CGFloat tableHeight;
 @property (nonatomic,assign) CGFloat lastY;
-@property (nonatomic,strong)NSMutableArray * dataModelArr;
+@property (nonatomic, copy) NSArray<NSArray *> *layoutRows;
 @property (nonatomic,strong)NSMutableArray<UIView *> *contentViews;
-@property (nonatomic, copy) NSArray<NSNumber *> *rowHeights;
+@property (nonatomic, strong) NSMutableData *rowBottoms;
+@property (nonatomic, copy) NSArray *viewportLayoutInputs;
 @property (nonatomic, strong) UITapGestureRecognizer *cellTap;
+@property (nonatomic, strong) NSCache<NSNumber *, NSCache<NSString *, NSNumber *> *> *bodyHeightCache;
+@property (nonatomic, strong) UIFont *bodyHeightCacheFont;
+@property (nonatomic, weak) UIScrollView *viewportScrollView;
+@property (nonatomic, strong) JHTableViewportView *viewportView;
+@property (nonatomic) CGRect viewportTableBounds;
+@property (nonatomic) CGSize viewportScrollSize;
 @end
 
 @implementation JHTableChart
+
+/// 使用同一个父图层保留普通绘制和视口绘制入口。
++ (Class)layerClass {
+    return JHTableBackingLayer.class;
+}
 
 /// 为代码创建的表格设置绘制默认值。
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -54,6 +118,126 @@
     self.contentMode = UIViewContentModeRedraw;
 }
 
+/// 在滚动容器更换前解除原有观察。
+- (void)willMoveToSuperview:(UIView *)newSuperview {
+    [self stopObservingViewport];
+    [super willMoveToSuperview:newSuperview];
+}
+
+/// 进入新的容器时重新判断是否需要视口绘制。
+- (void)didMoveToSuperview {
+    [super didMoveToSuperview];
+    [self updateViewport];
+}
+
+/// 容器随窗口变化时同步更新可见范围。
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self updateViewport];
+}
+
+/// 表格或滚动容器调整尺寸后重新布局小画布。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self updateViewport];
+}
+
+/// 释放图表时解除滚动观察。
+- (void)dealloc {
+    [self stopObservingViewport];
+}
+
+/// 从原滚动容器移除观察，不保留对父视图的强引用。
+- (void)stopObservingViewport {
+    UIScrollView *scroll = _viewportScrollView;
+    if (!scroll) return;
+    [scroll removeObserver:self forKeyPath:@"contentOffset" context:JHTableViewportObservation];
+    [scroll removeObserver:self forKeyPath:@"bounds" context:JHTableViewportObservation];
+    _viewportScrollView = nil;
+}
+
+/// 仅对嵌入滚动容器的高表格启用视口绘制。自定义 drawRect: 的子类沿用自身绘制。
+- (UIScrollView *)scrollViewForViewport {
+    if (![self isMemberOfClass:JHTableChart.class] || CGRectGetHeight(self.bounds) < 1024) return nil;
+    if (@available(iOS 11.0, *)) {
+        for (UIView *ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
+            if (![ancestor isKindOfClass:UIScrollView.class] || !ancestor.clipsToBounds) continue;
+            CGFloat viewportHeight = CGRectGetHeight(ancestor.bounds);
+            return viewportHeight > 0 && CGRectGetHeight(self.bounds) > viewportHeight * 3 ? (UIScrollView *)ancestor : nil;
+        }
+    }
+    return nil;
+}
+
+/// 创建覆盖视口和前后缓冲区的画布，滚动未越过缓冲区时复用现有内容。
+- (void)updateViewport {
+    UIScrollView *scroll = [self scrollViewForViewport];
+    if (scroll != _viewportScrollView) {
+        [self stopObservingViewport];
+        _viewportScrollView = scroll;
+        [scroll addObserver:self forKeyPath:@"contentOffset" options:0 context:JHTableViewportObservation];
+        [scroll addObserver:self forKeyPath:@"bounds" options:0 context:JHTableViewportObservation];
+    }
+    JHTableBackingLayer *backing = (JHTableBackingLayer *)self.layer;
+    if (!scroll) {
+        if (_viewportView) {
+            [_viewportView removeFromSuperview];
+            _viewportView = nil;
+            backing.drawsInViewport = NO;
+            [self setNeedsDisplay];
+        }
+        return;
+    }
+    if (!_viewportView) {
+        backing.drawsInViewport = YES;
+        backing.contents = nil;
+        _viewportView = [JHTableViewportView new];
+        _viewportView.table = self;
+        _viewportView.userInteractionEnabled = NO;
+        _viewportView.contentMode = UIViewContentModeRedraw;
+        [self insertSubview:_viewportView atIndex:0];
+    }
+    CGRect visible = CGRectIntersection(self.bounds, [self convertRect:scroll.bounds fromView:scroll]);
+    for (UIView *ancestor = self.superview; ancestor && ancestor != scroll; ancestor = ancestor.superview) {
+        if (ancestor.clipsToBounds) visible = CGRectIntersection(visible, [self convertRect:ancestor.bounds fromView:ancestor]);
+    }
+    if (CGRectIsEmpty(visible)) {
+        if (!_viewportView.hidden) [self clear];
+        _viewportView.hidden = YES;
+        return;
+    }
+    CGRect padded = CGRectIntersection(self.bounds, CGRectInset(visible, -visible.size.width / 2, -visible.size.height / 2));
+    if (_viewportView.hidden || !CGRectContainsRect(_viewportView.frame, visible) ||
+        !CGSizeEqualToSize(_viewportScrollSize, scroll.bounds.size) ||
+        !CGRectEqualToRect(_viewportTableBounds, self.bounds)) {
+        _viewportTableBounds = self.bounds;
+        _viewportScrollSize = scroll.bounds.size;
+        _viewportView.hidden = NO;
+        _viewportView.frame = padded;
+        [_viewportView setNeedsDisplay];
+    }
+}
+
+/// UIScrollView 原有代理保持不变，偏移或视口变化时更新表格可见范围。
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context == JHTableViewportObservation) [self updateViewport];
+    else [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+
+/// 将刷新请求发给当前实际绘制正文的画布。
+- (void)setNeedsDisplay {
+    _rowBottoms = nil;
+    if (_viewportView) [_viewportView setNeedsDisplay];
+    else [super setNeedsDisplay];
+}
+
+/// 任意脏矩形都在小画布重绘，表格的字体和布局不依赖旧的像素内容。
+- (void)setNeedsDisplayInRect:(CGRect)rect {
+    _rowBottoms = nil;
+    if (_viewportView) [_viewportView setNeedsDisplay];
+    else [super setNeedsDisplayInRect:rect];
+}
+
 -(void)setBeginSpace:(CGFloat)beginSpace{
     
     _beginSpace = beginSpace;
@@ -62,31 +246,11 @@
 }
 
 
--(void)setDataArr:(NSArray *)dataArr{
-    
-    
+/// 更换数据源时使行高缓存失效，测量时再读取当前行和子行。
+- (void)setDataArr:(NSArray *)dataArr {
     _dataArr = dataArr;
-    
-    _dataModelArr = [NSMutableArray array];
-    
-    for (NSInteger i = 0; i<_dataArr.count; i++) {
-        
-        JHTableDataRowModel *model = [JHTableDataRowModel new];
-        model.maxCount = 1;
-        
-        for (id obj in _dataArr[i]) {
-            
-            if ([obj isKindOfClass:[NSArray class]]) {
-                if (model.maxCount<=[obj count]) {
-                    model.maxCount = [obj count];
-                }
-            }
-        }
-        model.dataArr = dataArr[i];
-      
-        [_dataModelArr addObject:model];
-    }
-    
+    _layoutRows = nil;
+    _rowBottoms = nil;
 }
 
 
@@ -96,7 +260,17 @@
  *  @param rect
  */
 -(void)drawRect:(CGRect)rect{
-    [self configBaseData];
+    [self drawTableInRect:self.bounds];
+}
+
+/// 只绘制当前画布覆盖的表头和正文，坐标仍基于整张表。
+- (void)drawTableInRect:(CGRect)visibleRect {
+    CGFloat visibleTop = CGRectGetMinY(visibleRect);
+    CGFloat visibleBottom = CGRectGetMaxY(visibleRect);
+    [self layoutThroughY:visibleBottom];
+    NSUInteger first = [self firstRowEndingAfterY:visibleTop];
+    __attribute__((objc_precise_lifetime)) NSData *rowBottoms = _rowBottoms;
+    NSArray<NSArray *> *rows = _layoutRows;
     [self clear];
     _lastY = _beginSpace;
     
@@ -115,7 +289,7 @@
     [self drawLineWithContext:context andStarPoint:P_M(CGRectGetWidth(self.bounds) - _beginSpace, _beginSpace) andEndPoint:P_M(CGRectGetWidth(self.bounds) - _beginSpace,  _beginSpace + _tableHeight) andIsDottedLine:NO andColor:_lineColor];
     
     /*        表头         */
-    if (_tableTitleString.length>0) {
+    if (_tableTitleString.length > 0 && visibleTop < _beginSpace + _tableChartTitleItemsHeight) {
         [self drawLineWithContext:context andStarPoint:P_M(_beginSpace, _beginSpace +_tableChartTitleItemsHeight) andEndPoint:P_M(CGRectGetWidth(self.bounds) - _beginSpace , _beginSpace+_tableChartTitleItemsHeight) andIsDottedLine:NO andColor:_lineColor];
 
         BOOL drawText = true;
@@ -127,17 +301,17 @@
                 [self addTableContentView:header];
             }
         }
-        CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(_tableWidth, _tableChartTitleItemsHeight) textFont:_tableTitleFont.pointSize aimString:_tableTitleString];
+        CGSize size = JHMeasureTableText(_tableTitleString, CGSizeMake(_tableWidth, _tableChartTitleItemsHeight), _tableTitleFont);
         if (drawText) {
             [self drawText:_tableTitleString context:context atPoint:CGRectMake(CGRectGetWidth(self.bounds)/2.0 - size.width / 2, _beginSpace + _tableChartTitleItemsHeight/2 - size.height / 2.0, _tableWidth, _tableChartTitleItemsHeight) WithColor:_tableTitleColor font:_tableTitleFont];
         }
         
-        _lastY = _beginSpace + _tableChartTitleItemsHeight;
     }
+    if (_tableTitleString.length > 0) _lastY += _tableChartTitleItemsHeight;
     
     
     /*        绘制列的分割线         */
-    if (_colTitleArr.count>0) {
+    if (_colTitleArr.count > 0 && visibleTop < _lastY + self.colTitleHeight) {
         
         CGFloat lastX = _beginSpace;
         //属性头绘制
@@ -146,7 +320,8 @@
             
             
             CGFloat wid = [self widthForColumn:i];
-            CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(wid, self.colTitleHeight) textFont:self.colTitleFont.pointSize aimString:_colTitleArr[i]];
+            CGSize available = CGSizeMake(wid, self.colTitleHeight);
+            CGSize size = JHMeasureTableText(_colTitleArr[i], available, self.colTitleFont);
             
             BOOL drawText = true;
             
@@ -168,10 +343,10 @@
                 NSArray *firArr = [_colTitleArr[0] componentsSeparatedByString:@"|"];
                 if (firArr.count>=2) {
                     [self drawLineWithContext:context andStarPoint:P_M(lastX, _lastY) andEndPoint:P_M(lastX + wid, _lastY + self.colTitleHeight) andIsDottedLine:NO andColor:_lineColor];
-                    size = [self sizeOfStringWithMaxSize:CGSizeMake(wid, self.colTitleHeight) textFont:14 aimString:firArr[0]];
+                    size = JHMeasureTableText(firArr[0], available, self.colTitleFont);
                     
                     [self drawText:firArr[0] context:context atPoint:CGRectMake(lastX + wid / 2.0 + wid / 4.0 - size.width / 2, _lastY + self.colTitleHeight / 4.0 -size.height / 2.0, wid, self.colTitleHeight / 2.0) WithColor:[self colorForColTitle:i] font:self.colTitleFont];
-                    size = [self sizeOfStringWithMaxSize:CGSizeMake(wid, self.colTitleHeight) textFont:14 aimString:firArr[1]];
+                    size = JHMeasureTableText(firArr[1], available, self.colTitleFont);
                     
                     [self drawText:firArr[1] context:context atPoint:CGRectMake(lastX + wid / 4.0 - size.width / 2.0, _lastY + self.colTitleHeight / 2.0 + self.colTitleHeight / 4.0 - size.height / 2.0, size.width+5, self.colTitleHeight / 2.0) WithColor:[self colorForColTitle:i] font:self.colTitleFont];
                 }else{
@@ -186,8 +361,8 @@
             }
             lastX += wid;
         }
-        _lastY += self.colTitleHeight;
     }
+    if (_colTitleArr.count > 0) _lastY += self.colTitleHeight;
 
     CGFloat columnX = _beginSpace;
     CGFloat columnTop = _lastY - (_colTitleArr.count ? self.colTitleHeight : 0);
@@ -203,22 +378,27 @@
     
     
     
-    for (NSUInteger row = 0; row < _dataModelArr.count; row++) {
-        JHTableDataRowModel *model = _dataModelArr[row];
-        CGFloat height = _rowHeights[row].doubleValue;
-        CGFloat bottom = _lastY + height;
+    const CGFloat *bottoms = rowBottoms.bytes;
+    NSUInteger count = rowBottoms.length / sizeof(CGFloat);
+    if (first) _lastY = bottoms[first - 1];
+    for (NSUInteger row = first; row < count && _lastY < visibleBottom; row++) {
+        NSArray *rowValues = rows[row];
+        CGFloat bottom = bottoms[row];
+        CGFloat height = bottom - _lastY;
         [self drawLineWithContext:context andStarPoint:CGPointMake(_beginSpace, bottom)
                 andEndPoint:CGPointMake(_beginSpace + _tableWidth, bottom) andIsDottedLine:NO andColor:_lineColor];
 
         CGFloat x = _beginSpace;
-        for (NSUInteger column = 0; column < model.dataArr.count; column++) {
-            id value = model.dataArr[column];
+        for (NSUInteger column = 0; column < rowValues.count; column++) {
+            id value = rowValues[column];
             CGFloat width = [self widthForColumn:column];
             if ([value isKindOfClass:NSArray.class]) {
                 NSArray *values = value;
                 CGFloat cellHeight = values.count ? height / values.count : 0;
                 for (NSUInteger subRow = 0; subRow < values.count; subRow++) {
                     CGRect cell = CGRectMake(x, _lastY + subRow * cellHeight, width, cellHeight);
+                    if (CGRectGetMinY(cell) >= visibleBottom) break;
+                    if (CGRectGetMaxY(cell) <= visibleTop) continue;
                     [self drawDataCell:values[subRow] frame:cell row:row column:column subRow:subRow context:context];
                     if (subRow + 1 < values.count) {
                         CGFloat y = CGRectGetMaxY(cell);
@@ -252,7 +432,7 @@
         [self drawWrappedBodyText:value inFrame:frame color:[self colorForCol:column]];
         return;
     }
-    CGSize size = [self sizeOfStringWithMaxSize:available textFont:_bodyTextFont.pointSize aimString:value];
+    CGSize size = JHMeasureTableText(value, available, _bodyTextFont);
     CGRect text = CGRectMake(CGRectGetMidX(frame) - ceil(size.width) / 2, CGRectGetMidY(frame) - ceil(size.height) / 2,
                              ceil(size.width), ceil(size.height));
     [self drawText:value context:context atPoint:text WithColor:[self colorForCol:column] font:_bodyTextFont];
@@ -262,34 +442,62 @@
 - (void)drawWrappedBodyText:(id)value inFrame:(CGRect)frame color:(UIColor *)color {
     CGRect content = CGRectInset(frame, 1, 1);
     if (CGRectIsEmpty(content)) return;
-    CGFloat textHeight = ceil([self sizeForBodyText:value constrainedTo:CGSizeMake(content.size.width, CGFLOAT_MAX)].height);
+    NSString *text = [value description];
+    CGFloat textHeight = [self measuredBodyTextHeight:text width:content.size.width];
     CGFloat y = MAX(content.origin.y, CGRectGetMidY(frame) - textHeight / 2);
     CGRect textFrame = CGRectMake(content.origin.x, y, content.size.width, CGRectGetMaxY(content) - y);
-    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-    style.alignment = NSTextAlignmentCenter;
-    [[value description] drawWithRect:textFrame options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                           attributes:@{NSFontAttributeName:_bodyTextFont, NSForegroundColorAttributeName:color,
-                                        NSParagraphStyleAttributeName:style} context:nil];
+    [text drawWithRect:textFrame options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+            attributes:@{NSFontAttributeName:_bodyTextFont, NSForegroundColorAttributeName:color,
+                         NSParagraphStyleAttributeName:JHCenteredTableTextStyle()} context:nil];
 }
 
-/// 以与正文绘制相同的字体测量自动行高。
-- (CGSize)sizeForBodyText:(id)value constrainedTo:(CGSize)size {
-    NSString *text = [value description];
-    return [text boundingRectWithSize:size options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                         attributes:@{NSFontAttributeName:_bodyTextFont} context:nil].size;
+/// 按字体、实际列宽与当前文字复用换行结果，布局、点击和绘制均使用这份测量。
+- (CGFloat)measuredBodyTextHeight:(NSString *)text width:(CGFloat)width {
+    if (!text.length) return 0;
+    if (!_bodyHeightCache) {
+        _bodyHeightCache = [NSCache new];
+        _bodyHeightCache.countLimit = 8;
+    }
+    if (![_bodyHeightCacheFont isEqual:_bodyTextFont]) {
+        _bodyHeightCacheFont = _bodyTextFont;
+        [_bodyHeightCache removeAllObjects];
+    }
+    NSNumber *widthKey = @(width);
+    NSCache<NSString *, NSNumber *> *measurements = [_bodyHeightCache objectForKey:widthKey];
+    if (!measurements) {
+        measurements = [NSCache new];
+        measurements.countLimit = 1024;
+        measurements.totalCostLimit = 64 * 1024;
+        [_bodyHeightCache setObject:measurements forKey:widthKey];
+    }
+    NSNumber *savedHeight = [measurements objectForKey:text];
+    if (savedHeight) return savedHeight.doubleValue;
+
+    CGRect bounds = [text boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+                                      options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                   attributes:@{NSFontAttributeName:_bodyTextFont} context:nil];
+    CGFloat height = ceil(bounds.size.height);
+    [measurements setObject:@(height) forKey:[text copy] cost:sizeof(CGFloat) + text.length * sizeof(unichar)];
+    return height;
 }
 
-/**
- *  绘图前数据构建
- */
-- (void)configBaseData{
-    _tableWidth = MAX(0, CGRectGetWidth(self.bounds) - _beginSpace * 2);
-    
-    _columnCount = _colTitleArr.count;
-    for (NSArray *row in _dataArr) _columnCount = MAX(_columnCount, row.count);
-    [self configColWidthArr];
-    [self countTableHeight];
-    
+/// 绘制和点击只测量覆盖目标范围的行，计算完整高度时传入无限制的范围。
+- (void)layoutThroughY:(CGFloat)bottom {
+    NSArray *inputs = _viewportView ? @[@(CGRectGetWidth(self.bounds)), @(_beginSpace), @(_colTitleArr.count),
+        @(self.colTitleHeight), @(_tableTitleString.length ? _tableChartTitleItemsHeight : 0),
+        @(_minHeightItems), @(_automaticallySizesRows), _bodyTextFont, [_colWidthArr copy] ?: @[]] : nil;
+    if (!_rowBottoms || !inputs || ![_viewportLayoutInputs isEqualToArray:inputs]) {
+        _viewportLayoutInputs = inputs;
+        _layoutRows = [_dataArr copy];
+        _tableWidth = MAX(0, CGRectGetWidth(self.bounds) - _beginSpace * 2);
+        _columnCount = _colTitleArr.count;
+        for (NSArray *row in _layoutRows) _columnCount = MAX(_columnCount, row.count);
+        [self configColWidthArr];
+        _rowBottoms = [NSMutableData data];
+        _tableHeight = (_colTitleArr.count ? self.colTitleHeight : 0) +
+                       (_tableTitleString.length ? _tableChartTitleItemsHeight : 0);
+    }
+    [self measureRowsThroughY:bottom];
 }
 
 
@@ -316,29 +524,44 @@
     return _resolvedColumnWidths ? _resolvedColumnWidths[column].doubleValue : _tableWidth / MAX(_columnCount, 1u);
 }
 
-/// 根据每列的实际宽度计算正文高度，子行仍均分父行。
-- (void)countTableHeight {
-    NSMutableArray *heights = [NSMutableArray array];
-    CGFloat bodyHeight = _colTitleArr.count ? self.colTitleHeight : 0;
-    for (JHTableDataRowModel *row in _dataModelArr) {
-        CGFloat height = row.maxCount * _minHeightItems;
-        if (_automaticallySizesRows) {
-            for (NSUInteger i = 0; i < row.dataArr.count; i++) {
-                CGFloat width = [self widthForColumn:i] - 2;
-                if (width <= 0) continue;
-                id value = row.dataArr[i];
-                NSArray *cells = [value isKindOfClass:NSArray.class] ? value : @[value];
-                for (id cell in cells) {
-                    CGSize size = [self sizeForBodyText:cell constrainedTo:CGSizeMake(width, CGFLOAT_MAX)];
-                    height = MAX(height, (ceil(size.height) + 8) * cells.count);
+/// 从已经测完的行继续累计，滚回前面的行时直接复用已有坐标。
+- (void)measureRowsThroughY:(CGFloat)bottom {
+    for (NSUInteger index = _rowBottoms.length / sizeof(CGFloat);
+         index < _layoutRows.count && _beginSpace + _tableHeight <= bottom; index++) {
+        NSArray *row = _layoutRows[index];
+        CGFloat height = _minHeightItems;
+        for (NSUInteger i = 0; i < row.count; i++) {
+            id value = row[i];
+            NSArray *subrows = [value isKindOfClass:NSArray.class] ? value : nil;
+            height = MAX(height, subrows.count * _minHeightItems);
+            if (!_automaticallySizesRows) continue;
+            CGFloat width = [self widthForColumn:i] - 2;
+            if (width <= 0) continue;
+            if (subrows) {
+                for (id cell in subrows) {
+                    CGFloat textHeight = [self measuredBodyTextHeight:[cell description] width:width];
+                    height = MAX(height, (textHeight + 8) * subrows.count);
                 }
+            } else {
+                height = MAX(height, [self measuredBodyTextHeight:[value description] width:width] + 8);
             }
         }
-        [heights addObject:@(height)];
-        bodyHeight += height;
+        _tableHeight += height;
+        CGFloat rowBottom = _beginSpace + _tableHeight;
+        [_rowBottoms appendBytes:&rowBottom length:sizeof(CGFloat)];
     }
-    _rowHeights = heights;
-    _tableHeight = bodyHeight + (_tableTitleString.length ? _tableChartTitleItemsHeight : 0);
+}
+
+/// 用累计的行底坐标定位可见首行和点击行。
+- (NSUInteger)firstRowEndingAfterY:(CGFloat)y {
+    const CGFloat *bottoms = _rowBottoms.bytes;
+    NSUInteger first = 0, end = _rowBottoms.length / sizeof(CGFloat);
+    while (first < end) {
+        NSUInteger mid = first + (end - first) / 2;
+        if (bottoms[mid] <= y) first = mid + 1;
+        else end = mid;
+    }
+    return first;
 }
 
 /// 仅在调用方实现选择回调时启用单击手势。
@@ -360,7 +583,8 @@
 /// 把视图坐标转换为与绘制一致的行、列和子行。
 - (void)selectCellAtPoint:(CGPoint)point {
     id<JHTableChartDelegate> delegate = self.delegate;
-    [self configBaseData];
+    if (!CGRectContainsPoint(self.bounds, point)) return;
+    [self layoutThroughY:point.y];
     if (point.x < _beginSpace || point.x >= _beginSpace + _tableWidth || point.y < _beginSpace) return;
     CGFloat y = _beginSpace;
     if (_tableTitleString.length) {
@@ -386,24 +610,22 @@
         }
     }
     if (![delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)]) return;
-    for (NSUInteger row = 0; row < _rowHeights.count; row++) {
-        CGFloat height = _rowHeights[row].doubleValue;
-        if (point.y < y + height) {
-            NSArray *values = [_dataModelArr[row] dataArr];
-            if (column >= values.count) return;
-            id value = values[column];
-            NSUInteger subRow = 0;
-            if ([value isKindOfClass:NSArray.class]) {
-                NSArray *cells = value;
-                if (cells.count == 0) return;
-                subRow = MIN(cells.count - 1, (NSUInteger)((point.y - y) / height * cells.count));
-                value = cells[subRow];
-            }
-            [delegate tableChart:self didSelectCellAtRow:row column:column subRow:subRow value:value];
-            return;
-        }
-        y += height;
+    NSUInteger row = [self firstRowEndingAfterY:point.y];
+    if (row >= _rowBottoms.length / sizeof(CGFloat)) return;
+    NSArray *values = _layoutRows[row];
+    if (column >= values.count) return;
+    id value = values[column];
+    NSUInteger subRow = 0;
+    if ([value isKindOfClass:NSArray.class]) {
+        NSArray *cells = value;
+        if (!cells.count) return;
+        const CGFloat *bottoms = _rowBottoms.bytes;
+        if (row) y = bottoms[row - 1];
+        CGFloat height = bottoms[row] - y;
+        subRow = MIN(cells.count - 1, (NSUInteger)((point.y - y) / height * cells.count));
+        value = cells[subRow];
     }
+    [delegate tableChart:self didSelectCellAtRow:row column:column subRow:subRow value:value];
 }
 
 /// 处理系统识别出的单击。
@@ -415,6 +637,7 @@
  *  绘制图形
  */
 -(void)showAnimation{
+    [self updateViewport];
     [self setNeedsDisplay];
 }
 
@@ -424,17 +647,16 @@
  *  @return 高度
  */
 - (CGFloat)heightFromThisDataSource{
-    [self configBaseData];
+    _rowBottoms = nil;
+    [self layoutThroughY:CGFLOAT_MAX];
     return _tableHeight + _beginSpace * 2;
     
 }
 
 #pragma mark - 数据行高及字体颜色处理
-- (UIFont *)colTitleFont{
-    if (!_colTitleFont) {
-        _colTitleFont = self.bodyTextFont;
-    }
-    return _colTitleFont;
+/// 没有显式指定列标题字体时，持续使用当前的正文字体。
+- (UIFont *)colTitleFont {
+    return _colTitleFont ?: self.bodyTextFont;
 }
 
 - (CGFloat)colTitleHeight{

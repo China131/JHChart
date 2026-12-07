@@ -54,6 +54,12 @@ typedef NS_ENUM(NSInteger,JHLineChartQuadrantType){
 
 
 
+typedef NS_ENUM(NSInteger, JHLineChartAreaStacking) {
+    JHLineChartAreaStackingNone,
+    JHLineChartAreaStackingAbsolute,
+    JHLineChartAreaStackingPercent
+};
+
 @interface JHLineChart :JHChart
 
 /**
@@ -70,7 +76,7 @@ typedef NS_ENUM(NSInteger,JHLineChartQuadrantType){
 
 
 /**
- *  An array of values that are about to be drawn.
+ *  Each series contains numbers or numeric strings. NSNull and non-finite values leave gaps.
  */
 @property (nonatomic, strong) NSArray * valueArr;
 
@@ -153,6 +159,10 @@ typedef NS_ENUM(NSInteger,JHLineChartQuadrantType){
  *  Whether to fill the contents of the drawing path, the default NO
  */
 @property (nonatomic, assign) BOOL contentFill;
+
+/// 开启 contentFill 后可堆叠面积。正负值分别从零累计，负值需配置包含负 Y 的象限。
+/// 百分比模式按每个 X 的正、负合计分别换算到 100%。堆叠模式使用单 Y 轴。
+@property (nonatomic, assign) JHLineChartAreaStacking areaStacking;
 
 
 

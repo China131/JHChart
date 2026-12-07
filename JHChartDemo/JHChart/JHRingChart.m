@@ -7,7 +7,22 @@
 //
 
 #import "JHRingChart.h"
-#define k_COLOR_STOCK @[[UIColor colorWithRed:1.000 green:0.783 blue:0.371 alpha:1.000], [UIColor colorWithRed:1.000 green:0.562 blue:0.968 alpha:1.000],[UIColor colorWithRed:0.313 green:1.000 blue:0.983 alpha:1.000],[UIColor colorWithRed:0.560 green:1.000 blue:0.276 alpha:1.000],[UIColor colorWithRed:0.239 green:0.651 blue:0.170 alpha:1.000]]
+
+/// 缓存固定调色板，避免每个扇区重复创建颜色对象。
+static NSArray<UIColor *> *JHRingPalette(void) {
+    static NSArray<UIColor *> *colors;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        colors = @[
+            [UIColor colorWithRed:1.000 green:0.783 blue:0.371 alpha:1.000],
+            [UIColor colorWithRed:1.000 green:0.562 blue:0.968 alpha:1.000],
+            [UIColor colorWithRed:0.313 green:1.000 blue:0.983 alpha:1.000],
+            [UIColor colorWithRed:0.560 green:1.000 blue:0.276 alpha:1.000],
+            [UIColor colorWithRed:0.239 green:0.651 blue:0.170 alpha:1.000]
+        ];
+    });
+    return colors;
+}
 
 @interface JHRingChart ()
 @property (nonatomic) CGFloat itemsSpace;
@@ -21,6 +36,10 @@
 @property (nonatomic) JHRingChartLabelPosition renderedLabelPosition;
 @property (nonatomic) NSUInteger visibleSegmentCount;
 @property (nonatomic, strong) CALayer *segmentsLayer;
+@property (nonatomic, copy) NSArray<NSNumber *> *outsideAngles;
+@property (nonatomic, copy) NSArray<NSNumber *> *leftLabels;
+@property (nonatomic, copy) NSArray<NSNumber *> *rightLabels;
+@property (nonatomic, copy) NSArray *staticRenderingInputs;
 @end
 
 @implementation JHRingChart
@@ -52,18 +71,24 @@
 
 /// 移除上一轮渲染的环和标注。
 - (void)clear {
+    _staticRenderingInputs = nil;
     [_segmentsLayer removeFromSuperlayer];
     _segmentsLayer = nil;
     _renderedValues = nil;
     _renderedColors = nil;
     _renderedTitles = nil;
+    _outsideAngles = nil;
+    _leftLabels = nil;
+    _rightLabels = nil;
     _total = 0;
     [self setNeedsDisplay];
 }
 
 /// 绘图和标注共用本轮颜色。
 - (UIColor *)colorForSegment:(NSUInteger)index {
-    return index < _renderedColors.count ? _renderedColors[index] : k_COLOR_STOCK[index % k_COLOR_STOCK.count];
+    if (index < _renderedColors.count) return _renderedColors[index];
+    NSArray<UIColor *> *colors = JHRingPalette();
+    return colors[index % colors.count];
 }
 
 /// 从本轮总量换算扇段的弧度。
@@ -73,6 +98,10 @@
 
 /// 更新扇段和标注所用的同一份数据快照。
 - (void)showAnimation {
+    BOOL animated = self.animationDuration > 0;
+    NSArray *inputs = animated ? nil : [self staticRingInputs];
+    if (inputs && [_staticRenderingInputs isEqualToArray:inputs]) return;
+
     NSMutableArray<NSNumber *> *values = [NSMutableArray array];
     double total = 0;
     NSUInteger visibleCount = 0;
@@ -95,7 +124,18 @@
     _visibleSegmentCount = visibleCount;
     CGFloat degrees = isfinite(_segmentSpacingDegrees) ? MIN(359, MAX(0, _segmentSpacingDegrees)) : 10;
     _itemsSpace = degrees * M_PI / 180 / visibleCount;
-    [self rebuildSegmentsWithAnimation:self.animationDuration > 0];
+    [self rebuildSegmentsWithAnimation:animated];
+    _staticRenderingInputs = _segmentsLayer ? inputs : nil;
+}
+
+/// 保留未变化的静态圆环，弧段、标题或样式改变时生成新快照。
+- (NSArray *)staticRingInputs {
+    return @[[NSValue valueWithCGRect:self.bounds], @(_ringWidth), @(_segmentSpacingDegrees), @(_labelPosition),
+             [NSValue valueWithCGPoint:_customOrigin ? self.chartOrigin : CGPointZero], @(_customOrigin),
+             _centerText ?: @"", self.xAndYLineColor ?: NSNull.null, self.traitCollection,
+             _valueDataArr ? [[NSArray alloc] initWithArray:_valueDataArr copyItems:YES] : @[],
+             _segmentTitles ? [[NSArray alloc] initWithArray:_segmentTitles copyItems:YES] : @[],
+             [_fillColorArray copy] ?: @[]];
 }
 
 /// Auto Layout 确定或改变尺寸时，用已显示的数据重新排版。
@@ -108,6 +148,7 @@
 
 /// 从已显示的数据生成扇段，标注也沿用这里计算的几何范围。
 - (void)rebuildSegmentsWithAnimation:(BOOL)animated {
+    _staticRenderingInputs = nil;
     [_segmentsLayer removeFromSuperlayer];
     _segmentsLayer = nil;
     _renderedBounds = self.bounds;
@@ -125,9 +166,18 @@
 
     _segmentsLayer = [CALayer layer];
     [self.layer addSublayer:_segmentsLayer];
+    BOOL outside = _renderedLabelPosition == JHRingChartLabelPositionOutside;
+    NSMutableArray<NSNumber *> *angles = outside ? [NSMutableArray arrayWithCapacity:_renderedValues.count] : nil;
+    NSMutableArray<NSNumber *> *left = outside ? [NSMutableArray array] : nil;
+    NSMutableArray<NSNumber *> *right = outside ? [NSMutableArray array] : nil;
     CGFloat start = -M_PI_2;
     for (NSUInteger i = 0; i < _renderedValues.count; i++) {
         CGFloat angle = [self angleForValue:_renderedValues[i].doubleValue];
+        if (outside) {
+            CGFloat middle = start + M_PI_2 + angle / 2;
+            [angles addObject:@(middle)];
+            if (angle > 0) [(middle < M_PI ? right : left) addObject:@(i)];
+        }
         if (angle > 0) {
             CAShapeLayer *segment = [CAShapeLayer layer];
             segment.path = [UIBezierPath bezierPathWithArcCenter:self.chartOrigin radius:_radius
@@ -146,32 +196,39 @@
             start += angle + _itemsSpace;
         }
     }
+    _outsideAngles = angles;
+    _leftLabels = left;
+    _rightLabels = right;
 }
 
 /// 分两列放置标注。空间不足时均匀选取可显示的标注，扇段仍完整绘制。
 - (void)drawLabelsForIndices:(NSArray<NSNumber *> *)indices angles:(NSArray<NSNumber *> *)angles
                        right:(BOOL)right context:(CGContextRef)context {
     CGFloat fontSize = MAX(1, 10 * k_Width_Scale);
-    CGFloat spacing = ceil([UIFont systemFontOfSize:fontSize].lineHeight) + 2;
+    UIFont *font = [UIFont systemFontOfSize:fontSize];
+    NSDictionary *attributes = @{NSFontAttributeName:font};
+    CGFloat spacing = ceil(font.lineHeight) + 2;
     CGFloat height = CGRectGetHeight(self.bounds);
     NSUInteger count = MIN(indices.count, (NSUInteger)floor(height / spacing));
     CGFloat lastY = -spacing / 2;
     CGFloat length = _radius + 30 * k_Width_Scale;
+    CGFloat maxWidth = MAX(0, CGRectGetWidth(self.bounds) / 2 - 8);
     for (NSUInteger n = 0; n < count; n++) {
         NSUInteger rank = count > 1 ? n * (indices.count - 1) / (count - 1) : 0;
         NSUInteger i = indices[right ? rank : indices.count - 1 - rank].unsignedIntegerValue;
         CGFloat angle = angles[i].doubleValue;
-        CGPoint begin = CGPointMake(self.chartOrigin.x + sin(angle) * _radius, self.chartOrigin.y - cos(angle) * _radius);
-        CGFloat y = self.chartOrigin.y - cos(angle) * length;
+        CGFloat xFactor = sin(angle), yFactor = -cos(angle);
+        CGPoint begin = CGPointMake(self.chartOrigin.x + xFactor * _radius, self.chartOrigin.y + yFactor * _radius);
+        CGFloat y = self.chartOrigin.y + yFactor * length;
         y = MAX(lastY + spacing, MIN(y, height - spacing / 2 - (count - 1 - n) * spacing));
         lastY = y;
         NSString *text = [self textForSegment:i];
-        CGFloat maxWidth = MAX(0, CGRectGetWidth(self.bounds) / 2 - 8);
-        if ([text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]}].width > maxWidth) {
+        CGSize size = [text sizeWithAttributes:attributes];
+        if (size.width > maxWidth) {
             text = [NSString stringWithFormat:@"%.02f%%", _renderedValues[i].doubleValue / _total * 100];
+            size = [text sizeWithAttributes:attributes];
         }
-        CGSize size = [text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]}];
-        CGFloat x = self.chartOrigin.x + sin(angle) * length;
+        CGFloat x = self.chartOrigin.x + xFactor * length;
         CGFloat tipX = right ? MIN(x + 20 * k_Width_Scale, CGRectGetWidth(self.bounds) - size.width - 3)
                              : MAX(x - 20 * k_Width_Scale, size.width + 3);
         CGPoint bend = CGPointMake(x, y), tip = CGPointMake(tipX, y);
@@ -249,18 +306,7 @@
         [self drawBottomLegendWithContext:context];
         return;
     }
-    NSMutableArray *left = [NSMutableArray array], *right = [NSMutableArray array], *angles = [NSMutableArray array];
-    CGFloat start = 0;
-    for (NSUInteger i = 0; i < _renderedValues.count; i++) {
-        CGFloat angle = [self angleForValue:_renderedValues[i].doubleValue];
-        CGFloat mid = start + angle / 2;
-        [angles addObject:@(mid)];
-        if (angle > 0) {
-            [(mid < M_PI ? right : left) addObject:@(i)];
-            start += angle + _itemsSpace;
-        }
-    }
-    [self drawLabelsForIndices:left angles:angles right:NO context:context];
-    [self drawLabelsForIndices:right angles:angles right:YES context:context];
+    [self drawLabelsForIndices:_leftLabels angles:_outsideAngles right:NO context:context];
+    [self drawLabelsForIndices:_rightLabels angles:_outsideAngles right:YES context:context];
 }
 @end

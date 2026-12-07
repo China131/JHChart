@@ -1,4 +1,5 @@
 module JHChart {
     umbrella "."
+    exclude header "JHMarkerPixels.h"
     export *
 }

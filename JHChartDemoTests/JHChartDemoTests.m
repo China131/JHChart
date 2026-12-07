@@ -13,6 +13,42 @@ static void DrawChart(JHChart *chart) {
     @finally { UIGraphicsEndImageContext(); }
 }
 
+/// 将测试输入的类别索引和数值投影到区间图使用的坐标轴。
+static CGPoint IntervalPoint(JHIntervalChart *chart, NSUInteger index, double value, double minimum, double maximum) {
+    UIEdgeInsets insets = chart.contentInsets;
+    CGFloat width = chart.bounds.size.width - insets.left - insets.right;
+    CGFloat height = chart.bounds.size.height - insets.top - insets.bottom;
+    return CGPointMake(insets.left + (index + 0.5) * width / chart.samples.count,
+                       insets.top + (maximum - value) / (maximum - minimum) * height);
+}
+
+/// 根据已知的日期比例获取测试用的甘特图位置。
+static CGPoint GanttPoint(JHGanttChart *chart, double fraction, double row) {
+    CGRect content = UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets);
+    CGFloat labelWidth = MIN(112, content.size.width * 0.32);
+    return CGPointMake(content.origin.x + labelWidth + 6 + fraction * (content.size.width - labelWidth - 12),
+                       content.origin.y + (row + 0.5) * content.size.height / chart.tasks.count);
+}
+
+/// 生成闭合的测试地理边界，以经度在前、纬度在后的 GeoJSON 顺序存储。
+static NSArray *MapTestRing(double west, double south, double east, double north) {
+    return @[@[@(west), @(south)], @[@(east), @(south)], @[@(east), @(north)],
+             @[@(west), @(north)], @[@(west), @(south)]];
+}
+
+/// 为地图解析与投影测试生成同样的 FeatureCollection 输入。
+static NSDictionary *MapTestFeature(id identifier, NSString *type, NSArray *coordinates) {
+    return @{@"type": @"Feature", @"id": identifier,
+             @"properties": @{@"code": [identifier description], @"name": [identifier description]},
+             @"geometry": @{@"type": type, @"coordinates": coordinates}};
+}
+
+/// 将对应形状转为调用方会传入的 GeoJSON 数据。
+static NSData *MapTestData(NSArray *features) {
+    return [NSJSONSerialization dataWithJSONObject:@{@"type": @"FeatureCollection", @"features": features}
+                                           options:0 error:NULL];
+}
+
 /// 用 UIKit 的归档路径重建自定义视图，同时覆盖仍受支持的旧系统。
 static id DecodeChart(JHChart *chart) {
     if (@available(iOS 11.0, *)) {
@@ -36,10 +72,181 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     }]];
 }
 
+typedef struct { uint8_t red, green, blue, alpha; } ChartPixel;
+
+/// 实际合成一个像素，读取图层坐标处的颜色与透明度。
+static ChartPixel PixelInChartLayer(CALayer *layer, CGPoint point) {
+    ChartPixel pixel = {0};
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(&pixel, 1, 1, 8, 4, rgb,
+                                                kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(rgb);
+    if (!bitmap) return pixel;
+    CGContextTranslateCTM(bitmap, 0, 1);
+    CGContextScaleCTM(bitmap, 1, -1);
+    CGContextTranslateCTM(bitmap, -floor(point.x), -floor(point.y));
+    [layer renderInContext:bitmap];
+    CGContextRelease(bitmap);
+    return pixel;
+}
+
+/// 验证子图层经过滚动坐标转换后仍绘制预期颜色。
+static BOOL LayerDrawsBlueAtPoint(CALayer *layer, CGPoint point) {
+    ChartPixel pixel = PixelInChartLayer(layer, point);
+    return pixel.blue > 175 && pixel.red < 80 && pixel.green < 80 && pixel.alpha > 200;
+}
+
+/// 创建指定时区中某一天的测试样本。
+static NSDate *ChartDate(NSCalendar *calendar, NSInteger year, NSInteger month, NSInteger day, NSInteger hour) {
+    NSDateComponents *components = [NSDateComponents new];
+    components.year = year;
+    components.month = month;
+    components.day = day;
+    components.hour = hour;
+    return [calendar dateFromComponents:components];
+}
+
+/// 生成带稳定时间戳、严格符合 OHLC 约束的一组行情数据。
+static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
+    NSMutableArray *samples = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:i * 86400];
+        [samples addObject:[[JHFinancialSample alloc] initWithDate:date open:10 + i high:14 + i
+                                                              low:8 + i close:12 + i volume:50 + i]];
+    }
+    return samples;
+}
+
+@interface JHFinancialChart (GestureTesting)
+- (void)selectSampleAtPoint:(CGPoint)point;
+- (void)handlePan:(UIPanGestureRecognizer *)recognizer;
+- (void)handlePinch:(UIPinchGestureRecognizer *)recognizer;
+@end
+
+@interface JHObservedWaterfall : JHWaterfallChart
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *connectorY;
+@end
+
+@interface JHObservedMap : JHMapChart
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIColor *> *drawnTextColors;
+@end
+
+@implementation JHObservedMap
+/// 记录分区标题颜色和实际绘制的图例端点。
+- (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
+       WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
+    self.drawnTextColors[text] = color;
+    [super drawText:text andContext:context atPoint:point WithColor:color andFontSize:fontSize];
+}
+@end
+
+@implementation JHObservedWaterfall
+/// 检查连线对应的累计值，不受线段的抗锯齿像素影响。
+- (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
+               andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
+    if (dotted) [self.connectorY addObject:@(start.y)];
+    [super drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:dotted andColor:color];
+}
+@end
+
+@interface JHObservedFunnel : JHFunnelChart
+@property (nonatomic, strong) NSMutableArray<NSString *> *drawnLabels;
+@end
+
+@implementation JHObservedFunnel
+/// 记录实际投放到图面的阶段名称、数据与比例。
+- (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect
+       WithColor:(UIColor *)color font:(UIFont *)font {
+    [self.drawnLabels addObject:text];
+    [super drawText:text context:context atPoint:rect WithColor:color font:font];
+}
+@end
+
+@interface JHObservedGauge : JHGaugeChart
+@property (nonatomic, strong) NSMutableArray<NSString *> *drawnLabels;
+@end
+
+@implementation JHObservedGauge
+/// 捕捉实际绘制的端点刻度和仪表读数。
+- (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
+       WithColor:(UIColor *)color andFontSize:(CGFloat)size {
+    [self.drawnLabels addObject:text];
+    [super drawText:text andContext:context atPoint:point WithColor:color andFontSize:size];
+}
+@end
+
+@interface JHFinancialTestPan : UIPanGestureRecognizer
+@property (nonatomic) UIGestureRecognizerState reportedState;
+@property (nonatomic) CGPoint translation;
+@end
+
+@implementation JHFinancialTestPan
+/// 将实际手势处理器置于可重复的阶段。
+- (UIGestureRecognizerState)state { return self.reportedState; }
+/// 返回以图表坐标计的累计拖动距离。
+- (CGPoint)translationInView:(UIView *)view { return self.translation; }
+@end
+
+@interface JHFinancialTestPinch : UIPinchGestureRecognizer
+@property (nonatomic) UIGestureRecognizerState reportedState;
+@property (nonatomic) CGPoint focalPoint;
+@end
+
+@implementation JHFinancialTestPinch
+/// 驱动与真实捏合相同的状态分支。
+- (UIGestureRecognizerState)state { return self.reportedState; }
+/// 固定双指中心，用于校验缩放锚点。
+- (CGPoint)locationInView:(UIView *)view { return self.focalPoint; }
+@end
+
+@interface JHObservedFinancialChart : JHFinancialChart <JHFinancialChartDelegate>
+@property (nonatomic) CGPoint crosshairTop;
+@property (nonatomic) CGPoint crosshairBottom;
+@property (nonatomic) NSUInteger reportedIndex;
+@property (nonatomic, strong) JHFinancialSample *reportedSample;
+@end
+
+@implementation JHObservedFinancialChart
+/// 记录同时覆盖价格区和成交量区的垂直十字线。
+- (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
+               andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
+    if (dotted && start.x == end.x) {
+        self.crosshairTop = start;
+        self.crosshairBottom = end;
+    }
+    [super drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:dotted andColor:color];
+}
+/// 记录回调是否对应数据源中的原始对象。
+- (void)financialChart:(JHFinancialChart *)chart didSelectSample:(JHFinancialSample *)sample index:(NSUInteger)index {
+    self.reportedIndex = index;
+    self.reportedSample = sample;
+}
+@end
+
+typedef struct { NSUInteger lines, curves; } LinePathElements;
+
+/// 区分描边中的直线和三次曲线段。
+static void CountLinePathElement(void *context, const CGPathElement *element) {
+    LinePathElements *counts = context;
+    if (element->type == kCGPathElementAddLineToPoint) counts->lines++;
+    if (element->type == kCGPathElementAddCurveToPoint) counts->curves++;
+}
+
+/// 查找当前滚动视图已经挂载的分组柱。
+static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
+    for (UIView *tile in scroll.subviews) {
+        for (JHColumnItem *bar in SubviewsOfClass(tile, JHColumnItem.class)) {
+            if (bar.indexPath.section == group) return bar;
+        }
+    }
+    return nil;
+}
+
 @interface JHObservedLine : JHLineChart
 @property (nonatomic, strong) NSMutableArray<NSString *> *texts;
 @property (nonatomic) BOOL drewRightTick;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *gridDashStyles;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *horizontalTicks;
 @property (nonatomic, strong) NSNumber *referenceY;
 @property (nonatomic, copy) void (^displayRequested)(JHObservedLine *line);
 @end
@@ -64,6 +271,9 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
     CGFloat right = CGRectGetWidth(self.bounds) - self.contentInsets.right;
     if (start.x == right && end.x == right - 3 && start.y == end.y) self.drewRightTick = YES;
+    if (!dotted && start.y == self.chartOrigin.y && start.x == end.x && end.y == start.y - 3) {
+        [self.horizontalTicks addObject:@(start.x)];
+    }
     if (start.x == self.contentInsets.left && end.x == right && start.y == end.y && start.y != self.chartOrigin.y) {
         if ([color isEqual:UIColor.magentaColor]) self.referenceY = @(start.y);
         else [self.gridDashStyles addObject:@(dotted)];
@@ -107,6 +317,7 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 
 @interface JHObservedScatter : JHScatterChart
 @property (nonatomic, strong) NSMutableArray<NSString *> *yLabels;
+@property (nonatomic, strong) NSMutableArray<NSString *> *xLabels;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *xTicks;
 @end
 @implementation JHObservedScatter
@@ -120,10 +331,27 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     [super drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:dotted andColor:color];
 }
 
-/// 记录 Y 轴绘制的文字。
+/// 记录 X、Y 两轴各自绘制的文字。
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
        WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
     if (point.x < self.chartOrigin.x && point.y < self.chartOrigin.y) [self.yLabels addObject:text];
+    if (point.y >= self.chartOrigin.y) [self.xLabels addObject:text];
+    [super drawText:text andContext:context atPoint:point WithColor:color andFontSize:fontSize];
+}
+@end
+
+@interface JHObservedWave : JHWaveChart
+@property (nonatomic, strong) NSMutableArray<NSString *> *labels;
+@property (nonatomic, strong) NSMutableArray<NSValue *> *labelFrames;
+@end
+
+@implementation JHObservedWave
+/// 记录波形刻度标签及其占用宽度。
+- (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
+       WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
+    [self.labels addObject:text];
+    CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:text];
+    [self.labelFrames addObject:[NSValue valueWithCGRect:(CGRect){point, size}]];
     [super drawText:text andContext:context atPoint:point WithColor:color andFontSize:fontSize];
 }
 @end
@@ -139,11 +367,13 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 
 @interface JHObservedTable : JHTableChart
 @property (nonatomic, strong) NSMutableDictionary *colors;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *textFrames;
 @end
 @implementation JHObservedTable
 /// 记录普通正文及子行的最终绘制颜色。
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect WithColor:(UIColor *)color font:(UIFont *)font {
     self.colors[text] = color;
+    self.textFrames[text] = [NSValue valueWithCGRect:rect];
     [super drawText:text context:context atPoint:rect WithColor:color font:font];
 }
 @end
@@ -165,6 +395,7 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 @property (nonatomic, strong) NSIndexPath *legacyIndex;
 @property (nonatomic, copy) NSArray *selectedTableLocation;
 @property (nonatomic, strong) id selectedTableValue;
+@property (nonatomic, strong) NSMutableIndexSet *requestedTableRows;
 @end
 
 @implementation JHChartDemoTests
@@ -225,6 +456,125 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
         XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake(150, line.chartOrigin.y - 2), false));
         XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake(150, line.chartOrigin.y + 2), false));
     }
+}
+
+/// 堆叠色带从前一系列的累计值开始，点说明仍保留原始数据。
+- (void)testStackedAreaStartsAtThePreviousSeriesAndKeepsOriginalValues {
+    JHObservedLine *chart = [self lineChart];
+    chart.contentFill = YES;
+    chart.areaStacking = JHLineChartAreaStackingAbsolute;
+    chart.yLineDataArr = @[@0, @5, @10];
+    chart.valueArr = @[@[@2, @2, @2], @[@3, @3, @3]];
+    [chart showAnimation];
+    CAShapeLayer *lower = (CAShapeLayer *)chart.layer.sublayers[0];
+    CAShapeLayer *upper = (CAShapeLayer *)chart.layer.sublayers[2];
+    CGRect first = CGPathGetBoundingBox(lower.path), second = CGPathGetBoundingBox(upper.path);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxY(second), CGRectGetMinY(first), 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetHeight(second) / CGRectGetHeight(first), 1.5, 0.001);
+    XCTAssertFalse(CGPathContainsPoint(upper.path, NULL, CGPointMake(CGRectGetMidX(first), CGRectGetMidY(first)), NO));
+    DrawChart(chart);
+    XCTAssertTrue([chart.texts containsObject:@"(B,3)"]);
+
+    chart.areaStacking = JHLineChartAreaStackingNone;
+    [chart showAnimation];
+    upper = (CAShapeLayer *)chart.layer.sublayers[2];
+    XCTAssertNil(lower.superlayer);
+    XCTAssertEqualWithAccuracy(CGPathGetBoundingBox(upper.path).size.height, first.size.height * 1.5, 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxY(CGPathGetBoundingBox(upper.path)), chart.chartOrigin.y, 0.001);
+}
+
+/// 正负分别归一化，大数和全零列不会令百分比坐标失效。
+- (void)testPercentStackedAreaUsesASeparateTotalForEachSide {
+    JHObservedLine *chart = [self lineChart];
+    chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
+    chart.contentFill = YES;
+    chart.hasPoint = NO;
+    chart.showPointDescription = NO;
+    chart.areaStacking = JHLineChartAreaStackingPercent;
+    chart.yGridLineCount = 3;
+    chart.valueArr = @[@[@(DBL_MAX), @2, @0], @[@(DBL_MAX), @2, @0], @[@-1, @-1, @0], @[@-3, @-3, @0]];
+    [chart showAnimation];
+    NSArray<CAShapeLayer *> *layers = (id)chart.layer.sublayers;
+    XCTAssertEqual(layers.count, 8u);
+    CGFloat top = CGRectGetMinY(CGPathGetBoundingBox(layers[2].path));
+    CGFloat bottom = CGRectGetMaxY(CGPathGetBoundingBox(layers[6].path));
+    CGFloat half = CGRectGetMinY(CGPathGetBoundingBox(layers[0].path));
+    CGFloat quarter = CGRectGetMaxY(CGPathGetBoundingBox(layers[4].path));
+    XCTAssertEqualWithAccuracy(chart.chartOrigin.y - top, bottom - chart.chartOrigin.y, 0.001);
+    XCTAssertEqualWithAccuracy((chart.chartOrigin.y - half) / (chart.chartOrigin.y - top), 0.5, 0.001);
+    XCTAssertEqualWithAccuracy((quarter - chart.chartOrigin.y) / (bottom - chart.chartOrigin.y), 0.25, 0.001);
+    XCTAssertEqualWithAccuracy(CGPathGetCurrentPoint(layers[3].path).y, chart.chartOrigin.y, 0.001);
+    DrawChart(chart);
+    XCTAssertTrue([chart.texts containsObject:@"100%"]);
+    XCTAssertTrue([chart.texts containsObject:@"-100%"]);
+}
+
+/// 缺测破开色带，正负过渡只收拢到各自基底，调尺寸后刷新坐标。
+- (void)testStackedAreaKeepsGapsAndSplitsAtSignChanges {
+    JHObservedLine *chart = [self lineChart];
+    chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
+    chart.xLineDataArr = @[@"A", @"B", @"C", @"D", @"E"];
+    chart.yLineDataArr = @[@[@0, @5, @10], @[@0, @-5, @-10]];
+    chart.contentFill = YES;
+    chart.areaStacking = JHLineChartAreaStackingAbsolute;
+    chart.pathCurve = YES;
+    chart.valueArr = @[@[@2, @2, @2, @2, @2], @[@3, @-3, NSNull.null, @-2, @-2]];
+    [chart showAnimation];
+    CAShapeLayer *base = (CAShapeLayer *)chart.layer.sublayers[0];
+    CAShapeLayer *fill = (CAShapeLayer *)chart.layer.sublayers[2];
+    CGRect layout = CGPathGetBoundingBox(base.path);
+    CGFloat x = CGRectGetMinX(layout), step = CGRectGetWidth(layout) / 4;
+    CGFloat unit = CGRectGetHeight(layout) / 2;
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake(x + step / 4, CGRectGetMinY(layout) - unit / 2), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake(x + step / 2, chart.chartOrigin.y - unit), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake(x + step * 2, chart.chartOrigin.y + unit), NO));
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake(x + step * 3.5, chart.chartOrigin.y + unit), NO));
+    chart.bounds = CGRectMake(0, 0, 500, 300);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    CAShapeLayer *resized = (CAShapeLayer *)chart.layer.sublayers[2];
+    XCTAssertNil(fill.superlayer);
+    XCTAssertTrue(CGPathGetBoundingBox(resized.path).size.width > layout.size.width);
+    [chart clear];
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+}
+
+/// 绝对堆叠按合计自动定标，覆盖换数据后累计范围增大的情况。
+- (void)testStackedAreaScaleTracksTheCumulativeTotalAfterRefresh {
+    JHObservedLine *chart = [self lineChart];
+    chart.contentFill = YES;
+    chart.areaStacking = JHLineChartAreaStackingAbsolute;
+    chart.valueArr = @[@[@12, @18, @13], @[@10, @21, @15]];
+    [chart showAnimation];
+    XCTAssertTrue([chart.yLineDataArr.lastObject doubleValue] >= 39);
+    CAShapeLayer *first = (CAShapeLayer *)chart.layer.sublayers[2];
+    chart.valueArr = @[@[@23, @94, @113], @[@10, @1, @95]];
+    [chart showAnimation];
+    XCTAssertNil(first.superlayer);
+    XCTAssertTrue([chart.yLineDataArr.lastObject doubleValue] >= 208);
+    CAShapeLayer *top = (CAShapeLayer *)chart.layer.sublayers[2];
+    XCTAssertTrue(CGRectContainsRect(chart.bounds, CGPathGetBoundingBox(top.path)));
+}
+
+/// 自动刻度的舍入不能令有限的堆叠总量生成无穷刻度。
+- (void)testStackedAreaKeepsFiniteTicksAtLargeMagnitudes {
+    JHObservedLine *chart = [self lineChart];
+    chart.contentFill = YES;
+    chart.hasPoint = NO;
+    chart.areaStacking = JHLineChartAreaStackingAbsolute;
+    chart.valueArr = @[@[@(DBL_MAX / 2), @(DBL_MAX / 2), @(DBL_MAX / 2)],
+                       @[@(DBL_MAX / 2), @(DBL_MAX / 2), @(DBL_MAX / 2)]];
+    [chart showAnimation];
+    double previous = 0;
+    for (id tick in chart.yLineDataArr) {
+        double value = [tick doubleValue];
+        XCTAssertTrue(isfinite(value));
+        XCTAssertTrue(value > previous);
+        previous = value;
+    }
+    XCTAssertTrue(previous >= DBL_MAX * 0.999);
+    CAShapeLayer *top = (CAShapeLayer *)chart.layer.sublayers[2];
+    XCTAssertTrue(CGPathGetBoundingBox(top.path).size.height > 10);
 }
 
 /// #35、#66 重绘必须保留点说明，旋转文字和曲线不会叠加旧内容。
@@ -298,6 +648,28 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     [chart showAnimation];
     XCTAssertEqual(SubviewsOfClass(scroll, JHColumnItem.class).count, 0u);
     XCTAssertTrue(CGSizeEqualToSize(scroll.contentSize, CGSizeZero));
+}
+
+/// 普通竖柱在 Auto Layout 确定尺寸后出现，后续改变高度也更新柱体。
+- (void)testSmallVerticalColumnsRebuildAfterInitialLayout {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectZero];
+    chart.animationDuration = 0;
+    chart.valueArr = @[@[@2], @[@5]];
+    [chart showAnimation];
+    UIScrollView *scroll = SubviewsOfClass(chart, UIScrollView.class).firstObject;
+    chart.frame = CGRectMake(0, 0, 280, 180);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    XCTAssertTrue(CGSizeEqualToSize(scroll.frame.size, chart.bounds.size));
+    JHColumnItem *column = SubviewsOfClass(scroll, JHColumnItem.class).lastObject;
+    XCTAssertTrue(column.frame.size.height > 0);
+    CGFloat original = column.frame.size.height;
+    chart.bounds = CGRectMake(0, 0, 320, 280);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    XCTAssertTrue(CGSizeEqualToSize(scroll.frame.size, chart.bounds.size));
+    column = SubviewsOfClass(scroll, JHColumnItem.class).lastObject;
+    XCTAssertTrue(column.frame.size.height > original);
 }
 
 /// 实际点击回调需兼容旧版分组索引。
@@ -442,19 +814,22 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertEqual(ring.labelFrames.count, 0u);
 }
 
-/// #44 刷新雷达图时，连背景网格也只能保留一份。
-- (void)testRadarRefreshReplacesGridLabelsAndValues {
+/// #44 仅数值改变时复用一份网格，替换数据图层。
+- (void)testRadarRefreshReusesGridAndReplacesValues {
     JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0,0,320,320)];
     radar.valueDescArray = @[@"A",@"B",@"C"];
     radar.valueDataArray = @[@[@1,@2,@3]];
     [radar showAnimation];
     NSUInteger layers = radar.layer.sublayers.count;
     NSArray *oldLabels = [radar.subviews copy];
+    CALayer *oldGrid = radar.layer.sublayers.firstObject;
+    CALayer *oldSeries = radar.layer.sublayers.lastObject;
     radar.valueDataArray = @[@[@4,@5,@6]];
     [radar showAnimation];
     XCTAssertEqual(radar.layer.sublayers.count, layers);
-    XCTAssertEqual(radar.subviews.count, 3u);
-    for (UIView *old in oldLabels) XCTAssertNil(old.superview);
+    XCTAssertEqualObjects(radar.subviews, oldLabels);
+    XCTAssertEqual(radar.layer.sublayers.firstObject, oldGrid);
+    XCTAssertNil(oldSeries.superlayer);
     [radar clear];
     XCTAssertEqual(radar.layer.sublayers.count, 0u);
 }
@@ -481,7 +856,12 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 
 /// 按表格代理协议返回不同实例，模拟列表单元格重绘。
 - (UIView *)tableChart:(JHTableChart *)chart viewForContentAtRow:(NSInteger)row column:(NSInteger)column subRow:(NSInteger)subRow contentSize:(CGSize)contentSize {
-    return [UIView new];
+    UIView *view = [UIView new];
+    if (self.requestedTableRows) {
+        [self.requestedTableRows addIndex:row];
+        if (subRow == 1) view.backgroundColor = UIColor.blueColor;
+    }
+    return view;
 }
 
 /// #53 表格无表名时多次重绘，行位置固定，外部添加的视图保留。
@@ -530,6 +910,26 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertEqualWithAccuracy(baseline - layers[3].position.y, 1.5 * firstStep, 0.001);
 }
 
+/// 不等距的正负字符串刻度分别插值，超出范围时延续最后一个区间。
+- (void)testSignedLineInterpolatesAndExtrapolatesCustomTicks {
+    JHObservedLine *line = [self lineChart];
+    line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
+    line.xLineDataArr = @[@"A", @"B", @"C", @"D", @"E"];
+    line.yLineDataArr = @[@[@"10", @"30"], @[@"0", @"-20", @"-60"]];
+    line.valueArr = @[@[@"10", @"20", @"-20", @"-40", @"-80"]];
+    [line showAnimation];
+
+    NSArray<CALayer *> *layers = line.layer.sublayers;
+    XCTAssertEqual(layers.count, 6u);
+    CGFloat originY = line.chartOrigin.y;
+    CGFloat step = originY - layers[1].position.y;
+    XCTAssertTrue(step > 0);
+    XCTAssertEqualWithAccuracy(layers[2].position.y, originY - 1.5 * step, 0.001);
+    XCTAssertEqualWithAccuracy(layers[3].position.y, originY + step, 0.001);
+    XCTAssertEqualWithAccuracy(layers[4].position.y, originY + 1.5 * step, 0.001);
+    XCTAssertEqualWithAccuracy(layers[5].position.y, originY + 2.5 * step, 0.001);
+}
+
 /// #7、#23 相邻月份太密时保留坐标点，仅抽取能放下的文字。
 - (void)testDenseXAxisKeepsPointsAndSpacesLabels {
     JHObservedLine *line = [self lineChart];
@@ -547,6 +947,294 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     for (NSString *text in line.texts) if ([text hasPrefix:@"January"]) count++;
     XCTAssertTrue(count > 1 && count < ticks.count);
     XCTAssertEqual(line.layer.sublayers.count, ticks.count + 1);
+}
+
+/// 大量不透明标记共享图层，每个数据点仍落在标记路径内。
+- (void)testDenseLineMarkersKeepAllCoordinates {
+    JHObservedLine *line = [self lineChart];
+    NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 150; i++) {
+        [ticks addObject:@(i)];
+        [values addObject:@3];
+    }
+    line.xLineDataArr = ticks;
+    line.valueArr = @[values];
+    [line showAnimation];
+    XCTAssertEqual(line.layer.sublayers.count, 2u);
+    CAShapeLayer *stroke = (CAShapeLayer *)line.layer.sublayers.firstObject;
+    CAShapeLayer *markers = (CAShapeLayer *)line.layer.sublayers.lastObject;
+    CGPoint last = CGPathGetCurrentPoint(stroke.path);
+    CGFloat startX = line.chartOrigin.x;
+    for (NSUInteger i = 0; i < ticks.count; i++) {
+        CGPoint p = CGPointMake(startX + (last.x - startX) * i / (ticks.count - 1), last.y);
+        XCTAssertTrue(CGPathContainsPoint(markers.path, NULL, p, NO));
+    }
+}
+
+/// 密集半透明标记使用相同的绘制顺序，切换颜色与缩放时同步更新画布。
+- (void)testDenseTranslucentLineMarkersCompositeInSeriesOrder {
+    JHObservedLine *line = [self lineChart];
+    line.contentScaleFactor = 2;
+    line.showPointDescription = NO;
+    line.showValueLeadingLine = NO;
+    line.valueLineColorArr = @[UIColor.clearColor, UIColor.clearColor];
+    line.pointColorArr = @[[UIColor.blueColor colorWithAlphaComponent:0.5],
+                           [UIColor.redColor colorWithAlphaComponent:0.5]];
+    NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1400; i++) {
+        [ticks addObject:@(i)];
+        id value = NSNull.null;
+        if ((i >= 30 && i < 610) || (i >= 790 && i < 1370)) value = @2;
+        if (i == 0 || i == 1399) value = @10;
+        [values addObject:value];
+    }
+    line.xLineDataArr = ticks;
+    line.valueArr = @[values, values];
+    [line showAnimation];
+
+    XCTAssertEqual(line.layer.sublayers.count, 3u);
+    CAShapeLayer *stroke = (CAShapeLayer *)line.layer.sublayers.firstObject;
+    CALayer *canvas = line.layer.sublayers.lastObject;
+    XCTAssertTrue(canvas.bounds.size.height < line.bounds.size.height);
+    XCTAssertNotNil([canvas valueForKey:@"markerCache"]);
+    [canvas displayIfNeeded];
+    XCTAssertNotNil(canvas.contents);
+    CGPoint last = CGPathGetCurrentPoint(stroke.path);
+    ChartPixel end = PixelInChartLayer(line.layer, last);
+    XCTAssertTrue(end.red > end.blue + 20 && end.blue > end.green + 20);
+    XCTAssertTrue(end.green > 35 && end.green < 100);
+    ChartPixel start = PixelInChartLayer(line.layer, CGPointMake(line.chartOrigin.x, last.y));
+    XCTAssertTrue(start.red > start.blue + 20 && start.blue > start.green + 20);
+    ChartPixel missing = PixelInChartLayer(line.layer, CGPointMake(CGRectGetMidX(line.bounds), last.y));
+    XCTAssertTrue(missing.red > 240 && missing.green > 240 && missing.blue > 240);
+
+    line.pointColorArr = @[[UIColor.greenColor colorWithAlphaComponent:0.5],
+                           [UIColor.blueColor colorWithAlphaComponent:0.5]];
+    line.contentScaleFactor = 3;
+    [line showAnimation];
+    CALayer *updated = line.layer.sublayers.lastObject;
+    XCTAssertEqualWithAccuracy(updated.contentsScale, 3, 0.001);
+    XCTAssertNotNil([updated valueForKey:@"markerCache"]);
+    [updated displayIfNeeded];
+    ChartPixel recolored = PixelInChartLayer(line.layer, last);
+    XCTAssertTrue(recolored.blue > recolored.green + 20 && recolored.green > recolored.red + 20);
+    XCTAssertNil(canvas.superlayer);
+
+    if (@available(iOS 10, *)) {
+        line.pointColorArr = @[[UIColor colorWithDisplayP3Red:0.7 green:0.12 blue:0.6 alpha:1]];
+        [line showAnimation];
+        XCTAssertNil([line.layer.sublayers.lastObject valueForKey:@"markerCache"]);
+        [line.layer.sublayers.lastObject displayIfNeeded];
+        XCTAssertNotNil(line.layer.sublayers.lastObject.contents);
+    }
+
+    line.hasPoint = NO;
+    [line showAnimation];
+    XCTAssertEqual(line.layer.sublayers.count, 2u);
+    XCTAssertNil(updated.superlayer);
+}
+
+/// 平板宽度使用受限大小的标记画布，跨画布叠加和缩回单块时都保持正确。
+- (void)testWideDenseLineMarkersCompositeAcrossTilesAndResize {
+    JHObservedLine *line = [self lineChart];
+    line.frame = CGRectMake(0, 0, 1180, 820);
+    line.contentScaleFactor = 2;
+    line.showPointDescription = NO;
+    line.showValueLeadingLine = NO;
+    line.yLineDataArr = @[@0, @100];
+    line.valueLineColorArr = @[UIColor.clearColor, UIColor.clearColor, UIColor.clearColor];
+    line.pointColorArr = @[[UIColor.blueColor colorWithAlphaComponent:0.5],
+                           [UIColor.redColor colorWithAlphaComponent:0.5], UIColor.clearColor];
+    NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1200; i++) {
+        [ticks addObject:@(i)];
+        [values addObject:@50];
+    }
+    line.xLineDataArr = ticks;
+    line.valueArr = @[values, values, @[@0, @100]];
+    [line showAnimation];
+
+    NSArray<CALayer *> *layers = line.layer.sublayers;
+    XCTAssertEqual(layers.count, 5u);
+    if (layers.count != 5) return;
+    CALayer *left = layers[3], *right = layers[4];
+    [left displayIfNeeded];
+    [right displayIfNeeded];
+    for (CALayer *tile in @[left, right]) {
+        CGImageRef image = (__bridge CGImageRef)tile.contents;
+        XCTAssertNotNil(tile.contents);
+        if (image) XCTAssertTrue(CGImageGetWidth(image) * CGImageGetHeight(image) <= 2000000);
+    }
+    CGFloat boundary = CGRectGetMaxX(left.frame);
+    XCTAssertEqualWithAccuracy(boundary, CGRectGetMinX(right.frame), 0.001);
+    CAShapeLayer *stroke = (CAShapeLayer *)layers.firstObject;
+    CGFloat y = CGPathGetCurrentPoint(stroke.path).y;
+    ChartPixel a = PixelInChartLayer(line.layer, CGPointMake(boundary - 0.5, y));
+    ChartPixel b = PixelInChartLayer(line.layer, CGPointMake(boundary + 0.5, y));
+    XCTAssertTrue(a.red > a.blue + 20 && b.red > b.blue + 20);
+    XCTAssertEqualWithAccuracy(a.blue, b.blue, 10);
+
+    line.frame = CGRectMake(0, 0, 390, 320);
+    [line layoutIfNeeded];
+    XCTAssertEqual(line.layer.sublayers.count, 4u);
+    XCTAssertNil(left.superlayer);
+    XCTAssertNil(right.superlayer);
+}
+
+/// 平板尺寸的陡密曲线使用受控近似，稀疏曲线仍保留三次曲线路径。
+- (void)testWideLineApproximatesSteepSegmentsAndPreservesEndpoints {
+    JHObservedLine *line = [self lineChart];
+    line.frame = CGRectMake(0, 0, 1180, 820);
+    line.contentScaleFactor = 2;
+    line.pathCurve = YES;
+    line.hasPoint = NO;
+    line.yLineDataArr = @[@0, @100];
+    NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1000; i++) {
+        [ticks addObject:@(i)];
+        [values addObject:i % 2 ? @90 : @10];
+    }
+    line.xLineDataArr = ticks;
+    line.valueArr = @[values];
+    [line showAnimation];
+    CAShapeLayer *stroke = (CAShapeLayer *)line.layer.sublayers.firstObject;
+    LinePathElements dense = {0};
+    CGPathApply(stroke.path, &dense, CountLinePathElement);
+    XCTAssertEqual(dense.lines, 999u);
+    XCTAssertEqual(dense.curves, 0u);
+    CGPoint endpoint = CGPathGetCurrentPoint(stroke.path);
+
+    NSRange reduced = NSMakeRange(0, 500);
+    line.xLineDataArr = [ticks subarrayWithRange:reduced];
+    line.valueArr = @[[values subarrayWithRange:reduced]];
+    [line showAnimation];
+    stroke = (CAShapeLayer *)line.layer.sublayers.firstObject;
+    LinePathElements subdivided = {0};
+    CGPathApply(stroke.path, &subdivided, CountLinePathElement);
+    XCTAssertEqual(subdivided.lines, 499u * 4);
+    XCTAssertEqual(subdivided.curves, 0u);
+    CGPoint nextEndpoint = CGPathGetCurrentPoint(stroke.path);
+    XCTAssertEqualWithAccuracy(nextEndpoint.x, endpoint.x, 0.001);
+    XCTAssertEqualWithAccuracy(nextEndpoint.y, endpoint.y, 0.001);
+
+    line.xLineDataArr = @[@"A", @"B"];
+    line.valueArr = @[@[@10, @90]];
+    [line showAnimation];
+    stroke = (CAShapeLayer *)line.layer.sublayers.firstObject;
+    LinePathElements sparse = {0};
+    CGPathApply(stroke.path, &sparse, CountLinePathElement);
+    XCTAssertEqual(sparse.lines, 0u);
+    XCTAssertEqual(sparse.curves, 1u);
+}
+
+/// 显式播放描边动画时，密集标记仍在动画结束后出现。
+- (void)testAnimatedDenseLineAddsMarkersAfterStroke {
+    JHObservedLine *line = [self lineChart];
+    line.animationDuration = 0.03;
+    NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 600; i++) {
+        [ticks addObject:@(i)];
+        [values addObject:@(i % 23 + 1)];
+    }
+    line.xLineDataArr = ticks;
+    line.valueArr = @[values];
+    XCTestExpectation *markerReady = [self expectationWithDescription:@"描边完成后绘制标记"];
+    line.displayRequested = ^(JHObservedLine *animated) {
+        if (animated.layer.sublayers.count == 2) [markerReady fulfill];
+    };
+    [line showAnimation];
+    XCTAssertEqual(line.layer.sublayers.count, 1u);
+    XCTAssertNotNil([line.layer.sublayers.firstObject animationForKey:@"strokeEnd"]);
+    [CATransaction flush];
+    [self waitForExpectationsWithTimeout:2 handler:nil];
+    CALayer *markers = line.layer.sublayers.lastObject;
+    XCTAssertTrue(![markers isKindOfClass:CAShapeLayer.class]);
+    [markers displayIfNeeded];
+    XCTAssertNotNil(markers.contents);
+}
+
+/// 刻线过密时不会重叠成黑条，分辨率变大后可见的标签和刻线重新排布。
+- (void)testDenseLineTicksRemainSpacedWhenResizing {
+    JHObservedLine *line = [self lineChart];
+    NSMutableArray *ticks = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1000; i++) [ticks addObject:@(i)];
+    line.horizontalTicks = [NSMutableArray array];
+    line.xLineDataArr = ticks;
+    [line showAnimation];
+    DrawChart(line);
+    NSUInteger previousCount = line.horizontalTicks.count;
+    XCTAssertTrue(previousCount > 0 && previousCount < 160);
+    line.frame = CGRectMake(0, 0, 450, 240);
+    [line layoutIfNeeded];
+    [line.horizontalTicks removeAllObjects];
+    DrawChart(line);
+    XCTAssertTrue(line.horizontalTicks.count > previousCount);
+}
+
+/// 正负网格保留配置数量，密集轴标签减少且共用一个零点标签。
+- (void)testDenseSignedYLabelsKeepZeroAndEndsWithoutCrowding {
+    JHObservedLine *line = [self lineChart];
+    line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
+    line.showYLevelLine = YES;
+    line.gridDashStyles = [NSMutableArray array];
+    NSMutableArray *positive = [NSMutableArray array], *negative = [NSMutableArray array];
+    for (NSInteger i = 0; i <= 60; i++) {
+        [positive addObject:@(i)];
+        [negative addObject:@(-i)];
+    }
+    line.yLineDataArr = @[positive, negative];
+    [line showAnimation];
+    DrawChart(line);
+    NSUInteger zeros = 0;
+    for (NSString *text in line.texts) if ([text isEqualToString:@"0"]) zeros++;
+    XCTAssertEqual(zeros, 1u);
+    XCTAssertEqual(line.gridDashStyles.count, 120u);
+    XCTAssertTrue([line.texts containsObject:@"-60"]);
+    XCTAssertTrue([line.texts containsObject:@"60"]);
+    XCTAssertTrue(line.texts.count < 25);
+}
+
+/// 缺测位置保留刻度，既不跨空连线和填充，也不会创建非法的标记图层。
+- (void)testLineWithMissingValuesDrawsSeparateRuns {
+    JHObservedLine *line = [self lineChart];
+    line.xLineDataArr = @[@"A", @"B", @"C", @"D", @"E", @"F", @"G", @"H", @"I"];
+    line.contentFill = YES;
+    line.valueArr = @[@[@5, @6, NSNull.null, @7, @7, @(NAN), @8, @8, @(INFINITY)]];
+    [line showAnimation];
+    NSArray<CALayer *> *layers = line.layer.sublayers;
+    XCTAssertEqual(layers.count, 8u);
+    CAShapeLayer *fill = (CAShapeLayer *)layers.firstObject;
+    CGFloat start = line.chartOrigin.x, y = line.chartOrigin.y - 4;
+    CGFloat step = (layers.lastObject.position.x - start) / 7;
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake(start + step * 0.5, y), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake(start + step * 2, y), NO));
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake(start + step * 3.5, y), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake(start + step * 5, y), NO));
+    DrawChart(line);
+    XCTAssertTrue([line.texts containsObject:@"(D,7)"]);
+    for (NSString *text in line.texts) {
+        XCTAssertFalse([text hasPrefix:@"(C,"] || [text hasPrefix:@"(F,"] || [text hasPrefix:@"(I,"]);
+    }
+    line.valueArr = @[@[NSNull.null, @(NAN)]];
+    [line showAnimation];
+    XCTAssertEqual(line.layer.sublayers.count, 0u);
+}
+
+/// 布局从零尺寸变宽后，折线无需重新传数据即可重投影。
+- (void)testLineReprojectsAfterInitialLayout {
+    JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectZero];
+    line.animationDuration = 0;
+    line.xLineDataArr = @[@"A", @"B"];
+    line.valueArr = @[@[@3, @6]];
+    [line showAnimation];
+    line.frame = CGRectMake(0, 0, 300, 200);
+    [line layoutIfNeeded];
+    XCTAssertTrue(line.layer.sublayers.lastObject.position.x > 200);
+    XCTAssertEqualWithAccuracy(line.chartOrigin.y, 190, 0.001);
+    [line clear];
+    line.frame = CGRectMake(0, 0, 360, 210);
+    [line layoutIfNeeded];
+    XCTAssertEqual(line.layer.sublayers.count, 0u);
 }
 
 /// 多条线在相同位置相交时最多在该点上下各显示一条说明。
@@ -723,6 +1411,1097 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertEqualWithAccuracy(x, scatter.xTicks[0].doubleValue + (scatter.xTicks[2].doubleValue - scatter.xTicks[0].doubleValue) / 4, 0.001);
 }
 
+/// 密集乱序刻度按实际坐标排列，两端刻度与散点位置保持一致。
+- (void)testDenseScatterAxisKeepsExtremaAndOriginalCoordinates {
+    JHObservedScatter *scatter = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    scatter.xLabels = [NSMutableArray array];
+    scatter.xTicks = [NSMutableArray array];
+    NSMutableArray *ticks = [NSMutableArray array];
+    for (NSUInteger i = 1000; i > 0; i--) [ticks addObject:@(i / 10.0)];
+    [ticks addObject:@0];
+    scatter.xLineDataArray = ticks;
+    scatter.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(0, 1)],
+                               [NSValue valueWithCGPoint:CGPointMake(100, 3)]];
+    [scatter showAnimation];
+    DrawChart(scatter);
+    XCTAssertEqualObjects(scatter.xLabels.firstObject, @"0");
+    XCTAssertEqualObjects(scatter.xLabels.lastObject, @"100");
+    XCTAssertTrue(scatter.xLabels.count > 2 && scatter.xLabels.count < 40);
+    XCTAssertTrue(scatter.xTicks.count < 150);
+    for (NSUInteger i = 1; i < scatter.xTicks.count; i++) {
+        XCTAssertTrue(scatter.xTicks[i].doubleValue > scatter.xTicks[i - 1].doubleValue);
+    }
+    CAShapeLayer *lastDot = (CAShapeLayer *)scatter.layer.sublayers.firstObject.sublayers.lastObject;
+    XCTAssertEqualWithAccuracy(CGRectGetMidX(CGPathGetBoundingBox(lastDot.path)), scatter.xTicks.lastObject.doubleValue, 0.001);
+}
+
+/// 气泡的面积独立于 Y 坐标。无手动刻度时，负值端点也出现在范围内。
+- (void)testBubbleSizesEncodeAreaAndSupportSignedAxes {
+    JHObservedScatter *chart = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
+    chart.xLabels = [NSMutableArray array];
+    chart.xTicks = [NSMutableArray array];
+    chart.yLabels = [NSMutableArray array];
+    chart.maxRadius = 18;
+    chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(-3, -2)],
+                             [NSValue valueWithCGPoint:CGPointMake(1, 4)],
+                             [NSValue valueWithCGPoint:CGPointMake(6, 4)]];
+    chart.bubbleSizeArray = @[@1, @4, @9];
+    [chart showAnimation];
+    DrawChart(chart);
+    NSArray<CAShapeLayer *> *dots = (id)chart.layer.sublayers.lastObject.sublayers;
+    XCTAssertEqual(dots.count, 3u);
+    CGRect negative = CGPathGetBoundingBox(dots[0].path);
+    CGRect small = CGPathGetBoundingBox(dots[1].path);
+    CGRect large = CGPathGetBoundingBox(dots[2].path);
+    XCTAssertEqualWithAccuracy(CGRectGetMidY(small), CGRectGetMidY(large), 0.001);
+    XCTAssertTrue(CGRectGetMidY(negative) > CGRectGetMidY(small));
+    XCTAssertEqualWithAccuracy(pow(small.size.width / large.size.width, 2), 4.0 / 9, 0.001);
+    XCTAssertEqualWithAccuracy(large.size.width, 36, 0.001);
+    XCTAssertTrue(CGRectContainsRect(chart.bounds, large));
+    XCTAssertEqualObjects(chart.xLabels.firstObject, @"-3");
+    XCTAssertEqualObjects(chart.xLabels.lastObject, @"6");
+    XCTAssertEqualObjects(chart.yLabels.firstObject, @"-2");
+    XCTAssertEqualObjects(chart.yLabels.lastObject, @"4");
+}
+
+/// 无效尺寸保留原始数据下标。换尺寸、换数据和退出气泡模式都重新投影。
+- (void)testBubbleRefreshDropsInvalidSizesAndRestoresScatter {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    chart.xLineDataArray = @[@-1, @5];
+    chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(-1, 0)],
+                             [NSValue valueWithCGPoint:CGPointMake(1, 2)],
+                             [NSValue valueWithCGPoint:CGPointMake(2, 3)],
+                             [NSValue valueWithCGPoint:CGPointMake(3, 4)],
+                             [NSValue valueWithCGPoint:CGPointMake(4, 5)],
+                             [NSValue valueWithCGPoint:CGPointMake(5, 6)]];
+    chart.bubbleSizeArray = @[@1, @0, @-2, @(INFINITY), @9];
+    [chart showAnimation];
+    CALayer *layer = chart.layer.sublayers.lastObject;
+    XCTAssertEqual(layer.sublayers.count, 2u);
+    [chart showAnimation];
+    XCTAssertTrue(layer == chart.layer.sublayers.lastObject);
+    CAShapeLayer *dot = (CAShapeLayer *)layer.sublayers.lastObject;
+    CGFloat oldX = CGRectGetMidX(CGPathGetBoundingBox(dot.path));
+    chart.bounds = CGRectMake(0, 0, 420, 250);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    dot = (CAShapeLayer *)chart.layer.sublayers.lastObject.sublayers.lastObject;
+    XCTAssertTrue(CGRectGetMidX(CGPathGetBoundingBox(dot.path)) > oldX);
+
+    chart.bubbleSizeArray = @[@16, @0, @0, @0, @1];
+    [chart showAnimation];
+    dot = (CAShapeLayer *)chart.layer.sublayers.lastObject.sublayers.lastObject;
+    XCTAssertEqualWithAccuracy(CGPathGetBoundingBox(dot.path).size.width, chart.maxRadius / 2, 0.001);
+    chart.bubbleSizeArray = @[];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+    chart.bubbleSizeArray = nil;
+    [chart showAnimation];
+    XCTAssertEqual(chart.layer.sublayers.lastObject.sublayers.count, 5u);
+}
+
+/// 密集气泡与矢量绘制共享相同坐标，负 Y 区域和圆边缘均有实际像素。
+- (void)testDenseBubbleUsesSameGeometryAsSparseRendering {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
+    chart.xLineDataArray = @[@-2, @4];
+    NSValue *negative = [NSValue valueWithCGPoint:CGPointMake(-1, -2)];
+    NSValue *positive = [NSValue valueWithCGPoint:CGPointMake(3, 4)];
+    chart.valueDataArray = @[negative, positive];
+    chart.bubbleSizeArray = @[@4, @16];
+    [chart showAnimation];
+    CAShapeLayer *first = (CAShapeLayer *)chart.layer.sublayers.lastObject.sublayers.firstObject;
+    CGRect bounds = CGPathGetBoundingBox(first.path);
+    CGPoint inside = CGPointMake(CGRectGetMidX(bounds) + bounds.size.width / 4, CGRectGetMidY(bounds));
+    CGPoint outside = CGPointMake(CGRectGetMaxX(bounds) + 2, CGRectGetMidY(bounds));
+
+    NSMutableArray *values = [NSMutableArray array], *sizes = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 90; i++) {
+        [values addObjectsFromArray:@[negative, positive]];
+        [sizes addObjectsFromArray:@[@4, @16]];
+    }
+    chart.valueDataArray = values;
+    chart.bubbleSizeArray = sizes;
+    [chart showAnimation];
+    CALayer *canvas = chart.layer.sublayers.lastObject;
+    [canvas displayIfNeeded];
+    XCTAssertEqual(canvas.sublayers.count, 0u);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(canvas, inside));
+    XCTAssertFalse(LayerDrawsBlueAtPoint(canvas, outside));
+}
+
+/// 零值纵坐标和单个自动 X 刻度不产生 NaN，布局后最大圆仍完整显示。
+- (void)testBubbleWithOneXCoordinateRendersAfterInitialLayout {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectZero];
+    chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(-1, 0)]];
+    chart.bubbleSizeArray = @[@8];
+    [chart showAnimation];
+    chart.frame = CGRectMake(0, 0, 280, 200);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    CAShapeLayer *circle = (CAShapeLayer *)chart.layer.sublayers.lastObject.sublayers.firstObject;
+    XCTAssertNotNil(circle);
+    CGRect bounds = CGPathGetBoundingBox(circle.path);
+    XCTAssertTrue(CGRectContainsRect(chart.bounds, bounds));
+    XCTAssertEqualWithAccuracy(bounds.size.width, 2 * chart.maxRadius, 0.001);
+}
+
+/// 分界值归入右侧，最后一个右端点计入。NaN、无穷及范围外样本跳过。
+- (void)testHistogramExplicitBinsKeepBoundaryValues {
+    JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    chart.animationDuration = 0;
+    chart.binEdges = @[@-2, @0, @2, @4];
+    chart.samples = @[@-3, @-2, @-0.5, @0, @2, @2, @4, @5, @(NAN), @(INFINITY)];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.resolvedBinEdges, chart.binEdges);
+    XCTAssertEqualObjects(chart.binCounts, (@[@2, @1, @3]));
+    CAShapeLayer *bars = (CAShapeLayer *)chart.layer.sublayers.lastObject;
+    XCTAssertEqualWithAccuracy(CGPathGetBoundingBox(bars.path).size.width,
+                               chart.bounds.size.width - chart.contentInsets.left - chart.contentInsets.right, 0.001);
+    chart.binEdges = @[@-2, @2, @2, @4];
+    [chart showAnimation];
+    XCTAssertEqual(chart.resolvedBinEdges.count, 0u);
+    XCTAssertEqual(chart.binCounts.count, 0u);
+    XCTAssertNil(bars.superlayer);
+}
+
+/// 自动边界覆盖样本范围，常量和相邻的可表示浮点数也能计数。
+- (void)testHistogramAutomaticallyBinsConstantAndAdjacentSamples {
+    JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    chart.animationDuration = 0;
+    chart.samples = @[@0, @2, @3, @4];
+    [chart showAnimation];
+    XCTAssertEqual(chart.resolvedBinEdges.count, 4u);
+    XCTAssertEqualObjects(chart.binCounts, (@[@1, @1, @2]));
+    chart.binCount = 2;
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.resolvedBinEdges, (@[@0, @2, @4]));
+    XCTAssertEqualObjects(chart.binCounts, (@[@1, @3]));
+    chart.samples = @[@(DBL_MAX), @(DBL_MAX)];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.binCounts, (@[@2]));
+    XCTAssertTrue(chart.resolvedBinEdges.firstObject.doubleValue < DBL_MAX);
+    XCTAssertEqualWithAccuracy(chart.resolvedBinEdges.lastObject.doubleValue, DBL_MAX, 0.001);
+    chart.samples = @[@1, @(nextafter(1, 2))];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.binCounts, (@[@2]));
+    chart.samples = @[];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+}
+
+/// 宽度不同且计数相同的区间密度反比于宽度，布局后复用同一份计数。
+- (void)testHistogramDensityRepresentsAreaAndSurvivesResize {
+    JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectZero];
+    chart.animationDuration = 0;
+    chart.binEdges = @[@0, @1, @4];
+    chart.samples = @[@0.1, @0.8, @1, @4, @5];
+    chart.showsProbabilityDensity = YES;
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.binCounts, (@[@2, @2]));
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+    chart.frame = CGRectMake(0, 0, 320, 240);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    CAShapeLayer *bars = (CAShapeLayer *)chart.layer.sublayers.lastObject;
+    XCTAssertNotNil(bars);
+    CGRect bounds = CGPathGetBoundingBox(bars.path);
+    CGFloat left = CGRectGetMinX(bounds), bottom = CGRectGetMaxY(bounds);
+    CGFloat height = CGRectGetHeight(bounds), width = CGRectGetWidth(bounds);
+    XCTAssertTrue(CGPathContainsPoint(bars.path, NULL, CGPointMake(left + width / 8, bottom - height / 2), NO));
+    XCTAssertFalse(CGPathContainsPoint(bars.path, NULL, CGPointMake(left + width / 2, bottom - height / 2), NO));
+    XCTAssertTrue(CGPathContainsPoint(bars.path, NULL, CGPointMake(left + width / 2, bottom - height / 4), NO));
+    chart.frame = CGRectMake(0, 0, 440, 250);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    XCTAssertTrue(bars == chart.layer.sublayers.lastObject);
+    XCTAssertTrue(CGPathGetBoundingBox(bars.path).size.width > width);
+    XCTAssertEqualObjects(chart.binCounts, (@[@2, @2]));
+    [chart clear];
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+    XCTAssertEqual(chart.binCounts.count, 0u);
+}
+
+/// 色阶端点按数值映射，超出范围时钳制，短行和空值使用缺测色。
+- (void)testHeatmapRendersValuesAndMissingCellsWithSharedScale {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    chart.contentInsets = UIEdgeInsetsMake(10, 10, 10, 10);
+    chart.showsColorScale = NO;
+    chart.minimumColor = UIColor.redColor;
+    chart.maximumColor = UIColor.blueColor;
+    chart.missingColor = UIColor.greenColor;
+    chart.colorDomain = @[@-2, @2];
+    chart.values = @[@[@-2, @2, NSNull.null], @[@100]];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    ChartPixel minimum = PixelInChartLayer(chart.layer, CGPointMake(50, 50));
+    ChartPixel missing = PixelInChartLayer(chart.layer, CGPointMake(245, 50));
+    ChartPixel ragged = PixelInChartLayer(chart.layer, CGPointMake(145, 140));
+    XCTAssertTrue(minimum.red > 210 && minimum.blue < 40);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(145, 50)));
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(50, 140)));
+    XCTAssertTrue(missing.green > 210 && missing.red < 40);
+    XCTAssertEqual(ragged.green, missing.green);
+    XCTAssertEqual(ragged.red, missing.red);
+
+    chart.frame = CGRectMake(0, 0, 420, 260);
+    [chart.layer displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(210, 65)));
+    chart.values = @[@[@(NAN), @0, @2]];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    ChartPixel refreshed = PixelInChartLayer(chart.layer, CGPointMake(65, 65));
+    XCTAssertTrue(refreshed.green > 210 && refreshed.red < 40);
+    [chart clear];
+    [chart.layer displayIfNeeded];
+    ChartPixel cleared = PixelInChartLayer(chart.layer, CGPointMake(65, 65));
+    XCTAssertTrue(cleared.red > 210 && cleared.green > 210 && cleared.blue > 210);
+}
+
+/// 日历按本地天数前进。夏令时切换后列仍然连续，同一天使用最新值。
+- (void)testCalendarHeatmapUsesLocalDatesAcrossDaylightSavingTime {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.firstWeekday = 2;
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"America/New_York"];
+    NSDate *start = ChartDate(calendar, 2024, 3, 8, 8), *end = ChartDate(calendar, 2024, 3, 12, 2);
+    NSDate *sunday = ChartDate(calendar, 2024, 3, 10, 0);
+    NSDate *monday = ChartDate(calendar, 2024, 3, 11, 0);
+    [chart setCalendarValues:@{ChartDate(calendar, 2024, 3, 7, 12): @99,
+                               ChartDate(calendar, 2024, 3, 10, 9): @5,
+                               ChartDate(calendar, 2024, 3, 10, 19): @9,
+                               ChartDate(calendar, 2024, 3, 11, 14): @3}
+                    fromDate:start throughDate:end calendar:calendar];
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertEqual(chart.values.count, 7u);
+    XCTAssertEqual(chart.values[0].count, 2u);
+    XCTAssertEqualObjects(chart.values[6][0], @9);
+    XCTAssertEqualObjects(chart.values[0][1], @3);
+    XCTAssertEqualObjects(chart.values[3][0], NSNull.null);
+    XCTAssertNil([chart dateForRow:3 column:0]);
+    XCTAssertEqualObjects([chart dateForRow:4 column:0], [calendar startOfDayForDate:start]);
+    XCTAssertEqualObjects([chart dateForRow:6 column:0], sunday);
+    XCTAssertEqualObjects([chart dateForRow:0 column:1], monday);
+    XCTAssertEqualWithAccuracy([monday timeIntervalSinceDate:sunday], 23 * 3600, 0.001);
+    XCTAssertEqualObjects([chart dateForRow:1 column:1], [calendar startOfDayForDate:end]);
+    XCTAssertNil([chart dateForRow:2 column:1]);
+    chart.values = @[@[@2]];
+    XCTAssertNil([chart dateForRow:0 column:0]);
+}
+
+/// 跨国际日期变更线跳过的一天应留空，周六和下一周的周一保持各自的行列。
+- (void)testCalendarHeatmapKeepsWeekdaysWhenALocalDayIsSkipped {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.firstWeekday = 2;
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"Pacific/Apia"];
+    NSDate *start = ChartDate(calendar, 2011, 12, 26, 0);
+    NSDate *saturday = ChartDate(calendar, 2011, 12, 31, 0);
+    NSDate *sunday = ChartDate(calendar, 2012, 1, 1, 0);
+    NSDate *monday = ChartDate(calendar, 2012, 1, 2, 0);
+    [chart setCalendarValues:@{saturday: @6, sunday: @7, monday: @1}
+                    fromDate:start throughDate:monday calendar:calendar];
+    XCTAssertEqual(chart.values[0].count, 2u);
+    XCTAssertEqualObjects(chart.values[4][0], NSNull.null);
+    XCTAssertNil([chart dateForRow:4 column:0]);
+    XCTAssertEqualObjects([chart dateForRow:5 column:0], saturday);
+    XCTAssertEqualObjects([chart dateForRow:6 column:0], sunday);
+    XCTAssertEqualObjects([chart dateForRow:0 column:1], monday);
+    XCTAssertEqualObjects(chart.values[0][1], @1);
+}
+
+/// 相同的样本值使用渐变中点，换数据后自动按当前范围重定色阶。
+- (void)testHeatmapUpdatesAutomaticColorRangeForConstantValues {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 240, 150)];
+    chart.showsColorScale = NO;
+    chart.minimumColor = UIColor.redColor;
+    chart.maximumColor = UIColor.blueColor;
+    chart.values = @[@[@7, @7]];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    CGPoint leftCell = CGPointMake(80, 60);
+    ChartPixel midpoint = PixelInChartLayer(chart.layer, leftCell);
+    XCTAssertTrue(midpoint.red > 100 && midpoint.blue > 100 && midpoint.green < 40);
+    chart.values = @[@[@7, @8]];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    ChartPixel minimum = PixelInChartLayer(chart.layer, leftCell);
+    XCTAssertTrue(minimum.red > 210 && minimum.blue < 40);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(180, 60)));
+}
+
+/// 闰日、跨月的月份标签以及倒置日期范围都使用同一套日历边界。
+- (void)testCalendarHeatmapIncludesLeapDayAndRejectsReversedRange {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+    calendar.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    calendar.firstWeekday = 6;
+    NSDate *leap = ChartDate(calendar, 2024, 2, 29, 0);
+    NSDate *march = ChartDate(calendar, 2024, 3, 1, 0);
+    [chart setCalendarValues:@{leap: @1, march: @2} fromDate:leap throughDate:march calendar:calendar];
+    XCTAssertEqualObjects(chart.xLabels, (@[@"Feb", @"Mar"]));
+    XCTAssertEqualObjects(chart.values[6][0], @1);
+    XCTAssertEqualObjects(chart.values[0][1], @2);
+    XCTAssertEqualObjects([chart dateForRow:6 column:0], leap);
+    XCTAssertEqualObjects([chart dateForRow:0 column:1], march);
+    [chart setCalendarValues:@{} fromDate:march throughDate:leap calendar:calendar];
+    [chart showAnimation];
+    XCTAssertNil(chart.values);
+    XCTAssertNil([chart dateForRow:0 column:0]);
+}
+
+/// 上下边界之间才有填充，NSNull 两侧分别闭合，区间带不跨缺测位置。
+- (void)testIntervalAreaPreservesBandAndMissingCategory {
+    JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
+    chart.style = JHIntervalChartStyleRangeArea;
+    chart.animationDuration = 0;
+    chart.xLabels = @[@"A", @"B", @"C", @"D", @"E"];
+    chart.samples = @[[JHIntervalSample rangeFrom:2 to:5 estimate:4],
+                      [JHIntervalSample rangeFrom:2 to:5 estimate:3],
+                      NSNull.null,
+                      [JHIntervalSample rangeFrom:7 to:10],
+                      [JHIntervalSample rangeFrom:7 to:10]];
+    [chart showAnimation];
+    CAShapeLayer *fill = (CAShapeLayer *)chart.layer.sublayers.firstObject;
+    CGPoint a = IntervalPoint(chart, 0, 3, 2, 10), b = IntervalPoint(chart, 1, 3, 2, 10);
+    CGPoint d = IntervalPoint(chart, 3, 8, 2, 10), e = IntervalPoint(chart, 4, 8, 2, 10);
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake((a.x + b.x) / 2, a.y), NO));
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake((d.x + e.x) / 2, d.y), NO));
+    for (NSUInteger value = 3; value < 10; value++) {
+        XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 2, value, 2, 10), NO));
+    }
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake((a.x + b.x) / 2, d.y), NO));
+    XCTAssertEqual(chart.layer.sublayers.count, 2u);
+    DrawChart(chart);
+}
+
+/// 区间柱可位于零轴上下，不从零补齐。重复提交及旋转复用图层。
+- (void)testIntervalColumnsKeepSeparateBoundsAndRefreshGeometry {
+    JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 350, 240)];
+    chart.animationDuration = 0;
+    chart.samples = @[[JHIntervalSample rangeFrom:-6 to:-2], [JHIntervalSample rangeFrom:4 to:9],
+                      [JHIntervalSample rangeFrom:1 to:1]];
+    [chart showAnimation];
+    CAShapeLayer *fill = (CAShapeLayer *)chart.layer.sublayers.firstObject;
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 0, -4, -6, 9), NO));
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 1, 6, -6, 9), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 0, 0, -6, 9), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 1, 0, -6, 9), NO));
+    CAShapeLayer *outline = (CAShapeLayer *)chart.layer.sublayers.lastObject;
+    CGPoint zeroLength = IntervalPoint(chart, 2, 1, -6, 9);
+    CGPathRef hit = CGPathCreateCopyByStrokingPath(outline.path, NULL, 1, kCGLineCapButt, kCGLineJoinMiter, 5);
+    XCTAssertTrue(CGPathContainsPoint(hit, NULL, zeroLength, NO));
+    CGPathRelease(hit);
+    CGFloat width = CGPathGetBoundingBox(fill.path).size.width;
+    chart.frame = CGRectMake(0, 0, 480, 270);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    XCTAssertTrue(fill == chart.layer.sublayers.firstObject);
+    XCTAssertTrue(CGPathGetBoundingBox(fill.path).size.width > width);
+
+    chart.samples = @[[JHIntervalSample rangeFrom:4 to:9]];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layer.sublayers.count, 2u);
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 0, 6, 4, 9), NO));
+    chart.samples = @[NSNull.null];
+    [chart showAnimation];
+    XCTAssertNil(fill.superlayer);
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+}
+
+/// 误差棒的上下端独立于点估计，缺少点估计时仍绘制边界。
+- (void)testIntervalErrorBarsDrawAsymmetricBoundsAndOptionalEstimate {
+    JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectZero];
+    chart.style = JHIntervalChartStyleErrorBar;
+    chart.animationDuration = 0;
+    chart.samples = @[[JHIntervalSample rangeFrom:-4 to:8 estimate:1], [JHIntervalSample rangeFrom:0 to:3]];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+    chart.frame = CGRectMake(0, 0, 320, 220);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    CAShapeLayer *markers = (CAShapeLayer *)chart.layer.sublayers.firstObject;
+    CAShapeLayer *lines = (CAShapeLayer *)chart.layer.sublayers.lastObject;
+    XCTAssertTrue(CGPathContainsPoint(markers.path, NULL, IntervalPoint(chart, 0, 1, -4, 8), NO));
+    XCTAssertFalse(CGPathContainsPoint(markers.path, NULL, IntervalPoint(chart, 1, 1.5, -4, 8), NO));
+    CGPathRef hit = CGPathCreateCopyByStrokingPath(lines.path, NULL, 1, kCGLineCapButt, kCGLineJoinMiter, 5);
+    CGPoint top = IntervalPoint(chart, 0, 8, -4, 8);
+    CGPoint bottom = IntervalPoint(chart, 0, -4, -4, 8);
+    XCTAssertTrue(CGPathContainsPoint(hit, NULL, CGPointMake(top.x + 6, top.y), NO));
+    XCTAssertTrue(CGPathContainsPoint(hit, NULL, CGPointMake(bottom.x - 6, bottom.y), NO));
+    XCTAssertTrue(CGPathContainsPoint(hit, NULL, IntervalPoint(chart, 1, 1.5, -4, 8), NO));
+    CGPathRelease(hit);
+}
+
+/// 箱线图按线性插值求四分位数，并将超出 1.5×IQR 的值保留为独立离群点。
+- (void)testIntervalBoxComputesQuartilesAndWhiskers {
+    JHIntervalSample *box = [JHIntervalSample boxWithValues:@[@30, @6, @1, @7, @2, @3, @4, @5, @(NAN)]];
+    XCTAssertNotNil(box);
+    XCTAssertEqualWithAccuracy(box.lowerValue, 1, 0.001);
+    XCTAssertEqualWithAccuracy(box.lowerQuartile, 2.75, 0.001);
+    XCTAssertEqualWithAccuracy(box.estimate, 4.5, 0.001);
+    XCTAssertEqualWithAccuracy(box.upperQuartile, 6.25, 0.001);
+    XCTAssertEqualWithAccuracy(box.upperValue, 7, 0.001);
+    XCTAssertEqualObjects(box.outliers, (@[@30]));
+
+    JHIntervalSample *skewed = [JHIntervalSample boxWithValues:@[@0, @0, @0, @100]];
+    XCTAssertEqualWithAccuracy(skewed.upperQuartile, 25, 0.001);
+    XCTAssertEqualWithAccuracy(skewed.upperValue, 25, 0.001);
+    XCTAssertEqualObjects(skewed.outliers, (@[@100]));
+    JHIntervalSample *single = [JHIntervalSample boxWithValues:@[@4]];
+    XCTAssertEqualWithAccuracy(single.lowerValue, 4, 0.001);
+    XCTAssertEqualWithAccuracy(single.upperValue, 4, 0.001);
+    XCTAssertEqual(single.outliers.count, 0u);
+    XCTAssertNil(([JHIntervalSample boxWithValues:@[@(INFINITY), @(NAN)]]));
+}
+
+/// 箱体与中位线使用统计值，离群值纳入轴范围但独立于箱体绘制。
+- (void)testIntervalBoxPlotsOutliersAndRejectsInvalidStatistics {
+    XCTAssertNil([JHIntervalSample rangeFrom:2 to:1]);
+    XCTAssertNil([JHIntervalSample rangeFrom:1 to:2 estimate:3]);
+    XCTAssertNil([JHIntervalSample boxFrom:0 lowerQuartile:2 median:1 upperQuartile:4 to:5 outliers:nil]);
+    JHIntervalSample *box = [JHIntervalSample boxFrom:0 lowerQuartile:2 median:3 upperQuartile:4
+                                                  to:6 outliers:@[@-2, @3, @12, @(INFINITY)]];
+    XCTAssertEqualObjects(box.outliers, (@[@-2, @12]));
+    JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    chart.style = JHIntervalChartStyleBoxPlot;
+    chart.animationDuration = 0;
+    chart.samples = @[box, [JHIntervalSample rangeFrom:-10 to:20]];
+    [chart showAnimation];
+    CAShapeLayer *fill = (CAShapeLayer *)chart.layer.sublayers.firstObject;
+    CAShapeLayer *lines = (CAShapeLayer *)chart.layer.sublayers.lastObject;
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 0, 3, -2, 12), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 0, 8, -2, 12), NO));
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, IntervalPoint(chart, 1, 3, -2, 12), NO));
+    CGRect markBounds = CGPathGetBoundingBox(lines.path);
+    XCTAssertTrue(CGRectGetMinY(markBounds) < IntervalPoint(chart, 0, 12, -2, 12).y);
+    XCTAssertTrue(CGRectGetMaxY(markBounds) > IntervalPoint(chart, 0, -2, -2, 12).y);
+    [chart clear];
+    XCTAssertEqual(chart.layer.sublayers.count, 0u);
+}
+
+/// 确认不可形成 OHLC 区间的数据被拒绝，平盘和负价格仍可表达。
+- (void)testFinancialSampleValidatesPriceAndVolume {
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:0];
+    XCTAssertNil([[JHFinancialSample alloc] initWithDate:date open:5 high:4 low:1 close:3 volume:1]);
+    XCTAssertNil([[JHFinancialSample alloc] initWithDate:date open:5 high:6 low:4 close:3 volume:1]);
+    XCTAssertNil([[JHFinancialSample alloc] initWithDate:date open:5 high:6 low:1 close:3 volume:-1]);
+    XCTAssertNil([[JHFinancialSample alloc] initWithDate:date open:5 high:INFINITY low:1 close:3 volume:1]);
+    JHFinancialSample *flat = [[JHFinancialSample alloc] initWithDate:date open:-5 high:-5 low:-5 close:-5 volume:0];
+    XCTAssertNotNil(flat);
+    XCTAssertEqualWithAccuracy(flat.close, -5, 0.001);
+}
+
+/// 默认窗口在追加后向右推进，设置历史窗口后继续保留原始范围。
+- (void)testFinancialWindowFollowsLatestAndPreservesHistoricalSelection {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
+    chart.samples = FinancialSamples(80);
+    [chart showAnimation];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(20, 60)));
+    chart.samples = FinancialSamples(83);
+    [chart showAnimation];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(23, 60)));
+    chart.visibleRange = NSMakeRange(2, 12);
+    [chart selectSampleAtIndex:5];
+    XCTAssertEqual(chart.selectedSampleIndex, 5u);
+    chart.samples = FinancialSamples(85);
+    [chart showAnimation];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(2, 12)));
+    XCTAssertEqual(chart.selectedSampleIndex, 5u);
+    chart.samples = [chart.samples subarrayWithRange:NSMakeRange(1, 84)];
+    [chart showAnimation];
+    XCTAssertEqual(chart.selectedSampleIndex, NSNotFound);
+    chart.visibleRange = NSMakeRange(NSUIntegerMax - 10, 50);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(34, 50)));
+    chart.visibleRange = NSMakeRange(6, 0);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(0, 84)));
+    [chart clear];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(0, 0)));
+}
+
+/// 通过实际手势处理器验证横向拖动、双指焦点缩放和右端跟随。
+- (void)testFinancialGesturesPanAndZoomAroundTheVisibleFocus {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
+    chart.samples = FinancialSamples(42);
+    [chart showAnimation];
+    chart.visibleRange = NSMakeRange(12, 10);
+    CGFloat width = chart.bounds.size.width - chart.contentInsets.left - chart.contentInsets.right;
+    JHFinancialTestPan *pan = [JHFinancialTestPan new];
+    pan.reportedState = UIGestureRecognizerStateBegan;
+    [chart handlePan:pan];
+    pan.reportedState = UIGestureRecognizerStateChanged;
+    pan.translation = CGPointMake(width * 0.3, 0);
+    [chart handlePan:pan];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(9, 10)));
+
+    JHFinancialTestPinch *pinch = [JHFinancialTestPinch new];
+    pinch.focalPoint = CGPointMake(chart.contentInsets.left + width / 2, 110);
+    pinch.reportedState = UIGestureRecognizerStateBegan;
+    [chart handlePinch:pinch];
+    pinch.reportedState = UIGestureRecognizerStateChanged;
+    pinch.scale = 2;
+    [chart handlePinch:pinch];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(12, 5)));
+
+    pan.reportedState = UIGestureRecognizerStateBegan;
+    [chart handlePan:pan];
+    pan.reportedState = UIGestureRecognizerStateChanged;
+    pan.translation = CGPointMake(-10 * width, 0);
+    [chart handlePan:pan];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(37, 5)));
+    chart.samples = FinancialSamples(44);
+    [chart showAnimation];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(39, 5)));
+    chart.gesturesEnabled = NO;
+    for (UIGestureRecognizer *recognizer in chart.gestureRecognizers) XCTAssertFalse(recognizer.enabled);
+}
+
+/// 蜡烛实体、OHLC 左开右收和成交量使用各自的高度及同一交易周期的横向中心。
+- (void)testFinancialDrawsCandlesOHLCAndVolumeWithSharedX {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320, 260)];
+    chart.risingColor = UIColor.blueColor;
+    chart.fallingColor = UIColor.redColor;
+    NSDate *start = [NSDate dateWithTimeIntervalSince1970:0];
+    chart.samples = @[[[JHFinancialSample alloc] initWithDate:start open:3 high:11 low:1 close:8 volume:100],
+                      [[JHFinancialSample alloc] initWithDate:[start dateByAddingTimeInterval:86400]
+                                                       open:8 high:10 low:2 close:4 volume:25]];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    UIEdgeInsets insets = chart.contentInsets;
+    CGFloat width = chart.bounds.size.width - insets.left - insets.right;
+    CGFloat height = chart.bounds.size.height - insets.top - insets.bottom;
+    CGFloat x = insets.left + width / 4, secondX = x + width / 2;
+    CGFloat priceHeight = height * 0.76 - 10, volumeBottom = chart.bounds.size.height - insets.bottom;
+    CGFloat bodyY = insets.top + priceHeight * 0.5;
+    CGPoint body = CGPointMake(x + 6, bodyY);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, body));
+    CGPoint blueVolume = CGPointMake(x + 6, volumeBottom - height * 0.24 / 2);
+    ChartPixel blue = PixelInChartLayer(chart.layer, blueVolume);
+    ChartPixel empty = PixelInChartLayer(chart.layer, CGPointMake(secondX + 6, blueVolume.y));
+    ChartPixel red = PixelInChartLayer(chart.layer, CGPointMake(secondX + 6, volumeBottom - height * 0.024));
+    XCTAssertTrue(blue.blue > blue.red + 100);
+    XCTAssertTrue(empty.red > 240 && empty.green > 240 && empty.blue > 240);
+    XCTAssertTrue(red.red > red.green + 100);
+
+    chart.style = JHFinancialChartStyleOHLC;
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, body));
+    CGFloat openY = insets.top + priceHeight * 0.8, closeY = insets.top + priceHeight * 0.3;
+    ChartPixel openLeft = PixelInChartLayer(chart.layer, CGPointMake(x - 6, openY));
+    ChartPixel openRight = PixelInChartLayer(chart.layer, CGPointMake(x + 6, openY));
+    ChartPixel closeRight = PixelInChartLayer(chart.layer, CGPointMake(x + 6, closeY));
+    XCTAssertTrue(openLeft.blue > openLeft.red + 40);
+    XCTAssertTrue(openRight.red > 240 && openRight.green > 240);
+    XCTAssertTrue(closeRight.blue > closeRight.red + 40);
+}
+
+/// 点击成交量区域返回对应的原始样本，十字光标位置随图表宽度更新。
+- (void)testFinancialCrosshairUsesTheSameIndexInBothPanels {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
+    chart.delegate = chart;
+    chart.samples = FinancialSamples(20);
+    chart.visibleRange = NSMakeRange(8, 4);
+    [chart showAnimation];
+    CGFloat width = chart.bounds.size.width - chart.contentInsets.left - chart.contentInsets.right;
+    CGFloat x = chart.contentInsets.left + width * 2.5 / 4;
+    CGFloat bottom = chart.bounds.size.height - chart.contentInsets.bottom;
+    [chart selectSampleAtPoint:CGPointMake(x, bottom - 5)];
+    XCTAssertEqual(chart.selectedSampleIndex, 10u);
+    XCTAssertEqual(chart.reportedIndex, 10u);
+    XCTAssertTrue(chart.reportedSample == chart.samples[10]);
+    DrawChart(chart);
+    XCTAssertEqualWithAccuracy(chart.crosshairTop.x, x, 0.001);
+    XCTAssertEqualWithAccuracy(chart.crosshairBottom.y, bottom, 0.001);
+    chart.bounds = CGRectMake(0, 0, 440, 300);
+    DrawChart(chart);
+    XCTAssertTrue(chart.crosshairTop.x > x);
+    chart.visibleRange = NSMakeRange(0, 4);
+    XCTAssertEqual(chart.selectedSampleIndex, NSNotFound);
+}
+
+/// 瀑布图的合计覆盖当时的累计值，后续增减继续从该值出发。
+- (void)testWaterfallCumulativeTotalsAndConnectorsAcrossZero {
+    JHObservedWaterfall *chart = [[JHObservedWaterfall alloc] initWithFrame:CGRectMake(0, 0, 350, 240)];
+    chart.connectorY = [NSMutableArray array];
+    chart.values = @[@12, @-5, @99, @-10, NSNull.null, @2, NSNull.null];
+    NSMutableIndexSet *totals = [NSMutableIndexSet indexSetWithIndex:2];
+    [totals addIndex:6];
+    chart.totalIndexes = totals;
+    chart.increaseColor = UIColor.greenColor;
+    chart.decreaseColor = UIColor.redColor;
+    chart.totalColor = UIColor.blueColor;
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.runningTotals, (@[@12, @7, @7, @-3, @-3, @-1, @-1]));
+    DrawChart(chart);
+    CGRect plot = UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets);
+    CGFloat yAtSeven = plot.origin.y + plot.size.height / 3;
+    XCTAssertEqual(chart.connectorY.count, 4u);
+    XCTAssertEqualWithAccuracy(chart.connectorY[0].doubleValue, plot.origin.y, 0.001);
+    XCTAssertEqualWithAccuracy(chart.connectorY[1].doubleValue, yAtSeven, 0.001);
+    XCTAssertEqualWithAccuracy(chart.connectorY[2].doubleValue, yAtSeven, 0.001);
+    [chart.layer displayIfNeeded];
+    CGFloat slot = plot.size.width / 7;
+    CGPoint subtotal = CGPointMake(plot.origin.x + 2.5 * slot, plot.origin.y + plot.size.height * (12.0 - 4) / 15);
+    CGPoint crossing = CGPointMake(plot.origin.x + 3.5 * slot, plot.origin.y + plot.size.height * (12.0 + 1) / 15);
+    CGPoint gap = CGPointMake(plot.origin.x + 4.5 * slot, crossing.y);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, subtotal));
+    ChartPixel red = PixelInChartLayer(chart.layer, crossing);
+    ChartPixel white = PixelInChartLayer(chart.layer, gap);
+    XCTAssertTrue(red.red > 210 && red.green < 40);
+    XCTAssertTrue(white.red > 210 && white.green > 210 && white.blue > 210);
+}
+
+/// 跳过非有限数和溢出步骤，刷新与清空后没有旧累计值。
+- (void)testWaterfallRefreshHandlesOverflowAndAllZero {
+    JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:CGRectMake(0, 0, 280, 190)];
+    chart.values = @[@(DBL_MAX), @(DBL_MAX), @(NAN), @(-DBL_MAX)];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.runningTotals, (@[@(DBL_MAX), @(DBL_MAX), @(DBL_MAX), @0]));
+    DrawChart(chart);
+    chart.bounds = CGRectMake(0, 0, 350, 220);
+    chart.values = @[@0, @0];
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertEqualObjects(chart.runningTotals, (@[@0, @0]));
+    [chart clear];
+    XCTAssertEqual(chart.runningTotals.count, 0u);
+}
+
+/// 漏斗允许后续阶段扩大，零值保留整行空白而不挤压其他阶段。
+- (void)testFunnelDrawsStageWidthsAndKeepsEmptyStagePositions {
+    JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    chart.showsLabels = NO;
+    chart.values = @[@100, @40, @60, @0, @20];
+    chart.stageColors = @[UIColor.redColor, UIColor.blueColor, UIColor.greenColor, UIColor.blackColor, UIColor.blueColor];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(221, 60)));
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(221, 81)));
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(150, 185)));
+    ChartPixel zero = PixelInChartLayer(chart.layer, CGPointMake(150, 150));
+    XCTAssertTrue(zero.red > 210 && zero.green > 210 && zero.blue > 210);
+    chart.bounds = CGRectMake(0, 0, 420, 220);
+    [chart setNeedsDisplay];
+    [chart.layer displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(210, 185)));
+    XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(150, 185)));
+}
+
+/// 标签以第一阶段为起点计算比例，第一阶段为零时不会生成无穷或 NaN 百分比。
+- (void)testFunnelShowsConversionOnlyWithAValidBaseline {
+    JHObservedFunnel *chart = [[JHObservedFunnel alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
+    chart.drawnLabels = [NSMutableArray array];
+    chart.stageLabels = @[@"访客", @"下单", @"付款"];
+    chart.values = @[@100, @25, @0];
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"100 · 100%"]);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"25 · 25%"]);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"0 · 0%"]);
+    chart.values = @[@0, @25, @(NAN)];
+    [chart.drawnLabels removeAllObjects];
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"25"]);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"—"]);
+    for (NSString *label in chart.drawnLabels) XCTAssertFalse([label containsString:@"%"]);
+    [chart clear];
+    [chart.drawnLabels removeAllObjects];
+    DrawChart(chart);
+    XCTAssertEqual(chart.drawnLabels.count, 0u);
+}
+
+/// 色段边界与指针都采用真实数值，50 落在表盘正上方。
+- (void)testGaugeDrawsBandsAndNeedleOnTheSameScale {
+    JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 340, 260)];
+    chart.drawnLabels = [NSMutableArray array];
+    chart.value = 50;
+    chart.unit = @"%";
+    chart.needleColor = UIColor.blueColor;
+    chart.trackColor = UIColor.grayColor;
+    chart.bands = @[[[JHGaugeBand alloc] initWithUpperBound:40 color:UIColor.redColor],
+                    [[JHGaugeBand alloc] initWithUpperBound:80 color:UIColor.greenColor]];
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"0"]);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"100"]);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"50%"]);
+    [chart.layer displayIfNeeded];
+    CGPoint center = chart.chartOrigin;
+    CGFloat radius = center.y - chart.contentInsets.top - MAX(11, chart.yDescTextFontSize * 1.6);
+    ChartPixel first = PixelInChartLayer(chart.layer, CGPointMake(center.x - radius, center.y));
+    ChartPixel middle = PixelInChartLayer(chart.layer, CGPointMake(center.x, center.y - radius));
+    ChartPixel last = PixelInChartLayer(chart.layer, CGPointMake(center.x + radius, center.y));
+    XCTAssertTrue(first.red > 210 && first.green < 40);
+    XCTAssertTrue(middle.green > 210 && middle.red < 40);
+    XCTAssertTrue(last.red > 80 && last.red < 180 && abs(last.red - last.green) < 10);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(center.x, center.y - radius * 0.50)));
+    chart.bounds = CGRectMake(0, 0, 480, 290);
+    DrawChart(chart);
+    XCTAssertTrue(chart.chartOrigin.x > center.x);
+}
+
+/// 越界读数裁到端点，无效轴域或非有限读数不会生成旧指针。
+- (void)testGaugeClampsReadingsAndClearsInvalidScale {
+    JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    chart.drawnLabels = [NSMutableArray array];
+    chart.minimumValue = -20;
+    chart.maximumValue = 40;
+    chart.unit = @"°";
+    chart.value = -80;
+    [chart showAnimation];
+    XCTAssertEqualWithAccuracy(chart.displayedValue, -20, 0.001);
+    DrawChart(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"-20°"]);
+    chart.value = 65;
+    [chart showAnimation];
+    XCTAssertEqualWithAccuracy(chart.displayedValue, 40, 0.001);
+    chart.value = NAN;
+    [chart showAnimation];
+    [chart.drawnLabels removeAllObjects];
+    DrawChart(chart);
+    XCTAssertTrue(isnan(chart.displayedValue));
+    for (NSString *label in chart.drawnLabels) XCTAssertFalse([label containsString:@"°"]);
+    chart.maximumValue = -20;
+    [chart showAnimation];
+    [chart.drawnLabels removeAllObjects];
+    DrawChart(chart);
+    XCTAssertEqual(chart.drawnLabels.count, 0u);
+    XCTAssertNil([[JHGaugeBand alloc] initWithUpperBound:INFINITY color:UIColor.redColor]);
+}
+
+/// 进度按时间宽度绘制，依赖线连接前置任务的实际结束位置与后置任务。
+- (void)testGanttRendersProgressAndFinishToStartDependencies {
+    JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:CGRectMake(0, 0, 360, 250)];
+    chart.progressColor = UIColor.blueColor;
+    chart.taskColor = UIColor.redColor;
+    chart.dependencyColor = UIColor.greenColor;
+    NSDate *zero = [NSDate dateWithTimeIntervalSince1970:0];
+    NSDate *four = [zero dateByAddingTimeInterval:4 * 3600], *six = [zero dateByAddingTimeInterval:6 * 3600];
+    NSDate *ten = [zero dateByAddingTimeInterval:10 * 3600];
+    chart.tasks = @[[[JHGanttTask alloc] initWithTitle:@"A" startDate:zero endDate:four progress:0.5],
+                    [[JHGanttTask alloc] initWithTitle:@"B" startDate:six endDate:ten progress:0.25],
+                    [[JHGanttTask alloc] initWithTitle:@"Done" startDate:ten endDate:ten progress:1]];
+    NSMutableIndexSet *sources = [NSMutableIndexSet indexSetWithIndex:0];
+    [sources addIndex:1];
+    [sources addIndex:9];
+    chart.predecessorsByTaskIndex = @{@1: sources};
+    [chart showAnimation];
+    [sources removeAllIndexes]; // 已显示的依赖关系取自快照。
+    [chart.layer displayIfNeeded];
+    CGPoint completed = GanttPoint(chart, 0.10, 0), pending = GanttPoint(chart, 0.30, 0);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, completed));
+    ChartPixel uncompleted = PixelInChartLayer(chart.layer, pending);
+    XCTAssertTrue(uncompleted.red > 210 && uncompleted.blue < 40);
+    ChartPixel connector = PixelInChartLayer(chart.layer, GanttPoint(chart, 0.5, 0.5));
+    XCTAssertTrue(connector.green > connector.red + 35);
+    XCTAssertEqual([chart taskIndexAtPoint:pending], 0u);
+    XCTAssertEqual([chart taskIndexAtPoint:GanttPoint(chart, 0.5, 1)], NSNotFound);
+    XCTAssertEqual([chart taskIndexAtPoint:GanttPoint(chart, 0.7, 1)], 1u);
+    CGPoint milestone = GanttPoint(chart, 1, 2);
+    XCTAssertEqual([chart taskIndexAtPoint:milestone], 2u);
+    XCTAssertEqual([chart taskIndexAtPoint:CGPointMake(milestone.x - 4, milestone.y + 4)], NSNotFound);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(milestone.x + 3, milestone.y)));
+}
+
+/// 单个里程碑有非零坐标域，尺寸变化更新命中位置，清空后不会命中旧任务。
+- (void)testGanttMilestoneReprojectsAfterResizeAndClear {
+    NSDate *day = [NSDate dateWithTimeIntervalSince1970:0];
+    JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:CGRectZero];
+    chart.tasks = @[[[JHGanttTask alloc] initWithTitle:@"Done" startDate:day endDate:day progress:1]];
+    [chart showAnimation];
+    XCTAssertEqual([chart taskIndexAtPoint:CGPointZero], NSNotFound);
+    chart.frame = CGRectMake(0, 0, 320, 200);
+    DrawChart(chart);
+    CGPoint original = GanttPoint(chart, 0.5, 0);
+    XCTAssertEqual([chart taskIndexAtPoint:original], 0u);
+    chart.frame = CGRectMake(0, 0, 460, 240);
+    DrawChart(chart);
+    CGPoint resized = GanttPoint(chart, 0.5, 0);
+    XCTAssertTrue(resized.x > original.x);
+    XCTAssertEqual([chart taskIndexAtPoint:resized], 0u);
+    XCTAssertEqual([chart taskIndexAtPoint:original], NSNotFound);
+    [chart clear];
+    XCTAssertEqual([chart taskIndexAtPoint:resized], NSNotFound);
+}
+
+/// 起止时间与进度校验使用同一个公开初始化入口。
+- (void)testGanttTaskRejectsReversedDatesAndInvalidProgress {
+    NSDate *start = [NSDate dateWithTimeIntervalSince1970:0], *end = [start dateByAddingTimeInterval:60];
+    XCTAssertNil([[JHGanttTask alloc] initWithTitle:@"A" startDate:end endDate:start progress:0.5]);
+    XCTAssertNil([[JHGanttTask alloc] initWithTitle:@"A" startDate:start endDate:end progress:1.01]);
+    XCTAssertNil([[JHGanttTask alloc] initWithTitle:@"A" startDate:start endDate:end progress:NAN]);
+    XCTAssertNotNil([[JHGanttTask alloc] initWithTitle:@"A" startDate:start endDate:end progress:0]);
+}
+
+/// 矩形面积由累计权重决定，命中返回叶子，限制深度后返回相应的父节点。
+- (void)testHierarchyTreemapAllocatesAreasAndSelectsTheDeepestNode {
+    JHHierarchyNode *large = [[JHHierarchyNode alloc] initWithTitle:@"Large" weight:2];
+    JHHierarchyNode *small = [[JHHierarchyNode alloc] initWithTitle:@"Small" weight:1];
+    JHHierarchyNode *branch = [[JHHierarchyNode alloc] initWithTitle:@"Branch" children:@[small, large]];
+    JHHierarchyNode *leaf = [[JHHierarchyNode alloc] initWithTitle:@"Leaf" weight:1];
+    JHHierarchyChart *chart = [[JHHierarchyChart alloc] initWithFrame:CGRectMake(0, 0, 312, 212)];
+    chart.root = [[JHHierarchyNode alloc] initWithTitle:@"Root" children:@[leaf, branch]];
+    chart.groupColors = @[UIColor.blueColor, UIColor.redColor];
+    chart.showsLabels = NO;
+    [chart showAnimation];
+    XCTAssertEqualWithAccuracy(chart.root.weight, 4, 0.001);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(45, 90)] == large);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(190, 90)] == small);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(228, 90)] == small);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(235, 90)] == leaf);
+    XCTAssertNil([chart nodeAtPoint:CGPointMake(2, 90)]);
+    [chart.layer displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(228, 90)));
+    ChartPixel red = PixelInChartLayer(chart.layer, CGPointMake(235, 90));
+    XCTAssertTrue(red.red > 210 && red.blue < 40);
+
+    chart.maximumDepth = 1;
+    [chart showAnimation];
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(45, 90)] == branch);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(190, 90)] == branch);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(270, 90)] == leaf);
+}
+
+/// 旭日图的后代扇区被限制在父节点范围内，单独的叶子不会占用外圈。
+- (void)testHierarchySunburstSharesAngularRangesAndKeepsOuterRingGaps {
+    JHHierarchyNode *large = [[JHHierarchyNode alloc] initWithTitle:@"Large" weight:2];
+    JHHierarchyNode *small = [[JHHierarchyNode alloc] initWithTitle:@"Small" weight:1];
+    JHHierarchyNode *branch = [[JHHierarchyNode alloc] initWithTitle:@"Branch" children:@[large, small]];
+    JHHierarchyNode *leaf = [[JHHierarchyNode alloc] initWithTitle:@"Leaf" weight:1];
+    JHHierarchyChart *chart = [[JHHierarchyChart alloc] initWithFrame:CGRectMake(0, 0, 250, 250)];
+    chart.root = [[JHHierarchyNode alloc] initWithTitle:@"Root" children:@[branch, leaf]];
+    chart.style = JHHierarchyChartStyleSunburst;
+    chart.showsLabels = NO;
+    chart.groupColors = @[UIColor.blueColor, UIColor.redColor];
+    [chart showAnimation];
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(125, 125)] == chart.root);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(175, 125)] == branch);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(225, 125)] == large);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(55, 195)] == small);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(90, 90)] == leaf);
+    XCTAssertNil([chart nodeAtPoint:CGPointMake(55, 55)]);
+    [chart.layer displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(225, 125)));
+    ChartPixel empty = PixelInChartLayer(chart.layer, CGPointMake(55, 55));
+    XCTAssertTrue(empty.red > 210 && empty.green > 210 && empty.blue > 210);
+}
+
+/// 零权重与无效输入不生成图形，布局变化后命中区域会更新。
+- (void)testHierarchyHandlesInvalidWeightsAndRebuildsAfterResize {
+    XCTAssertNil([[JHHierarchyNode alloc] initWithTitle:@"Negative" weight:-1]);
+    XCTAssertNil([[JHHierarchyNode alloc] initWithTitle:@"Invalid" weight:INFINITY]);
+    JHHierarchyNode *huge = [[JHHierarchyNode alloc] initWithTitle:@"Huge" weight:DBL_MAX];
+    XCTAssertNil(([[JHHierarchyNode alloc] initWithTitle:@"Overflow" children:@[huge, huge]]));
+    JHHierarchyNode *empty = [[JHHierarchyNode alloc] initWithTitle:@"Empty" weight:0];
+    JHHierarchyNode *visible = [[JHHierarchyNode alloc] initWithTitle:@"Visible" weight:1];
+    JHHierarchyChart *chart = [[JHHierarchyChart alloc] initWithFrame:CGRectZero];
+    chart.root = [[JHHierarchyNode alloc] initWithTitle:@"Root" children:@[empty, visible]];
+    [chart showAnimation];
+    XCTAssertNil([chart nodeAtPoint:CGPointMake(20, 20)]);
+    chart.frame = CGRectMake(0, 0, 240, 180);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(20, 20)] == visible);
+    chart.bounds = CGRectMake(0, 0, 360, 260);
+    XCTAssertTrue([chart nodeAtPoint:CGPointMake(300, 240)] == visible);
+    chart.root = empty;
+    [chart showAnimation];
+    XCTAssertNil([chart nodeAtPoint:CGPointMake(20, 20)]);
+    [chart clear];
+    XCTAssertNil([chart nodeAtPoint:CGPointMake(300, 240)]);
+}
+
+/// 流带共享同一比例，极大的输入无需相加为一条无限宽的流带。
+- (void)testSankeyWidthsStayProportionalAtBothEnds {
+    JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    chart.contentInsets = UIEdgeInsetsMake(10, 10, 10, 10);
+    chart.nodeTitles = @[@"Larger", @"Smaller", @"Destination"];
+    chart.links = @[[[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:2 value:DBL_MAX],
+                    [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:2 value:DBL_MAX / 3]];
+    chart.nodeColors = @[UIColor.blueColor, UIColor.redColor, UIColor.greenColor];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layoutError, JHSankeyLayoutErrorNone);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(15, 75)], 0u);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(15, 185)], 1u);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(302, 110)], 2u);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(160, 75)], NSNotFound);
+
+    for (NSNumber *column in @[@26, @160, @294]) {
+        NSUInteger rows[2] = {0, 0};
+        for (NSUInteger y = 0; y < 220; y++) {
+            NSUInteger link = [chart linkIndexAtPoint:CGPointMake(column.doubleValue, y + 0.5)];
+            if (link < 2) rows[link]++;
+        }
+        XCTAssertTrue(rows[1] > 0);
+        XCTAssertEqualWithAccuracy(rows[0] / (double)rows[1], 3, 0.12);
+    }
+    [chart.layer displayIfNeeded];
+    ChartPixel flow = PixelInChartLayer(chart.layer, CGPointMake(160, 80));
+    XCTAssertTrue(flow.blue > flow.red + 60);
+}
+
+/// 拓扑层次按连接方向确定，节点点击仍对应原始索引。
+- (void)testSankeyTopologicalColumnsAndResizePreserveIndexes {
+    JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:CGRectZero];
+    chart.contentInsets = UIEdgeInsetsMake(10, 10, 10, 10);
+    chart.nodeTitles = @[@"Terminal", @"Source", @"Relay", @"Unused"];
+    chart.links = @[[[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:2 value:6],
+                    [[JHSankeyLink alloc] initWithSourceIndex:2 targetIndex:0 value:4]];
+    [chart showAnimation];
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointZero], NSNotFound);
+    chart.bounds = CGRectMake(0, 0, 320, 220);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(15, 110)], 1u);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(160, 110)], 2u);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(301, 110)], 0u);
+    XCTAssertEqual([chart linkIndexAtPoint:CGPointMake(80, 110)], 0u);
+    XCTAssertEqual([chart linkIndexAtPoint:CGPointMake(240, 110)], 1u);
+    chart.bounds = CGRectMake(0, 0, 440, 220);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(220, 110)], 2u);
+    XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(160, 110)], NSNotFound);
+}
+
+/// 有环图和越界连线不会保留之前的流带，提交有效数据后可以继续绘制。
+- (void)testSankeyRejectsCyclesAndInvalidLinksThenRecovers {
+    XCTAssertNil([[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:0 value:1]);
+    XCTAssertNil([[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:1 value:0]);
+    JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    chart.nodeTitles = @[@"Source", @"Destination"];
+    JHSankeyLink *forward = [[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:1 value:12];
+    chart.links = @[forward];
+    [chart showAnimation];
+    CGPoint center = CGPointMake(160, 110);
+    XCTAssertEqual([chart linkIndexAtPoint:center], 0u);
+    chart.links = @[forward, [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:0 value:8]];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layoutError, JHSankeyLayoutErrorCycle);
+    XCTAssertEqual([chart linkIndexAtPoint:center], NSNotFound);
+    chart.links = @[[[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:7 value:1]];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layoutError, JHSankeyLayoutErrorInvalidLink);
+    XCTAssertEqual([chart linkIndexAtPoint:center], NSNotFound);
+    chart.links = @[forward];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layoutError, JHSankeyLayoutErrorNone);
+    XCTAssertEqual([chart linkIndexAtPoint:center], 0u);
+}
+
+/// GeoJSON 编号、孔洞和互不相邻的多边形部件同时参与绘制和选区。
+- (void)testMapColorsAndHitTestingRespectHolesAndMultiPolygons {
+    NSDictionary *a = MapTestFeature(@"A", @"Polygon", @[MapTestRing(0, 0, 4, 4), MapTestRing(1, 1, 3, 3)]);
+    NSDictionary *b = MapTestFeature(@2, @"MultiPolygon", @[@[MapTestRing(4, 0, 6, 2)], @[MapTestRing(7, 0, 8, 1)]]);
+    NSDictionary *missing = MapTestFeature(@"C", @"Polygon", @[MapTestRing(4, 2, 6, 4)]);
+    NSError *error = nil;
+    NSArray<JHMapRegion *> *regions = [JHMapRegion regionsFromGeoJSONData:MapTestData(@[a, b, missing])
+                                                      identifierProperty:nil error:&error];
+    XCTAssertNil(error);
+    XCTAssertEqual(regions.count, 3u);
+    XCTAssertEqualObjects(regions[1].identifier, @"2");
+    JHMapChart *chart = [[JHMapChart alloc] initWithFrame:CGRectMake(0, 0, 400, 200)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.showsLegend = NO;
+    chart.showsLabels = NO;
+    chart.projection = JHMapChartProjectionEquirectangular;
+    chart.regions = regions;
+    chart.valuesByRegion = @{@"A": @1, @"2": @9, @"Unlisted": @1000};
+    chart.minimumColor = UIColor.blueColor;
+    chart.maximumColor = UIColor.redColor;
+    chart.missingColor = UIColor.greenColor;
+    [chart showAnimation];
+
+    XCTAssertTrue([chart regionAtPoint:CGPointMake(25, 175)] == regions[0]);
+    XCTAssertNil([chart regionAtPoint:CGPointMake(100, 100)]);
+    XCTAssertTrue([chart regionAtPoint:CGPointMake(250, 160)] == regions[1]);
+    XCTAssertTrue([chart regionAtPoint:CGPointMake(375, 175)] == regions[1]);
+    XCTAssertNil([chart regionAtPoint:CGPointMake(325, 175)]);
+    [chart.layer displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(25, 175)));
+    ChartPixel red = PixelInChartLayer(chart.layer, CGPointMake(375, 175));
+    ChartPixel green = PixelInChartLayer(chart.layer, CGPointMake(250, 40));
+    ChartPixel hole = PixelInChartLayer(chart.layer, CGPointMake(100, 100));
+    XCTAssertTrue(red.red > 215 && red.blue < 40);
+    XCTAssertTrue(green.green > 215 && green.red < 40);
+    XCTAssertTrue(hole.red > 215 && hole.green > 215 && hole.blue > 215);
+    chart.bounds = CGRectMake(0, 0, 500, 200);
+    XCTAssertNil([chart regionAtPoint:CGPointMake(25, 175)]);
+    XCTAssertTrue([chart regionAtPoint:CGPointMake(75, 175)] == regions[0]);
+    [chart clear];
+    XCTAssertNil([chart regionAtPoint:CGPointMake(75, 175)]);
+}
+
+/// 明确报告错误的 GeoJSON 结构、标识冲突和无效坐标。
+- (void)testMapParserRejectsInvalidFeaturesAndUsesCustomIdentifiers {
+    NSError *error = nil;
+    NSData *text = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+    XCTAssertNil([JHMapRegion regionsFromGeoJSONData:text identifierProperty:nil error:&error]);
+    XCTAssertEqualObjects(error.domain, JHMapChartErrorDomain);
+    XCTAssertEqual(error.code, JHMapChartErrorInvalidGeoJSON);
+
+    NSDictionary *feature = MapTestFeature(@"A", @"Polygon", @[MapTestRing(1, 1, 2, 2)]);
+    NSData *duplicate = MapTestData(@[feature, feature]);
+    XCTAssertNil([JHMapRegion regionsFromGeoJSONData:duplicate identifierProperty:@"code" error:&error]);
+    XCTAssertEqual(error.code, JHMapChartErrorInvalidIdentifier);
+    NSData *valid = MapTestData(@[feature]);
+    error = nil;
+    NSArray<JHMapRegion *> *regions = [JHMapRegion regionsFromGeoJSONData:valid identifierProperty:@"code" error:&error];
+    XCTAssertNil(error);
+    XCTAssertEqualObjects(regions.firstObject.identifier, @"A");
+    NSData *badRing = MapTestData(@[MapTestFeature(@"B", @"Polygon", @[@[@[@0, @0], @[@2, @0], @[@2, @3], @[@1, @1]]])]);
+    XCTAssertNil([JHMapRegion regionsFromGeoJSONData:badRing identifierProperty:nil error:&error]);
+    XCTAssertEqual(error.code, JHMapChartErrorInvalidGeometry);
+    NSData *badLongitude = MapTestData(@[MapTestFeature(@"C", @"Polygon", @[MapTestRing(180, 0, 181, 2)])]);
+    XCTAssertNil([JHMapRegion regionsFromGeoJSONData:badLongitude identifierProperty:nil error:&error]);
+    XCTAssertEqual(error.code, JHMapChartErrorInvalidGeometry);
+}
+
+/// 低于或高于固定色域时使用端点颜色，分区文字随背景深浅使用反差色。
+- (void)testMapClampsLegendDomainAndKeepsLabelsReadable {
+    NSDictionary *a = MapTestFeature(@"A", @"Polygon", @[MapTestRing(0, 0, 4, 4)]);
+    NSDictionary *b = MapTestFeature(@"B", @"Polygon", @[MapTestRing(4, 0, 8, 4)]);
+    JHObservedMap *chart = [[JHObservedMap alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+    chart.drawnTextColors = [NSMutableDictionary dictionary];
+    chart.regions = [JHMapRegion regionsFromGeoJSONData:MapTestData(@[a, b]) identifierProperty:nil error:NULL];
+    chart.projection = JHMapChartProjectionEquirectangular;
+    chart.minimumColor = UIColor.whiteColor;
+    chart.maximumColor = UIColor.blackColor;
+    chart.colorDomain = @[@0, @100];
+    chart.valuesByRegion = @{@"A": @-40, @"B": @150};
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertEqualObjects(chart.drawnTextColors[@"A"], UIColor.blackColor);
+    XCTAssertEqualObjects(chart.drawnTextColors[@"B"], UIColor.whiteColor);
+    XCTAssertNotNil(chart.drawnTextColors[@"0"]);
+    XCTAssertNotNil(chart.drawnTextColors[@"100"]);
+    XCTAssertNil(chart.drawnTextColors[@"150"]);
+}
+
+/// 更换投影会改变纬线位置，已拆分的跨日界线区域不会被错误连到地图中央。
+- (void)testMapProjectionsAndSplitAntimeridianShapes {
+    NSDictionary *south = MapTestFeature(@"South", @"Polygon", @[MapTestRing(0, 0, 20, 50)]);
+    NSDictionary *north = MapTestFeature(@"North", @"Polygon", @[MapTestRing(0, 50, 20, 70)]);
+    JHMapChart *chart = [[JHMapChart alloc] initWithFrame:CGRectMake(0, 0, 210, 350)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.showsLegend = NO;
+    chart.regions = [JHMapRegion regionsFromGeoJSONData:MapTestData(@[south, north]) identifierProperty:nil error:NULL];
+    chart.projection = JHMapChartProjectionEquirectangular;
+    [chart showAnimation];
+    CGPoint betweenProjections = CGPointMake(105, 120);
+    XCTAssertEqualObjects([chart regionAtPoint:betweenProjections].identifier, @"South");
+    chart.projection = JHMapChartProjectionMercator;
+    [chart showAnimation];
+    XCTAssertEqualObjects([chart regionAtPoint:betweenProjections].identifier, @"North");
+
+    NSDictionary *islands = MapTestFeature(@"Split", @"MultiPolygon", @[@[MapTestRing(-180, -10, -170, 10)],
+                                                                         @[MapTestRing(170, -10, 180, 10)]]);
+    chart.bounds = CGRectMake(0, 0, 360, 180);
+    chart.projection = JHMapChartProjectionEquirectangular;
+    chart.regions = [JHMapRegion regionsFromGeoJSONData:MapTestData(@[islands]) identifierProperty:nil error:NULL];
+    [chart showAnimation];
+    XCTAssertEqualObjects([chart regionAtPoint:CGPointMake(5, 90)].identifier, @"Split");
+    XCTAssertEqualObjects([chart regionAtPoint:CGPointMake(355, 90)].identifier, @"Split");
+    XCTAssertNil([chart regionAtPoint:CGPointMake(180, 90)]);
+}
+
 /// 最大值为 0.01 的轴仍应给出不同的数值刻度。
 - (void)testScatterYTicksKeepSmallFractions {
     JHObservedScatter *scatter = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0,0,300,220)];
@@ -756,6 +2535,247 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     [scatter showAnimation];
     dots = (id)scatter.layer.sublayers.lastObject.sublayers;
     XCTAssertTrue(CGColorEqualToColor(dots.lastObject.fillColor, UIColor.blueColor.CGColor));
+}
+
+/// 大量散点仍有实际的绘制内容，刷新为空会移除画布。
+- (void)testDenseScatterPaintsOneLayerAndClears {
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    scatter.xLineDataArray = @[@0, @4];
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 180; i++) {
+        [values addObject:[NSValue valueWithCGPoint:CGPointMake((i % 20) / 5.0, i % 10 + 1)]];
+    }
+    scatter.valueDataArray = values;
+    [scatter showAnimation];
+    CALayer *canvas = scatter.layer.sublayers.firstObject;
+    XCTAssertEqual(scatter.layer.sublayers.count, 1u);
+    XCTAssertEqual(canvas.sublayers.count, 0u);
+    [canvas displayIfNeeded];
+    XCTAssertNotNil(canvas.contents);
+    scatter.valueDataArray = @[];
+    [scatter showAnimation];
+    XCTAssertNil(canvas.superlayer);
+}
+
+/// 完全重叠的点仍按输入顺序叠加，半透明覆盖必须保留底色。
+- (void)testDenseScatterPreservesCoverageAndTranslucentOrder {
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 34)];
+    scatter.contentScaleFactor = 2;
+    scatter.xAndYLineColor = UIColor.clearColor;
+    scatter.xLineDataArray = @[@0, @100];
+    scatter.levelEnable = YES;
+    scatter.levelValueArray = @[@50, @92];
+    scatter.levelColorArray = @[UIColor.redColor, [UIColor.blueColor colorWithAlphaComponent:0.5], UIColor.greenColor];
+    NSMutableArray *values = [NSMutableArray array];
+    NSValue *backgroundDot = [NSValue valueWithCGPoint:CGPointMake(98, 8)];
+    for (NSUInteger i = 0; i < 1024; i++) [values addObject:backgroundDot];
+    [values addObjectsFromArray:@[[NSValue valueWithCGPoint:CGPointMake(20, 20)],
+                                  [NSValue valueWithCGPoint:CGPointMake(20, 90)],
+                                  [NSValue valueWithCGPoint:CGPointMake(50, 90)],
+                                  [NSValue valueWithCGPoint:CGPointMake(50, 20)],
+                                  [NSValue valueWithCGPoint:CGPointMake(80, 20)],
+                                  [NSValue valueWithCGPoint:CGPointMake(80, 100)]]];
+    scatter.valueDataArray = values;
+    [scatter showAnimation];
+    [scatter.layer.sublayers.firstObject displayIfNeeded];
+
+    ChartPixel mixed = PixelInChartLayer(scatter.layer, CGPointMake(72, 23));
+    XCTAssertTrue(mixed.red > 90 && mixed.blue > 90 && mixed.green < 40);
+    ChartPixel front = PixelInChartLayer(scatter.layer, CGPointMake(150, 23));
+    XCTAssertTrue(front.red > 220 && front.green < 40 && front.blue < 40);
+    ChartPixel covered = PixelInChartLayer(scatter.layer, CGPointMake(228, 23));
+    XCTAssertTrue(covered.green > 220 && covered.red < 40 && covered.blue < 40);
+}
+
+/// 重复的半透明圆点按原顺序混合，数据刷新与调色板变化使用当前颜色。
+- (void)testRepeatedTranslucentScatterKeepsOrderAndRefreshesColors {
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 34)];
+    scatter.contentScaleFactor = 2;
+    scatter.xAndYLineColor = UIColor.clearColor;
+    scatter.xLineDataArray = @[@0, @100];
+    scatter.levelEnable = YES;
+    scatter.levelValueArray = @[@50];
+    UIColor *blue = [UIColor.blueColor colorWithAlphaComponent:0.5];
+    scatter.levelColorArray = @[[UIColor.redColor colorWithAlphaComponent:0.5], blue];
+    NSMutableArray *values = [NSMutableArray array];
+    NSValue *repeated = [NSValue valueWithCGPoint:CGPointMake(98, 8)];
+    for (NSUInteger i = 0; i < 2200; i++) [values addObject:repeated];
+    [values addObjectsFromArray:@[[NSValue valueWithCGPoint:CGPointMake(20, 20)],
+                                  [NSValue valueWithCGPoint:CGPointMake(20, 100)],
+                                  [NSValue valueWithCGPoint:CGPointMake(50, 100)],
+                                  [NSValue valueWithCGPoint:CGPointMake(50, 20)]]];
+    scatter.valueDataArray = values;
+    [scatter showAnimation];
+    [scatter.layer.sublayers.firstObject displayIfNeeded];
+
+    ChartPixel mixed = PixelInChartLayer(scatter.layer, CGPointMake(72, 23));
+    XCTAssertTrue(mixed.blue > mixed.red + 25 && mixed.red > mixed.green + 25);
+    ChartPixel reverse = PixelInChartLayer(scatter.layer, CGPointMake(150, 23));
+    XCTAssertTrue(reverse.red > reverse.blue + 25 && reverse.blue > reverse.green + 25);
+
+    scatter.levelColorArray = @[[UIColor.greenColor colorWithAlphaComponent:0.5], blue];
+    [scatter showAnimation];
+    [scatter.layer.sublayers.firstObject displayIfNeeded];
+    ChartPixel refreshed = PixelInChartLayer(scatter.layer, CGPointMake(72, 23));
+    XCTAssertTrue(refreshed.blue > refreshed.green + 25 && refreshed.green > refreshed.red + 25);
+
+    scatter.contentScaleFactor = 3;
+    [scatter showAnimation];
+    CALayer *canvas = scatter.layer.sublayers.firstObject;
+    [canvas displayIfNeeded];
+    ChartPixel retina = PixelInChartLayer(scatter.layer, CGPointMake(72, 23));
+    XCTAssertTrue(retina.blue > retina.green + 25 && retina.green > retina.red + 25);
+    [scatter clear];
+    XCTAssertNil(canvas.superlayer);
+}
+
+/// 跨分段的连续散点保留半透明覆盖顺序、圆边缘和画布裁剪。
+- (void)testWideContinuousScatterKeepsOrderAndClipsEdges {
+    CGRect frame = CGRectMake(0, 0, 1180, 820);
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:frame];
+    JHScatterChart *reference = [[JHScatterChart alloc] initWithFrame:frame];
+    for (JHScatterChart *chart in @[scatter, reference]) {
+        chart.contentInsets = UIEdgeInsetsZero;
+        chart.contentScaleFactor = 2;
+        chart.xLineDataArray = @[@0, @100];
+        chart.xAndYLineColor = UIColor.clearColor;
+        chart.levelEnable = YES;
+        chart.levelValueArray = @[@37.95, @49.8];
+        chart.levelColorArray = @[[UIColor.redColor colorWithAlphaComponent:0.5],
+                                  [UIColor.blueColor colorWithAlphaComponent:0.5],
+                                  [UIColor.redColor colorWithAlphaComponent:0.5]];
+    }
+    NSValue *blue = [NSValue valueWithCGPoint:CGPointMake(50, 49.6)];
+    NSValue *red = [NSValue valueWithCGPoint:CGPointMake(50, 50)];
+    NSMutableArray *points = [NSMutableArray arrayWithObjects:blue, red,
+        [NSValue valueWithCGPoint:CGPointMake(70, 37.85)],
+        [NSValue valueWithCGPoint:CGPointMake(70, 38.1)], nil];
+    for (NSUInteger i = 0; i < 8200; i++) {
+        CGFloat x = 1 + 14 * fmod(i * 0.61803398875, 1);
+        CGFloat y = 35 + 6 * fmod(i * 0.75487766625, 1);
+        [points addObject:[NSValue valueWithCGPoint:CGPointMake(x, y)]];
+    }
+    reference.valueDataArray = points;
+    [reference showAnimation];
+    CALayer *referenceCanvas = reference.layer.sublayers.firstObject;
+    [referenceCanvas setValue:nil forKey:@"stampCache"];
+    [referenceCanvas displayIfNeeded];
+    scatter.valueDataArray = points;
+    [scatter showAnimation];
+    CALayer *canvas = scatter.layer.sublayers.firstObject;
+    [canvas displayIfNeeded];
+    XCTAssertNotNil(canvas.contents);
+
+    CGPoint overlap = CGPointMake(585, 13), edge = CGPointMake(599, 13);
+    ChartPixel mixed = PixelInChartLayer(scatter.layer, overlap);
+    XCTAssertTrue(mixed.red > mixed.blue + 20 && mixed.blue > mixed.green + 20);
+    ChartPixel denseEdge = PixelInChartLayer(scatter.layer, edge);
+    ChartPixel vectorEdge = PixelInChartLayer(reference.layer, edge);
+    XCTAssertEqualWithAccuracy(denseEdge.red, vectorEdge.red, 8);
+    XCTAssertEqualWithAccuracy(denseEdge.blue, vectorEdge.blue, 8);
+    ChartPixel top = PixelInChartLayer(scatter.layer, CGPointMake(585, 0));
+    XCTAssertTrue(top.red > 245 && top.green > 100 && top.green < 150);
+
+    ChartPixel aboveBand = PixelInChartLayer(scatter.layer, CGPointMake(819, 200));
+    ChartPixel belowBand = PixelInChartLayer(scatter.layer, CGPointMake(819, 202));
+    XCTAssertTrue(aboveBand.blue > aboveBand.red + 20);
+    XCTAssertEqualWithAccuracy(aboveBand.blue, belowBand.blue, 2);
+    XCTAssertEqualWithAccuracy(aboveBand.red, belowBand.red, 2);
+
+    [points exchangeObjectAtIndex:0 withObjectAtIndex:1];
+    [scatter showAnimation];
+    CALayer *updated = scatter.layer.sublayers.firstObject;
+    [updated displayIfNeeded];
+    ChartPixel reverse = PixelInChartLayer(scatter.layer, overlap);
+    XCTAssertTrue(reverse.blue > reverse.red + 20 && reverse.red > reverse.green + 20);
+    XCTAssertNil(canvas.superlayer);
+}
+
+/// 调整散点图宽度时，已绘制的点跟随刻度移动。
+- (void)testScatterReprojectsAfterLayoutChanges {
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 200, 190)];
+    scatter.xLineDataArray = @[@0, @4];
+    scatter.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(4, 2)]];
+    [scatter showAnimation];
+    CAShapeLayer *before = (CAShapeLayer *)scatter.layer.sublayers.firstObject.sublayers.firstObject;
+    CGFloat oldX = CGRectGetMidX(CGPathGetBoundingBox(before.path));
+    scatter.frame = CGRectMake(0, 0, 300, 190);
+    [scatter layoutIfNeeded];
+    CAShapeLayer *after = (CAShapeLayer *)scatter.layer.sublayers.firstObject.sublayers.firstObject;
+    XCTAssertEqualWithAccuracy(CGRectGetMidX(CGPathGetBoundingBox(after.path)), oldX + 100, 0.001);
+}
+
+/// 相同散点保持绘制结果，原地修改刻度、分级颜色或显式清理后刷新。
+- (void)testScatterReusesOnlyIdenticalRenderingInputs {
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    NSMutableString *tick = [@"4" mutableCopy];
+    scatter.xLineDataArray = @[@0, tick];
+    scatter.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(4, 2)]];
+    scatter.levelEnable = YES;
+    scatter.levelColorArray = @[UIColor.blueColor];
+    [scatter showAnimation];
+    CALayer *initial = scatter.layer.sublayers.firstObject;
+    [scatter showAnimation];
+    XCTAssertEqual(scatter.layer.sublayers.firstObject, initial);
+    [tick setString:@"8"];
+    scatter.levelColorArray = @[UIColor.orangeColor];
+    [scatter showAnimation];
+    CALayer *replaced = scatter.layer.sublayers.firstObject;
+    XCTAssertTrue(replaced != initial);
+    CAShapeLayer *dot = (CAShapeLayer *)replaced.sublayers.firstObject;
+    XCTAssertTrue(CGColorEqualToColor(dot.fillColor, UIColor.orangeColor.CGColor));
+    CAShapeLayer *oldDot = (CAShapeLayer *)initial.sublayers.firstObject;
+    XCTAssertTrue(CGRectGetMidX(CGPathGetBoundingBox(dot.path)) < CGRectGetMidX(CGPathGetBoundingBox(oldDot.path)));
+    [scatter clear];
+    [scatter showAnimation];
+    XCTAssertTrue(scatter.layer.sublayers.firstObject != replaced);
+}
+
+/// 扇区和点击区域在初始 Auto Layout 后同步出现。
+- (void)testPieAppearsAfterInitialLayout {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectZero];
+    pie.animationDuration = 0;
+    pie.valueArr = @[@1, @3];
+    [pie showAnimation];
+    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).count, 0u);
+    pie.frame = CGRectMake(0, 0, 280, 220);
+    [pie layoutIfNeeded];
+    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).count, 2u);
+    JHPieForeBGView *touchArea = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
+    XCTAssertNotNil(touchArea);
+    XCTAssertEqualWithAccuracy(touchArea.center.x, 140, 0.001);
+}
+
+/// 静态饼图重复绘制可复用扇区，刷新仍处理数据变化、取消选中和显式动画。
+- (void)testStaticPieReusesSectorsAndStillClearsSelection {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 280, 220)];
+    NSMutableString *value = [@"1" mutableCopy];
+    pie.valueArr = @[value, @1];
+    pie.descArr = @[@"First", @"Second"];
+    pie.animationDuration = 0;
+    [pie showAnimation];
+    JHPieItemsView *initial = SubviewsOfClass(pie, JHPieItemsView.class).firstObject;
+    [pie showAnimation];
+    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).firstObject, initial);
+    [value setString:@"3"];
+    [pie showAnimation];
+    JHPieItemsView *changed = SubviewsOfClass(pie, JHPieItemsView.class).firstObject;
+    XCTAssertTrue(changed != initial);
+
+    JHPieForeBGView *front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
+    front.select(4, CGPointMake(35, 35));
+    JHShowInfoView *tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
+    XCTAssertFalse(tip.hidden);
+    XCTAssertTrue([tip.showContentString hasPrefix:@"First"]);
+    [pie showAnimation];
+    front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
+    tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
+    XCTAssertTrue(tip.hidden);
+
+    pie.animationDuration = 2;
+    [pie showAnimation];
+    JHPieItemsView *animated = SubviewsOfClass(pie, JHPieItemsView.class).firstObject;
+    XCTAssertNotNil([animated.layer.sublayers.firstObject animationForKey:@"strokeEnd"]);
 }
 
 /// 只赋值时重绘仍应与旧扇区一致，调用 showAnimation 后一起更新。
@@ -795,6 +2815,37 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     ring.chartOrigin = CGPointMake(100,110);
     [ring showAnimation];
     XCTAssertTrue(CGPointEqualToPoint(ring.chartOrigin, CGPointMake(100,110)));
+}
+
+/// 宽度变化会使静态缓存失效，即使视口最终回到原来的尺寸。
+- (void)testStaticRingReusesOnlySegmentsWithTheCurrentLayout {
+    CGRect frame = CGRectMake(0, 0, 300, 250);
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:frame];
+    ring.animationDuration = 0;
+    ring.valueDataArr = @[@1, @2];
+    ring.ringWidth = 24;
+    [ring showAnimation];
+    CALayer *initial = ring.layer.sublayers.firstObject;
+    [ring showAnimation];
+    XCTAssertEqual(ring.layer.sublayers.firstObject, initial);
+
+    ring.ringWidth = 32;
+    ring.frame = CGRectInset(frame, 20, 0);
+    [ring layoutIfNeeded];
+    ring.frame = frame;
+    [ring layoutIfNeeded];
+    CALayer *resized = ring.layer.sublayers.firstObject;
+    CAShapeLayer *segment = (CAShapeLayer *)resized.sublayers.firstObject;
+    XCTAssertEqualWithAccuracy(segment.lineWidth, 32, 0.01);
+    ring.ringWidth = 24;
+    [ring showAnimation];
+    CALayer *latest = ring.layer.sublayers.firstObject;
+    XCTAssertTrue(latest != resized);
+    segment = (CAShapeLayer *)latest.sublayers.firstObject;
+    XCTAssertEqualWithAccuracy(segment.lineWidth, 24, 0.01);
+    [ring clear];
+    [ring showAnimation];
+    XCTAssertTrue(ring.layer.sublayers.firstObject != latest);
 }
 
 /// 空间紧张和恢复时分别验证安全宽度和持久配置。
@@ -850,6 +2901,22 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertEqual(wave.layer.sublayers.count, 0u);
 }
 
+/// 设置波形数据后开始动画复用路径，边距改变后使用新的坐标范围。
+- (void)testWaveReusesPathUntilLayoutChanges {
+    JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 200, 120)];
+    wave.animationDuration = 0;
+    wave.valueDataArr = @[@1, @2, @3];
+    CAShapeLayer *waveLayer = (CAShapeLayer *)wave.layer.sublayers.firstObject;
+    CGPathRef path = CGPathCreateCopy(waveLayer.path);
+    [wave showAnimation];
+    XCTAssertEqual(waveLayer, wave.layer.sublayers.firstObject);
+    XCTAssertTrue(CGPathEqualToPath(waveLayer.path, path));
+    wave.contentInsets = UIEdgeInsetsMake(10, 25, 10, 10);
+    [wave showAnimation];
+    XCTAssertTrue(CGRectGetMinX(CGPathGetBoundingBox(waveLayer.path)) > CGRectGetMinX(CGPathGetBoundingBox(path)));
+    CGPathRelease(path);
+}
+
 /// 正值模式以底部为基线，负值不会绘制在基线下方。
 - (void)testUpWaveKeepsPolylineAboveBaseline {
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0,0,200,120) andType:JHWaveChartUpType];
@@ -861,6 +2928,76 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertEqualWithAccuracy(CGRectGetMaxY(bounds), wave.chartOrigin.y, 0.001);
     XCTAssertTrue(CGRectGetMinY(bounds) < wave.chartOrigin.y);
 }
+
+/// 逐点提供时间标签时，只显示能放下的标签，波形仍绘制到最后一个采样点。
+- (void)testDenseWaveAxisKeepsTheFirstAndLastLabel {
+    JHObservedWave *wave = [[JHObservedWave alloc] initWithFrame:CGRectMake(0, 0, 340, 230)];
+    wave.labels = [NSMutableArray array];
+    wave.labelFrames = [NSMutableArray array];
+    NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 4000; i++) {
+        [ticks addObject:[NSString stringWithFormat:@"T%lu s", (unsigned long)i]];
+        [values addObject:@(i % 15)];
+    }
+    wave.xLineDataArr = ticks;
+    wave.valueDataArr = values;
+    [wave showAnimation];
+    DrawChart(wave);
+    XCTAssertEqualObjects(wave.labels.firstObject, @"T0 s");
+    XCTAssertEqualObjects(wave.labels.lastObject, @"T3999 s");
+    XCTAssertTrue(wave.labels.count > 2 && wave.labels.count < 32);
+    XCTAssertTrue(CGRectGetMinX(wave.labelFrames.firstObject.CGRectValue) >= CGRectGetMinX(wave.bounds));
+    XCTAssertTrue(CGRectGetMaxX(wave.labelFrames.lastObject.CGRectValue) <= CGRectGetMaxX(wave.bounds));
+    XCTAssertTrue(CGRectGetMaxY(wave.labelFrames.lastObject.CGRectValue) <= CGRectGetMaxY(wave.bounds));
+    for (NSUInteger i = 1; i < wave.labelFrames.count; i++) {
+        XCTAssertTrue(!CGRectIntersectsRect(wave.labelFrames[i - 1].CGRectValue, wave.labelFrames[i].CGRectValue));
+    }
+    CAShapeLayer *stroke = (CAShapeLayer *)wave.layer.sublayers.firstObject;
+    XCTAssertTrue([stroke isKindOfClass:CAShapeLayer.class]);
+    XCTAssertEqualWithAccuracy(CGPathGetCurrentPoint(stroke.path).x, 330, 0.001);
+}
+
+/// 密集波形的静态画布保留正负峰和缺测，并可切回原描边动画。
+- (void)testDenseWaveCanvasPaintsPeaksAndKeepsAnimation {
+    JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 340, 230) andType:JHWaveChartUpAndDownType];
+    wave.animationDuration = 0;
+    wave.contentScaleFactor = 2;
+    wave.xAndYLineColor = UIColor.blueColor;
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1100; i++) {
+        [values addObject:i < 300 ? @10 : (i < 800 ? NSNull.null : @-10)];
+    }
+    wave.valueDataArr = values;
+    [wave showAnimation];
+    XCTAssertEqual(wave.layer.sublayers.count, 1u);
+    CALayer *canvas = wave.layer.sublayers.firstObject;
+    XCTAssertTrue(![canvas isKindOfClass:CAShapeLayer.class]);
+    [canvas displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(wave.layer, CGPointMake(50, 10)));
+    XCTAssertTrue(LayerDrawsBlueAtPoint(wave.layer, CGPointMake(290, 219)));
+    XCTAssertFalse(LayerDrawsBlueAtPoint(wave.layer, CGPointMake(170, 10)));
+
+    wave.valueDataArr = [[values reverseObjectEnumerator] allObjects];
+    XCTAssertEqual(wave.layer.sublayers.firstObject, canvas);
+    [canvas displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(wave.layer, CGPointMake(50, 219)));
+    XCTAssertFalse(LayerDrawsBlueAtPoint(wave.layer, CGPointMake(50, 10)));
+
+    wave.animationDuration = 0.3;
+    [wave showAnimation];
+    CAShapeLayer *stroke = (CAShapeLayer *)wave.layer.sublayers.firstObject;
+    XCTAssertTrue([stroke isKindOfClass:CAShapeLayer.class]);
+    XCTAssertNotNil([stroke animationForKey:@"strokeEnd"]);
+    XCTAssertNil(canvas.superlayer);
+    CAShapeLayer *retainedStroke = stroke;
+    wave.animationDuration = 0;
+    [wave showAnimation];
+    XCTAssertNil(retainedStroke.superlayer);
+    XCTAssertEqual(wave.layer.sublayers.count, 1u);
+    [wave clear];
+    XCTAssertEqual(wave.layer.sublayers.count, 0u);
+}
+
 /// 解档后的雷达图恢复网格尺度和自有图层的清理能力。
 - (void)testDecodedRadarUsesDefaultScale {
     JHRadarChart *original = [[JHRadarChart alloc] initWithFrame:CGRectMake(0,0,320,320)];
@@ -1037,6 +3174,58 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertEqual(SubviewsOfClass(scroll, JHColumnItem.class).count, 0u);
 }
 
+/// 大数据滚到末组时创建可见柱，保持原始索引、分段和颜色。
+- (void)testDenseColumnsKeepOriginalSelectionWhenTiled {
+    for (NSNumber *orientation in @[@(JHColumnChartOrientationVertical), @(JHColumnChartOrientationHorizontal)]) {
+        JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+        chart.orientation = orientation.integerValue;
+        chart.animationDuration = 0;
+        chart.delegate = self;
+        NSMutableArray *groups = [NSMutableArray array];
+        NSMutableArray *colors = [NSMutableArray array];
+        NSMutableArray *lastStack = [@[@2, @3] mutableCopy];
+        for (NSUInteger i = 0; i < 100; i++) {
+            [groups addObject:@[i == 99 ? lastStack : @[@1, @2]]];
+            [colors addObject:@[UIColor.redColor, UIColor.blueColor]];
+        }
+        chart.valueArr = groups;
+        chart.columnBGcolorsArr = colors;
+        [chart showAnimation];
+        UIScrollView *scroll = SubviewsOfClass(chart, UIScrollView.class).firstObject;
+        XCTAssertTrue(scroll.subviews.count > 0 && scroll.subviews.count < 25);
+        UIView *firstTile = MountedBarInGroup(scroll, 0).superview;
+        XCTAssertNotNil(firstTile);
+        [lastStack removeLastObject];
+        colors[99] = @[UIColor.blackColor];
+        CGFloat x = MAX(0, scroll.contentSize.width - CGRectGetWidth(scroll.bounds));
+        CGFloat y = MAX(0, scroll.contentSize.height - CGRectGetHeight(scroll.bounds));
+        scroll.contentOffset = CGPointMake(x, y);
+        [chart layoutIfNeeded];
+        XCTAssertNil(firstTile.superview);
+        JHColumnItem *lastBar = MountedBarInGroup(scroll, 99);
+        XCTAssertNotNil(lastBar);
+        XCTAssertTrue(CGRectIntersectsRect(scroll.bounds, [lastBar.superview convertRect:lastBar.frame toView:scroll]));
+        XCTAssertEqual(lastBar.subviews.count, 2u);
+        XCTAssertEqualObjects(lastBar.subviews.lastObject.backgroundColor, UIColor.blueColor);
+        UIView *visibleSegment = lastBar.subviews.lastObject;
+        CGPoint lastPixel = [lastBar convertPoint:visibleSegment.center toView:chart];
+        XCTAssertTrue(CGRectContainsPoint(chart.bounds, lastPixel));
+        XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, lastPixel));
+        [lastBar itemsClick:(UITapGestureRecognizer *)visibleSegment.gestureRecognizers.firstObject];
+        XCTAssertEqual(self.selectedIndex.section, 99);
+        XCTAssertEqual(self.selectedIndex.row, 0);
+        XCTAssertEqual(self.selectedIndex.index, 1);
+        scroll.contentOffset = CGPointZero;
+        JHColumnItem *firstBar = MountedBarInGroup(scroll, 0);
+        XCTAssertNotNil(firstBar);
+        CGPoint firstPixel = [firstBar convertPoint:firstBar.subviews.lastObject.center toView:chart];
+        XCTAssertTrue(CGRectContainsPoint(chart.bounds, firstPixel));
+        XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, firstPixel));
+        [chart clear];
+        for (UIView *tile in scroll.subviews) XCTAssertEqual(SubviewsOfClass(tile, JHColumnItem.class).count, 0u);
+    }
+}
+
 /// 记录表格标题点击。
 - (void)tableChartDidSelectTitle:(JHTableChart *)chart {
     self.selectedTableLocation = @[@"title"];
@@ -1088,6 +3277,155 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     XCTAssertEqualObjects(self.selectedTableValue, @3);
     table.delegate = nil;
     XCTAssertFalse(table.gestureRecognizers.firstObject.enabled);
+}
+
+/// 小视口只绘制可见行，完整高度和边界处点击仍使用同一套行高。
+- (void)testTableLimitedViewportPreservesFullHeightAndSelection {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 300, 110)];
+    table.minHeightItems = 20;
+    table.delegate = self;
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSUInteger row = 0; row < 100; row++) [rows addObject:@[@[@(row), @99]]];
+    table.dataArr = rows;
+    XCTAssertEqualWithAccuracy([table heightFromThisDataSource], 4030, 0.001);
+    [table showAnimation];
+    DrawChart(table);
+    XCTAssertEqual(table.subviews.count, 5u);
+    [table selectCellAtPoint:CGPointMake(table.beginSpace + 5, 55)];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@1, @0, @0]));
+    XCTAssertEqualObjects(self.selectedTableValue, @1);
+}
+
+/// 完整高度嵌入滚动视图时验证首末绘制、原始索引和脱离容器后的普通绘制。
+- (void)testEmbeddedTablePaintsAndSelectsLastRow {
+    if (@available(iOS 11.0, *)) {
+        CGRect viewport = CGRectMake(0, 0, 300, 120);
+        UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:viewport];
+        JHTableChart *table = [[JHTableChart alloc] initWithFrame:viewport];
+        table.minHeightItems = 20;
+        self.requestedTableRows = [NSMutableIndexSet indexSet];
+        table.delegate = self;
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSUInteger row = 0; row < 500; row++) [rows addObject:@[@[@(row), @(-1 - (NSInteger)row)]]];
+        table.dataArr = rows;
+        CGFloat height = [table heightFromThisDataSource];
+        table.frame = CGRectMake(0, 0, 300, height);
+        scroll.contentSize = table.frame.size;
+        [scroll addSubview:table];
+        [table showAnimation];
+        UIView *canvas = table.subviews.firstObject;
+        [table.layer displayIfNeeded];
+        [canvas.layer displayIfNeeded];
+        XCTAssertNil(table.layer.contents);
+        XCTAssertNotNil(canvas.layer.contents);
+        XCTAssertTrue(canvas.bounds.size.height <= 2 * viewport.size.height);
+        XCTAssertEqual(self.requestedTableRows.firstIndex, 0u);
+        XCTAssertTrue(self.requestedTableRows.count < 10u);
+
+        [self.requestedTableRows removeAllIndexes];
+        scroll.contentOffset = CGPointMake(0, height - viewport.size.height);
+        [canvas.layer displayIfNeeded];
+        XCTAssertEqual(self.requestedTableRows.lastIndex, 499u);
+        XCTAssertTrue(self.requestedTableRows.count < 10u);
+        CGPoint last = CGPointMake(table.beginSpace + 5, height - table.beginSpace - 10);
+        XCTAssertTrue(LayerDrawsBlueAtPoint(scroll.layer, [scroll convertPoint:last fromView:table]));
+        [table selectCellAtPoint:last];
+        XCTAssertEqualObjects(self.selectedTableLocation, (@[@499, @0, @1]));
+        XCTAssertEqualObjects(self.selectedTableValue, @-500);
+
+        [self.requestedTableRows removeAllIndexes];
+        scroll.contentOffset = CGPointZero;
+        [canvas.layer displayIfNeeded];
+        XCTAssertEqual(self.requestedTableRows.firstIndex, 0u);
+        XCTAssertTrue(LayerDrawsBlueAtPoint(scroll.layer, CGPointMake(last.x, table.beginSpace + 30)));
+
+        [table removeFromSuperview];
+        XCTAssertNil(canvas.superview);
+        table.frame = viewport;
+        [table showAnimation];
+        scroll.contentOffset = CGPointMake(0, 50);
+        [table.layer displayIfNeeded];
+        XCTAssertNotNil(table.layer.contents);
+    }
+}
+
+/// 固定行高的单元格应为粗体和等宽文字预留实际占用的宽度。
+- (void)testTableMeasuresTheConfiguredBodyFont {
+    JHObservedTable *table = [[JHObservedTable alloc] initWithFrame:CGRectMake(0, 0, 260, 130)];
+    table.bodyTextFont = [UIFont fontWithName:@"CourierNewPS-BoldMT" size:20] ?: [UIFont boldSystemFontOfSize:20];
+    table.textFrames = [NSMutableDictionary dictionary];
+    NSString *text = @"1111111111";
+    table.dataArr = @[@[text]];
+    [table showAnimation];
+    DrawChart(table);
+    CGSize actual = [text sizeWithAttributes:@{NSFontAttributeName:table.bodyTextFont}];
+    CGRect drawn = table.textFrames[text].CGRectValue;
+    XCTAssertTrue(drawn.size.width >= actual.width);
+    XCTAssertEqualWithAccuracy(CGRectGetMidX(drawn), 130, 0.01);
+}
+
+/// 完整高度查询重复命中缓存时，仍能响应文字、列宽和字体的变动。
+- (void)testTableHeightUsesCurrentTextWidthAndFont {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 180)];
+    table.automaticallySizesRows = YES;
+    table.minHeightItems = 20;
+    NSMutableString *text = [@"open" mutableCopy];
+    NSMutableArray *widths = [@[@140, @0] mutableCopy];
+    table.dataArr = @[@[text, @"1"]];
+    table.colWidthArr = widths;
+    CGFloat shortHeight = [table heightFromThisDataSource];
+    XCTAssertEqualWithAccuracy(shortHeight, [table heightFromThisDataSource], 0.001);
+
+    [text appendString:@" release notes and verify all chart styles on the device"];
+    CGFloat wrappedHeight = [table heightFromThisDataSource];
+    XCTAssertTrue(wrappedHeight > shortHeight);
+    widths[0] = @80;
+    CGFloat narrowHeight = [table heightFromThisDataSource];
+    XCTAssertTrue(narrowHeight > wrappedHeight);
+    table.bodyTextFont = [UIFont systemFontOfSize:21];
+    XCTAssertTrue([table heightFromThisDataSource] > narrowHeight);
+
+    table.bodyTextFont = [UIFont systemFontOfSize:15];
+    widths[0] = @140;
+    [text setString:@"open"];
+    XCTAssertEqualWithAccuracy([table heightFromThisDataSource], shortHeight, 0.001);
+}
+
+/// 原地添加表格行和子行，刷新后的高度和点击索引都能更新。
+- (void)testTableRefreshUsesInPlaceRowAndSubrowChanges {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 200)];
+    table.beginSpace = 10;
+    table.minHeightItems = 26;
+    NSMutableArray *subrows = [@[@"A", @"B"] mutableCopy];
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:@[subrows]];
+    table.dataArr = rows;
+    table.delegate = self;
+    [table showAnimation];
+    XCTAssertEqualWithAccuracy([table heightFromThisDataSource], 72, 0.001);
+
+    [subrows addObject:@"C"];
+    [rows addObject:@[@"D"]];
+    [table showAnimation];
+    XCTAssertEqualWithAccuracy([table heightFromThisDataSource], 124, 0.001);
+    [table selectCellAtPoint:CGPointMake(20, 70)];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@0, @0, @2]));
+    XCTAssertEqualObjects(self.selectedTableValue, @"C");
+    [table selectCellAtPoint:CGPointMake(20, 100)];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@1, @0, @0]));
+    XCTAssertEqualObjects(self.selectedTableValue, @"D");
+}
+
+/// 表头未独立配置字体时，正文改用新字体后表头继续跟随。
+- (void)testTableDefaultColumnHeaderFontFollowsBodyFontChanges {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 180)];
+    table.bodyTextFont = [UIFont systemFontOfSize:12];
+    XCTAssertEqualObjects(table.colTitleFont, table.bodyTextFont);
+    table.bodyTextFont = [UIFont boldSystemFontOfSize:19];
+    XCTAssertEqualObjects(table.colTitleFont, table.bodyTextFont);
+    UIFont *explicit = [UIFont systemFontOfSize:14];
+    table.colTitleFont = explicit;
+    table.bodyTextFont = [UIFont systemFontOfSize:18];
+    XCTAssertEqualObjects(table.colTitleFont, explicit);
 }
 
 /// 测量和绘制使用相同的列宽，长文本的最后一行也能渲染。

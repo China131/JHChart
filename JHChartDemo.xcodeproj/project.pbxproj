@@ -32,6 +32,17 @@
 		E9135FE61D2B810B00ED9F6D /* JHRingChart.m in Sources */ = {isa = PBXBuildFile; fileRef = E9135FE51D2B810B00ED9F6D /* JHRingChart.m */; };
 		E922F8051D82A8B0000C7C77 /* JHRadarChart.m in Sources */ = {isa = PBXBuildFile; fileRef = E922F8041D82A8B0000C7C77 /* JHRadarChart.m */; };
 		E92CB03F1E0BA14900861E35 /* JHScatterChart.m in Sources */ = {isa = PBXBuildFile; fileRef = E92CB03E1E0BA14900861E35 /* JHScatterChart.m */; };
+		B2C35D2695AC4DF7839E5FD5 /* JHHistogramChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 641175DA4B214E7F9507B77B /* JHHistogramChart.m */; };
+		81B976C3B23A47B490C96DA8 /* JHHeatmapChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 45675E90350D4E658E43B149 /* JHHeatmapChart.m */; };
+		683659FD37CD40CF86DAB46D /* JHIntervalChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 3560FABCB1814E6296A67E34 /* JHIntervalChart.m */; };
+		BE0AB8196CCB46218FE71B07 /* JHFinancialChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 5C45627F50484D38BA2FE034 /* JHFinancialChart.m */; };
+		7D532535E13F4FDAA099CB34 /* JHWaterfallChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 7BE108F41CEC4A42B263732A /* JHWaterfallChart.m */; };
+		46CFB773389B4B4B8540F980 /* JHFunnelChart.m in Sources */ = {isa = PBXBuildFile; fileRef = F649753C9A2B42F1A8B24AF2 /* JHFunnelChart.m */; };
+		18F359DAF6C84892915F5324 /* JHGaugeChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 9176E84DF6464078906E070C /* JHGaugeChart.m */; };
+		1364FB83422C40D7AA7FA1CE /* JHGanttChart.m in Sources */ = {isa = PBXBuildFile; fileRef = BB70E607B834479BA63138AF /* JHGanttChart.m */; };
+		7844CFE7A73E436289B234BF /* JHHierarchyChart.m in Sources */ = {isa = PBXBuildFile; fileRef = AEF669F8A41C49EAA21DAFEE /* JHHierarchyChart.m */; };
+		4F1A4B1E86E24DE2A17B9EA7 /* JHSankeyChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 556BCB8878C546E994A713E4 /* JHSankeyChart.m */; };
+		4B86E23136BC46029FD33392 /* JHMapChart.m in Sources */ = {isa = PBXBuildFile; fileRef = C7AA0A9E796A4D4CBF149C92 /* JHMapChart.m */; };
 		E92CB0411E0BDBFF00861E35 /* 散点图demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E92CB0401E0BDBFF00861E35 /* 散点图demo1.png */; };
 		E95A73C21E0A67CC0016F307 /* 柱状图demo3.png in Resources */ = {isa = PBXBuildFile; fileRef = E95A73C11E0A67CC0016F307 /* 柱状图demo3.png */; };
 		E99BDEDF1D812F720062F314 /* 饼状图demo.gif in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDB1D812F720062F314 /* 饼状图demo.gif */; };
@@ -119,6 +130,28 @@
 		E922F8041D82A8B0000C7C77 /* JHRadarChart.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = JHRadarChart.m; sourceTree = "<group>"; };
 		E92CB03D1E0BA14900861E35 /* JHScatterChart.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JHScatterChart.h; sourceTree = "<group>"; };
 		E92CB03E1E0BA14900861E35 /* JHScatterChart.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = JHScatterChart.m; sourceTree = "<group>"; };
+		842500541E4E415ABE23D41A /* JHHistogramChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHHistogramChart.h; sourceTree = "<group>"; };
+		641175DA4B214E7F9507B77B /* JHHistogramChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHHistogramChart.m; sourceTree = "<group>"; };
+		B2D2574772474917A20E59E1 /* JHHeatmapChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHHeatmapChart.h; sourceTree = "<group>"; };
+		45675E90350D4E658E43B149 /* JHHeatmapChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHHeatmapChart.m; sourceTree = "<group>"; };
+		84B99CD20EAF43299E58C9DA /* JHIntervalChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHIntervalChart.h; sourceTree = "<group>"; };
+		3560FABCB1814E6296A67E34 /* JHIntervalChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHIntervalChart.m; sourceTree = "<group>"; };
+		894D80B3B8F84D27B960447D /* JHFinancialChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHFinancialChart.h; sourceTree = "<group>"; };
+		5C45627F50484D38BA2FE034 /* JHFinancialChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHFinancialChart.m; sourceTree = "<group>"; };
+		BE2FA4B04A884046A75AAEFD /* JHWaterfallChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHWaterfallChart.h; sourceTree = "<group>"; };
+		7BE108F41CEC4A42B263732A /* JHWaterfallChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHWaterfallChart.m; sourceTree = "<group>"; };
+		3F72157F7B1040898248CE02 /* JHFunnelChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHFunnelChart.h; sourceTree = "<group>"; };
+		F649753C9A2B42F1A8B24AF2 /* JHFunnelChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHFunnelChart.m; sourceTree = "<group>"; };
+		08E5ACA3CD1F40239C81CECE /* JHGaugeChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHGaugeChart.h; sourceTree = "<group>"; };
+		9176E84DF6464078906E070C /* JHGaugeChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHGaugeChart.m; sourceTree = "<group>"; };
+		4313DD6C2A8A4174B7E7B5B6 /* JHGanttChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHGanttChart.h; sourceTree = "<group>"; };
+		BB70E607B834479BA63138AF /* JHGanttChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHGanttChart.m; sourceTree = "<group>"; };
+		FA262644C88540F494805E74 /* JHHierarchyChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHHierarchyChart.h; sourceTree = "<group>"; };
+		AEF669F8A41C49EAA21DAFEE /* JHHierarchyChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHHierarchyChart.m; sourceTree = "<group>"; };
+		B067D8EE846E4DA2AECC7033 /* JHSankeyChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHSankeyChart.h; sourceTree = "<group>"; };
+		556BCB8878C546E994A713E4 /* JHSankeyChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHSankeyChart.m; sourceTree = "<group>"; };
+		FC7D3B31A2F64C8489310E30 /* JHMapChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHMapChart.h; sourceTree = "<group>"; };
+		C7AA0A9E796A4D4CBF149C92 /* JHMapChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHMapChart.m; sourceTree = "<group>"; };
 		E92CB0401E0BDBFF00861E35 /* 散点图demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "散点图demo1.png"; sourceTree = "<group>"; };
 		E95A73C11E0A67CC0016F307 /* 柱状图demo3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "柱状图demo3.png"; sourceTree = "<group>"; };
 		E99BDEDB1D812F720062F314 /* 饼状图demo.gif */ = {isa = PBXFileReference; lastKnownFileType = image.gif; path = "饼状图demo.gif"; sourceTree = "<group>"; };
@@ -261,6 +294,28 @@
 				E922F8041D82A8B0000C7C77 /* JHRadarChart.m */,
 				E92CB03D1E0BA14900861E35 /* JHScatterChart.h */,
 				E92CB03E1E0BA14900861E35 /* JHScatterChart.m */,
+				842500541E4E415ABE23D41A /* JHHistogramChart.h */,
+				641175DA4B214E7F9507B77B /* JHHistogramChart.m */,
+				B2D2574772474917A20E59E1 /* JHHeatmapChart.h */,
+				45675E90350D4E658E43B149 /* JHHeatmapChart.m */,
+				84B99CD20EAF43299E58C9DA /* JHIntervalChart.h */,
+				3560FABCB1814E6296A67E34 /* JHIntervalChart.m */,
+				894D80B3B8F84D27B960447D /* JHFinancialChart.h */,
+				5C45627F50484D38BA2FE034 /* JHFinancialChart.m */,
+				BE2FA4B04A884046A75AAEFD /* JHWaterfallChart.h */,
+				7BE108F41CEC4A42B263732A /* JHWaterfallChart.m */,
+				3F72157F7B1040898248CE02 /* JHFunnelChart.h */,
+				F649753C9A2B42F1A8B24AF2 /* JHFunnelChart.m */,
+				08E5ACA3CD1F40239C81CECE /* JHGaugeChart.h */,
+				9176E84DF6464078906E070C /* JHGaugeChart.m */,
+				4313DD6C2A8A4174B7E7B5B6 /* JHGanttChart.h */,
+				BB70E607B834479BA63138AF /* JHGanttChart.m */,
+				FA262644C88540F494805E74 /* JHHierarchyChart.h */,
+				AEF669F8A41C49EAA21DAFEE /* JHHierarchyChart.m */,
+				B067D8EE846E4DA2AECC7033 /* JHSankeyChart.h */,
+				556BCB8878C546E994A713E4 /* JHSankeyChart.m */,
+				FC7D3B31A2F64C8489310E30 /* JHMapChart.h */,
+				C7AA0A9E796A4D4CBF149C92 /* JHMapChart.m */,
 				7DEA76331F09DD720060D893 /* JHColumnItem.h */,
 				7DEA76341F09DD720060D893 /* JHColumnItem.m */,
 				7DEA76361F0A34200060D893 /* JHIndexPath.h */,
@@ -449,6 +504,17 @@
 				E9135FE61D2B810B00ED9F6D /* JHRingChart.m in Sources */,
 				AAA60A8F1CD8A81A0094D6E5 /* JHPieChart.m in Sources */,
 				E92CB03F1E0BA14900861E35 /* JHScatterChart.m in Sources */,
+				B2C35D2695AC4DF7839E5FD5 /* JHHistogramChart.m in Sources */,
+				81B976C3B23A47B490C96DA8 /* JHHeatmapChart.m in Sources */,
+				683659FD37CD40CF86DAB46D /* JHIntervalChart.m in Sources */,
+				BE0AB8196CCB46218FE71B07 /* JHFinancialChart.m in Sources */,
+				7D532535E13F4FDAA099CB34 /* JHWaterfallChart.m in Sources */,
+				46CFB773389B4B4B8540F980 /* JHFunnelChart.m in Sources */,
+				18F359DAF6C84892915F5324 /* JHGaugeChart.m in Sources */,
+				1364FB83422C40D7AA7FA1CE /* JHGanttChart.m in Sources */,
+				7844CFE7A73E436289B234BF /* JHHierarchyChart.m in Sources */,
+				4F1A4B1E86E24DE2A17B9EA7 /* JHSankeyChart.m in Sources */,
+				4B86E23136BC46029FD33392 /* JHMapChart.m in Sources */,
 				AA57D8A91CD9C492003EA0A7 /* JHShowInfoView.m in Sources */,
 				AAA60A911CD8A81A0094D6E5 /* JHPieItemsView.m in Sources */,
 				7DEA76351F09DD720060D893 /* JHColumnItem.m in Sources */,

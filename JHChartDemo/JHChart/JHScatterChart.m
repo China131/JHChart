@@ -7,15 +7,638 @@
 //
 
 #import "JHScatterChart.h"
+#import "JHMarkerPixels.h"
+
+static const NSUInteger JHDenseScatterPointCount = 128;
+static const NSUInteger JHScatterCoverageThreshold = 1024;
+static const CGFloat JHScatterCoverageLimit = 64 * 1024;
+static const CGFloat JHScatterCoverageInsetPixels = 2;
+static const NSUInteger JHScatterRasterThreshold = 2048;
+static const NSUInteger JHScatterSmallMarkerRasterThreshold = 8192;
+static const NSUInteger JHScatterUncachedRasterThreshold = 8192;
+static const NSUInteger JHScatterRasterSampleCount = 2048;
+static const NSUInteger JHScatterSubpixels = 4096;
+static const NSUInteger JHScatterMaxRasterPixels = 2000000;
+static const NSUInteger JHScatterMaxDirectRasterPixels = 6000000;
+static const NSUInteger JHScatterStampBudget = 8 * 1024 * 1024;
+static const NSUInteger JHScatterStampCanvasExtent = 132;
+static const CGFloat JHScatterIntegralMaxRadius = 64;
+enum { JHScatterMaxBands = 4, JHScatterWorkBins = 256 };
+static const CGFloat JHScatterParallelWorkPixels = 4000000;
+
+typedef struct {
+    CGRect bounds;
+    NSUInteger colorIndex;
+} JHScatterDot;
+
+/// 从后往前找出完全被不透明散点覆盖的点，并保留抗锯齿边缘。
+static uint8_t *JHScatterVisibleDots(const JHScatterDot *dots, NSUInteger count, NSArray *colors, CGRect clip, CGFloat scale) {
+    if (count < JHScatterCoverageThreshold || CGRectIsEmpty(clip) || CGRectIsInfinite(clip)) return NULL;
+    CGFloat tile = MAX(2 / scale, ceil(2 * sqrt(clip.size.width * clip.size.height / JHScatterCoverageLimit)) / 2);
+    CGFloat inset = JHScatterCoverageInsetPixels / scale;
+    CGFloat columns = ceil(clip.size.width / tile), rows = ceil(clip.size.height / tile);
+    if (!(columns * rows > 0 && columns * rows <= JHScatterCoverageLimit)) return NULL;
+    NSUInteger stride = (NSUInteger)columns;
+    NSUInteger rowCount = (NSUInteger)rows;
+
+    uint8_t *opaque = calloc(colors.count, sizeof(uint8_t));
+    if (!opaque) return NULL;
+    for (NSUInteger i = 0; i < colors.count; i++) {
+        CGColorRef color = (__bridge CGColorRef)colors[i];
+        opaque[i] = CGColorGetAlpha(color) == 1 && !CGColorGetPattern(color);
+    }
+    CGFloat minDiameter = 2 * inset + tile * M_SQRT2;
+    BOOL canCoverTile = NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (dots[i].bounds.size.width >= minDiameter && opaque[dots[i].colorIndex]) {
+            canCoverTile = YES;
+            break;
+        }
+    }
+    if (!canCoverTile) {
+        free(opaque);
+        return NULL;
+    }
+
+    uint8_t *covered = calloc(stride * rowCount, sizeof(uint8_t));
+    uint8_t *visible = calloc(count, sizeof(uint8_t));
+    if (!covered || !visible) {
+        free(opaque);
+        free(covered);
+        free(visible);
+        return NULL;
+    }
+
+    const CGFloat left = CGRectGetMinX(clip), top = CGRectGetMinY(clip);
+    for (NSUInteger i = count; i > 0;) {
+        JHScatterDot dot = dots[--i];
+        CGRect hit = CGRectIntersection(clip, dot.bounds);
+        if (CGRectIsEmpty(hit)) continue;
+        NSUInteger x0 = (NSUInteger)floor((CGRectGetMinX(hit) - left) / tile);
+        NSUInteger x1 = MIN(stride, (NSUInteger)ceil((CGRectGetMaxX(hit) - left) / tile));
+        NSUInteger y0 = (NSUInteger)floor((CGRectGetMinY(hit) - top) / tile);
+        NSUInteger y1 = MIN(rowCount, (NSUInteger)ceil((CGRectGetMaxY(hit) - top) / tile));
+        for (NSUInteger y = y0; y < y1; y++) {
+            if (memchr(covered + y * stride + x0, 0, x1 - x0)) {
+                visible[i] = 1;
+                break;
+            }
+        }
+        CGFloat radius = dot.bounds.size.width / 2 - inset;
+        if (!visible[i] || !opaque[dot.colorIndex] || radius <= 0) continue;
+
+        CGFloat cx = CGRectGetMidX(dot.bounds) - left, cy = CGRectGetMidY(dot.bounds) - top;
+        for (NSUInteger y = y0; y < y1; y++) {
+            // 两个横边都落在圆内的格子才算完全覆盖。
+            CGFloat dy = MAX(fabs(y * tile - cy), fabs((y + 1) * tile - cy));
+            if (dy >= radius) continue;
+            CGFloat dx = sqrt(radius * radius - dy * dy);
+            NSUInteger first = (NSUInteger)MAX(0, ceil((cx - dx) / tile));
+            NSUInteger end = (NSUInteger)MAX(0, MIN(columns, floor((cx + dx) / tile)));
+            if (end > first) memset(covered + y * stride + first, 1, end - first);
+        }
+    }
+    free(opaque);
+    free(covered);
+    return visible;
+}
+
+typedef struct { NSUInteger width, height; } JHScatterStampSize;
+
+@interface JHScatterStampCache : NSObject
+@property (nonatomic, copy) NSArray *colors;
+@property (nonatomic, strong) id colorSpace;
+@property (nonatomic, strong) NSCache<NSNumber *, NSData *> *images;
+@property (nonatomic, copy) NSData *palette;
+@property (nonatomic) BOOL alphaOnly;
+@property (nonatomic, strong) id stampCanvas;
+@end
+
+@implementation JHScatterStampCache
+/// 将圆点位图限制在固定预算内，允许系统在内存紧张时回收。
+- (instancetype)init {
+    if ((self = [super init])) {
+        _images = [NSCache new];
+        _images.totalCostLimit = JHScatterStampBudget;
+    }
+    return self;
+}
+@end
+
+/// 以物理像素记录圆径和亚像素相位，整数平移复用同一幅圆点。
+static uint64_t JHScatterStampKey(JHScatterDot dot, CGRect area, CGFloat scale, NSInteger *left, NSInteger *bottom) {
+    CGFloat diameterPixels = dot.bounds.size.width * scale;
+    if (!(diameterPixels > 0 && diameterPixels < 128)) return 0;
+    CGFloat x = (CGRectGetMinX(dot.bounds) - CGRectGetMinX(area)) * scale;
+    CGFloat y = (CGRectGetMinY(dot.bounds) - CGRectGetMinY(area)) * scale;
+    int64_t px = llround(x * JHScatterSubpixels);
+    int64_t py = llround(y * JHScatterSubpixels);
+    uint64_t subX = (uint64_t)px & (JHScatterSubpixels - 1);
+    uint64_t subY = (uint64_t)py & (JHScatterSubpixels - 1);
+    uint64_t diameter = llround(diameterPixels * JHScatterSubpixels);
+    *left = (NSInteger)((px - (int64_t)subX) / (int64_t)JHScatterSubpixels) - 1;
+    *bottom = (NSInteger)((py - (int64_t)subY) / (int64_t)JHScatterSubpixels) - 1;
+    return (uint64_t)dot.colorIndex << 44 | diameter << 24 | subX << 12 | subY;
+}
+
+/// 为圆点缓存复用一块小画布，避免每种直径都创建绘图上下文。
+static CGContextRef JHScatterCreateStampCanvas(CGColorSpaceRef rgb, BOOL alphaOnly) {
+    CGBitmapInfo format = alphaOnly ? (CGBitmapInfo)kCGImageAlphaOnly : kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast;
+    return CGBitmapContextCreate(NULL, JHScatterStampCanvasExtent, JHScatterStampCanvasExtent, 8, 0,
+                                 alphaOnly ? NULL : rgb, format);
+}
+
+/// 由 Quartz 生成预乘圆点或覆盖率遮罩，保留原有抗锯齿边缘。
+static NSData *JHScatterMakeStamp(uint64_t key, CGColorRef color, CGContextRef bitmap, BOOL alphaOnly) {
+    CGFloat diameter = ((key >> 24) & 0xfffff) / (CGFloat)JHScatterSubpixels;
+    CGFloat dx = ((key >> 12) & 0xfff) / (CGFloat)JHScatterSubpixels;
+    CGFloat dy = (key & 0xfff) / (CGFloat)JHScatterSubpixels;
+    JHScatterStampSize size = {ceil(diameter + dx) + 2, ceil(diameter + dy) + 2};
+    NSUInteger bytesPerRow = size.width * (alphaOnly ? 1 : 4);
+    NSMutableData *image = [NSMutableData dataWithLength:sizeof(size) + bytesPerRow * size.height];
+    uint8_t *bytes = image.mutableBytes;
+    memcpy(bytes, &size, sizeof(size));
+    CGContextClearRect(bitmap, CGRectMake(0, 0, size.width, size.height));
+    if (alphaOnly) CGContextSetGrayFillColor(bitmap, 0, CGColorGetAlpha(color));
+    else CGContextSetFillColorWithColor(bitmap, color);
+    CGContextFillEllipseInRect(bitmap, CGRectMake(dx + 1, dy + 1, diameter, diameter));
+    NSUInteger canvasStride = CGBitmapContextGetBytesPerRow(bitmap);
+    const uint8_t *source = (const uint8_t *)CGBitmapContextGetData(bitmap) +
+                            (JHScatterStampCanvasExtent - size.height) * canvasStride;
+    uint8_t *target = bytes + sizeof(size);
+    for (NSUInteger row = 0; row < size.height; row++) {
+        memcpy(target + row * bytesPerRow, source + row * canvasStride, bytesPerRow);
+    }
+    return image;
+}
+
+/// 在一行像素上执行预乘色 source-over，按原顺序保留半透明叠加。
+static void JHScatterBlendRow(uint32_t *restrict destination, const uint32_t *restrict source, NSUInteger count) {
+    for (NSUInteger i = 0; i < count; i++) {
+        destination[i] = JHMarkerBlendPixel(source[i], destination[i], ((const uint8_t *)&source[i])[3]);
+    }
+}
+
+/// 高分辨率场景用单通道遮罩复用相同圆点，减少缓存与淘汰开销。
+static void JHScatterBlendMaskRow(uint32_t *restrict destination, const uint8_t *restrict source,
+                                  const uint32_t *palette, NSUInteger count) {
+    for (NSUInteger i = 0; i < count; i++) {
+        uint8_t alpha = source[i];
+        destination[i] = JHMarkerBlendPixel(palette[alpha], destination[i], alpha);
+    }
+}
+
+/// 只有包含足够重复几何形状的数据才值得创建位图缓存。
+static BOOL JHScatterHasRepeatedStamps(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
+                                       CGRect area, CGFloat scale) {
+    NSMutableSet<NSNumber *> *keys = [NSMutableSet setWithCapacity:JHScatterRasterSampleCount];
+    NSUInteger repeat = 0;
+    for (NSUInteger i = 0; i < JHScatterRasterSampleCount; i++) {
+        NSUInteger index = i * count / JHScatterRasterSampleCount;
+        if (visible ? !visible[index] : !CGRectIntersectsRect(area, dots[index].bounds)) continue;
+        NSInteger left, bottom;
+        uint64_t key = JHScatterStampKey(dots[index], area, scale, &left, &bottom);
+        if (!key) continue;
+        NSNumber *entry = @(key);
+        if ([keys containsObject:entry] && ++repeat >= JHScatterRasterSampleCount / 4) return YES;
+        [keys addObject:entry];
+    }
+    return NO;
+}
+
+/// 用单位圆的面积积分计算像素覆盖率，避免为每个边缘像素调用反三角函数。
+enum { JHScatterIntegralIntervals = 8192 };
+static CGFloat JHScatterUnitIntegral[JHScatterIntegralIntervals + 1];
+
+/// 首次绘制连续坐标时才生成积分表。
+static void JHScatterPrepareIntegral(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSUInteger i = 0; i <= JHScatterIntegralIntervals; i++) {
+            CGFloat x = i / (CGFloat)JHScatterIntegralIntervals;
+            JHScatterUnitIntegral[i] = (x * sqrt(1 - x * x) + asin(x)) / 2;
+        }
+    });
+}
+
+/// 将单位圆的积分值换算到实际半径，输入范围为 0 至半径。
+static inline CGFloat JHScatterCirclePrimitive(CGFloat x, CGFloat radius) {
+    CGFloat position = x / radius * JHScatterIntegralIntervals;
+    NSUInteger index = MIN(JHScatterIntegralIntervals - 1, (NSUInteger)position);
+    CGFloat first = JHScatterUnitIntegral[index];
+    CGFloat next = JHScatterUnitIntegral[index + 1];
+    return radius * radius * (first + (next - first) * (position - index));
+}
+
+typedef struct {
+    CGFloat radius, nearY, height, inner, outer, offset, complete;
+} JHCircularStrip;
+
+/// 算出一行里完全覆盖和部分覆盖的横向边界，行坐标按圆心对称折到同一侧。
+static inline JHCircularStrip JHScatterCircularStrip(CGFloat nearY, CGFloat farY, CGFloat radius) {
+    CGFloat inner = sqrt(MAX(0, radius * radius - farY * farY));
+    CGFloat outer = sqrt(MAX(0, radius * radius - nearY * nearY));
+    CGFloat offset = inner * farY - JHScatterCirclePrimitive(inner, radius);
+    CGFloat complete = offset + JHScatterCirclePrimitive(outer, radius) - nearY * outer;
+    return (JHCircularStrip){radius, nearY, farY - nearY, inner, outer, offset, complete};
+}
+
+/// 积分范围从圆心到 x，相邻像素边界的积分之差给出该像素的覆盖面积。
+static inline CGFloat JHScatterStripArea(JHCircularStrip strip, CGFloat x) {
+    CGFloat distance = fabs(x);
+    if (distance <= strip.inner) return x * strip.height;
+    CGFloat area = distance >= strip.outer ? strip.complete :
+        strip.offset + JHScatterCirclePrimitive(distance, strip.radius) - strip.nearY * distance;
+    return copysign(area, x);
+}
+
+/// 圆边缘按实际覆盖率混色，不把整颗圆点近似成不透明或方形标记。
+static void JHScatterBlendDiscEdge(uint32_t *restrict destination, NSInteger first, NSInteger end,
+                                  CGFloat center, JHCircularStrip strip, const JHCircularStrip *other,
+                                  const uint32_t *palette) {
+    if (first >= end) return;
+    CGFloat x = first - center;
+    CGFloat previous = JHScatterStripArea(strip, x);
+    if (other) previous += JHScatterStripArea(*other, x);
+    for (NSInteger i = first; i < end; i++) {
+        x = i + 1 - center;
+        CGFloat next = JHScatterStripArea(strip, x);
+        if (other) next += JHScatterStripArea(*other, x);
+        uint8_t coverage = lrint(MAX(0, MIN(1, next - previous)) * 255);
+        if (coverage) {
+            uint32_t front = palette[coverage];
+            destination[i] = JHMarkerBlendPixel(front, destination[i], ((const uint8_t *)&front)[3]);
+        }
+        previous = next;
+    }
+}
+
+/// 完全覆盖的像素成段混合，只在圆边缘计算抗锯齿覆盖率。
+static void JHScatterBlendDisc(uint32_t *pixels, NSUInteger width, NSInteger bandStart, NSInteger bandEnd, CGPoint center,
+                               CGFloat radius, const uint32_t *palette) {
+    NSInteger firstRow = MAX(bandStart, (NSInteger)floor(center.y - radius));
+    NSInteger lastRow = MIN(bandEnd, (NSInteger)ceil(center.y + radius));
+    uint32_t solid = palette[255];
+    uint8_t alpha = ((const uint8_t *)&solid)[3];
+    for (NSInteger row = firstRow; row < lastRow; row++) {
+        CGFloat low = row - center.y, high = low + 1;
+        BOOL crossesCenter = low < 0 && high > 0;
+        CGFloat nearY = crossesCenter ? 0 : MIN(fabs(low), fabs(high));
+        CGFloat farY = MIN(radius, MAX(fabs(low), fabs(high)));
+        JHCircularStrip strip = JHScatterCircularStrip(nearY, farY, radius);
+        JHCircularStrip remainder;
+        const JHCircularStrip *other = NULL;
+        if (crossesCenter) {
+            remainder = JHScatterCircularStrip(0, MIN(radius, MIN(-low, high)), radius);
+            other = &remainder;
+        }
+        NSInteger first = MAX(0, (NSInteger)floor(center.x - strip.outer));
+        NSInteger last = MIN((NSInteger)width, (NSInteger)ceil(center.x + strip.outer));
+        if (last <= first) continue;
+        NSInteger left = MIN(last, MAX(first, (NSInteger)ceil(center.x - strip.inner)));
+        NSInteger right = MIN(last, MAX(left, (NSInteger)floor(center.x + strip.inner)));
+        uint32_t *destination = pixels + row * width;
+        JHScatterBlendDiscEdge(destination, first, left, center.x, strip, other, palette);
+        if (alpha == 255) {
+            for (NSInteger i = left; i < right; i++) destination[i] = solid;
+        } else {
+            for (NSInteger i = left; i < right; i++) destination[i] = JHMarkerBlendPixel(solid, destination[i], alpha);
+        }
+        JHScatterBlendDiscEdge(destination, right, last, center.x, strip, other, palette);
+    }
+}
+
+typedef struct {
+    NSUInteger count;
+    NSUInteger edges[JHScatterMaxBands + 1];
+} JHScatterBands;
+
+/// 局部密集时按估算的混合工作量划分像素行，避免中间行承担大部分绘制。
+static void JHScatterBalanceBands(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
+                                  CGRect area, CGFloat scale, JHScatterBands *bands) {
+    NSUInteger first = bands->edges[0], last = bands->edges[bands->count];
+    NSUInteger rows = last - first;
+    NSUInteger step = (rows + JHScatterWorkBins - 1) / JHScatterWorkBins;
+    NSUInteger bins = (rows + step - 1) / step;
+    CGFloat work[JHScatterWorkBins + 1] = {0};
+    for (NSUInteger i = 0; i < count; i++) {
+        CGRect bounds = dots[i].bounds;
+        if (visible ? !visible[i] : !CGRectIntersectsRect(area, bounds)) continue;
+        CGFloat low = floor((CGRectGetMinY(bounds) - area.origin.y) * scale);
+        CGFloat high = ceil((CGRectGetMaxY(bounds) - area.origin.y) * scale);
+        NSUInteger start = (NSUInteger)MAX(first, low) - first;
+        NSUInteger end = (NSUInteger)MIN(last, high) - first;
+        CGFloat diameter = bounds.size.width * scale;
+        // 一颗圆点对所在行的工作量与它的像素直径成正比。
+        work[start / step] += diameter;
+        work[(end + step - 1) / step] -= diameter;
+    }
+    CGFloat rowWork = 0, total = 0;
+    for (NSUInteger i = 0; i < bins; i++) {
+        rowWork += work[i];
+        total += rowWork * MIN(step, rows - i * step);
+        work[i] = total;
+    }
+    NSUInteger bin = 0;
+    for (NSUInteger i = 1; i < bands->count; i++) {
+        CGFloat target = total * i / bands->count;
+        while (bin + 1 < bins && work[bin] < target) bin++;
+        CGFloat previous = bin ? work[bin - 1] : 0;
+        CGFloat mass = work[bin] - previous;
+        CGFloat offset = mass > 0 ? (target - previous) / mass * MIN(step, rows - bin * step) : 0;
+        NSUInteger split = first + bin * step + (NSUInteger)round(MAX(0, offset));
+        bands->edges[i] = MIN(last - (bands->count - i), MAX(bands->edges[i - 1] + 1, split));
+    }
+}
+
+/// 只把较重的绘制分段，集中分布的点按实际占据的行分配。
+static JHScatterBands JHScatterChooseBands(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
+                                           CGRect area, CGFloat scale, NSUInteger height) {
+    JHScatterBands serial = {1, {0, height}};
+    NSUInteger workers = MIN(JHScatterMaxBands, NSProcessInfo.processInfo.activeProcessorCount);
+    if (workers < 2) return serial;
+    // 先排除小半径场景，避免为明显较轻的绘制多扫描一遍数据。
+    NSUInteger samples = MIN(64, count);
+    CGFloat sampledPixels = 0;
+    for (NSUInteger i = 0; i < samples; i++) {
+        CGFloat diameter = dots[i * count / samples].bounds.size.width * scale;
+        sampledPixels += diameter * diameter;
+    }
+    if (sampledPixels * count < JHScatterParallelWorkPixels * samples / 2) return serial;
+    CGFloat top = CGRectGetMaxY(area), bottom = CGRectGetMinY(area);
+    CGFloat estimatedPixels = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        CGRect bounds = dots[i].bounds;
+        if (visible ? !visible[i] : !CGRectIntersectsRect(area, bounds)) continue;
+        CGFloat diameter = bounds.size.width * scale;
+        // Quartz 的回退圆点与积分圆点需要在同一线程按顺序混合。
+        if (diameter > 2 * JHScatterIntegralMaxRadius) return serial;
+        estimatedPixels += diameter * diameter;
+        top = MIN(top, CGRectGetMinY(bounds));
+        bottom = MAX(bottom, CGRectGetMaxY(bounds));
+    }
+    if (estimatedPixels < JHScatterParallelWorkPixels) return serial;
+    NSUInteger first = (NSUInteger)MAX(0, floor((top - area.origin.y) * scale));
+    NSUInteger last = (NSUInteger)MIN(height, ceil((bottom - area.origin.y) * scale));
+    if (last <= first || last - first < workers) return serial;
+    JHScatterBands bands = {.count = workers};
+    NSUInteger rows = last - first;
+    for (NSUInteger i = 0; i <= workers; i++) bands.edges[i] = first + rows * i / workers;
+    if (rows * 3 < height * 2) JHScatterBalanceBands(dots, count, visible, area, scale, &bands);
+    return bands;
+}
+
+/// 每段只写自己的像素行，并按原顺序绘制与该段相交的圆点。
+static void JHScatterDrawDiscBand(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
+                                 uint32_t *pixels, const uint32_t *palette, CGRect area, CGFloat scale,
+                                 NSUInteger width, NSInteger first, NSInteger last,
+                                 CGContextRef bitmap, NSArray *colors) {
+    CGRect clip = CGRectMake(area.origin.x, area.origin.y + first / scale, area.size.width, (last - first) / scale);
+    for (NSUInteger i = 0; i < count; i++) {
+        JHScatterDot dot = dots[i];
+        if (visible && !visible[i]) continue;
+        if ((!visible || !bitmap) && !CGRectIntersectsRect(clip, dot.bounds)) continue;
+        const uint32_t *color = palette + dot.colorIndex * 256;
+        if (((const uint8_t *)&color[255])[3] == 0) continue;
+        CGFloat radius = dot.bounds.size.width * scale / 2;
+        if (radius > JHScatterIntegralMaxRadius) {
+            if (bitmap) {
+                CGContextSetFillColorWithColor(bitmap, (__bridge CGColorRef)colors[dot.colorIndex]);
+                CGContextFillEllipseInRect(bitmap, dot.bounds);
+            }
+        } else if (radius > 0) {
+            CGPoint center = CGPointMake((CGRectGetMidX(dot.bounds) - area.origin.x) * scale,
+                                         (CGRectGetMidY(dot.bounds) - area.origin.y) * scale);
+            JHScatterBlendDisc(pixels, width, first, last, center, radius, color);
+        }
+    }
+}
+
+/// 连续坐标也能在同一画布按原数据顺序绘制，不需要为每个圆分配遮罩。
+static CGImageRef JHScatterCreateDiscImage(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
+                                          NSArray *colors, CGColorSpaceRef rgb, CGRect area, CGFloat scale,
+                                          NSUInteger width, NSUInteger height) {
+    JHScatterPrepareIntegral();
+    NSData *palette = JHMarkerPalette(colors, rgb, YES);
+    if (!palette) return NULL;
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4, rgb,
+                                                 kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    if (!bitmap) return NULL;
+    CGContextTranslateCTM(bitmap, 0, height);
+    CGContextScaleCTM(bitmap, scale, -scale);
+    CGContextTranslateCTM(bitmap, -area.origin.x, -area.origin.y);
+    uint32_t *pixels = CGBitmapContextGetData(bitmap);
+    const uint32_t *entries = palette.bytes;
+    JHScatterBands bands = JHScatterChooseBands(dots, count, visible, area, scale, height);
+    if (bands.count == 1) {
+        JHScatterDrawDiscBand(dots, count, visible, pixels, entries, area, scale, width,
+                              bands.edges[0], bands.edges[1], bitmap, colors);
+    } else {
+        dispatch_apply(bands.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t index) {
+            JHScatterDrawDiscBand(dots, count, visible, pixels, entries, area, scale, width,
+                                  bands.edges[index], bands.edges[index + 1], NULL, nil);
+        });
+    }
+    CGImageRef image = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    return image;
+}
+
+/// 窄视口在遮挡剔除后仍有足够多的点时，才为连续坐标创建位图。
+static BOOL JHScatterHasDenseVisibleDots(const uint8_t *visible, NSUInteger count) {
+    if (count < JHScatterUncachedRasterThreshold) return NO;
+    if (!visible) return YES;
+    NSUInteger remaining = JHScatterUncachedRasterThreshold;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (visible[i] && --remaining == 0) return YES;
+    }
+    return NO;
+}
+
+/// 将圆点混合到对齐设备像素的画布，重复位置仍可复用原遮罩。
+static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
+                                            JHScatterStampCache *cache, CGRect clip, CGAffineTransform transform,
+                                            CGColorSpaceRef rgb, BOOL forContents, CGRect *drawnArea) {
+    CGFloat scale = fabs(transform.a);
+    if (count < JHScatterRasterThreshold || !cache || scale < 1 || fabs(transform.d) != scale ||
+        transform.b || transform.c || CGRectIsEmpty(clip) || CGRectIsInfinite(clip)) return NULL;
+    if (!rgb || CGColorSpaceGetModel(rgb) != kCGColorSpaceModelRGB) return NULL;
+
+    CGFloat phaseX = copysign(1, transform.a) * transform.tx;
+    CGFloat phaseY = copysign(1, transform.d) * transform.ty;
+    CGFloat minX = floor(CGRectGetMinX(clip) * scale + phaseX);
+    CGFloat minY = floor(CGRectGetMinY(clip) * scale + phaseY);
+    CGFloat widthPixels = ceil(CGRectGetMaxX(clip) * scale + phaseX) - minX;
+    CGFloat heightPixels = ceil(CGRectGetMaxY(clip) * scale + phaseY) - minY;
+    CGFloat pixelCount = widthPixels * heightPixels;
+    NSUInteger limit = forContents ? JHScatterMaxDirectRasterPixels : JHScatterMaxRasterPixels;
+    if (!(pixelCount > 0 && pixelCount <= limit)) return NULL;
+    NSUInteger width = (NSUInteger)widthPixels, height = (NSUInteger)heightPixels;
+    CGRect area = CGRectMake((minX - phaseX) / scale, (minY - phaseY) / scale, width / scale, height / scale);
+    BOOL largeCanvas = pixelCount > JHScatterMaxRasterPixels;
+    BOOL repeated = !largeCanvas && JHScatterHasRepeatedStamps(dots, count, visible, area, scale);
+    if (!repeated) {
+        if (!forContents || (!largeCanvas && !JHScatterHasDenseVisibleDots(visible, count)) ||
+            !JHMarkerColorsSupportRaster(cache.colors)) return NULL;
+        CGImageRef image = JHScatterCreateDiscImage(dots, count, visible, cache.colors, rgb, area, scale, width, height);
+        if (image) *drawnArea = area;
+        return image;
+    }
+    BOOL alphaOnly = scale > 2;
+    if (!cache.colorSpace || !CFEqual((__bridge CFTypeRef)cache.colorSpace, rgb) || cache.alphaOnly != alphaOnly) {
+        [cache.images removeAllObjects];
+        cache.colorSpace = (__bridge id)rgb;
+        cache.alphaOnly = alphaOnly;
+        cache.palette = alphaOnly ? JHMarkerPalette(cache.colors, rgb, NO) : nil;
+        cache.stampCanvas = CFBridgingRelease(JHScatterCreateStampCanvas(rgb, alphaOnly));
+    }
+    if (!cache.stampCanvas || (alphaOnly && !cache.palette)) return NULL;
+    const uint32_t *palette = cache.palette.bytes;
+    CGContextRef stampCanvas = (__bridge CGContextRef)cache.stampCanvas;
+
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4, rgb,
+                                                 kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    if (!bitmap) return NULL;
+    if (forContents) CGContextTranslateCTM(bitmap, 0, height);
+    CGContextScaleCTM(bitmap, scale, forContents ? -scale : scale);
+    CGContextTranslateCTM(bitmap, -area.origin.x, -area.origin.y);
+    uint32_t *pixels = CGBitmapContextGetData(bitmap);
+    for (NSUInteger i = 0; i < count; i++) {
+        JHScatterDot dot = dots[i];
+        if (visible ? !visible[i] : !CGRectIntersectsRect(clip, dot.bounds)) continue;
+        NSInteger left, bottom;
+        uint64_t key = JHScatterStampKey(dot, area, scale, &left, &bottom);
+        CGColorRef color = (__bridge CGColorRef)cache.colors[dot.colorIndex];
+        NSNumber *cacheKey = key ? @(key) : nil;
+        NSData *stamp = cacheKey ? [cache.images objectForKey:cacheKey] : nil;
+        if (!stamp && cacheKey) {
+            @autoreleasepool {
+                stamp = JHScatterMakeStamp(key, color, stampCanvas, alphaOnly);
+                if (stamp) [cache.images setObject:stamp forKey:cacheKey cost:stamp.length];
+            }
+        }
+        if (!stamp) {
+            CGContextSetFillColorWithColor(bitmap, color);
+            CGContextFillEllipseInRect(bitmap, dot.bounds);
+            continue;
+        }
+        const JHScatterStampSize *size = stamp.bytes;
+        NSInteger top = forContents ? bottom : (NSInteger)height - bottom - (NSInteger)size->height;
+        NSInteger startX = MAX(0, left), startY = MAX(0, top);
+        NSInteger endX = MIN((NSInteger)width, left + (NSInteger)size->width);
+        NSInteger endY = MIN((NSInteger)height, top + (NSInteger)size->height);
+        if (endX <= startX) continue;
+        for (NSInteger y = startY; y < endY; y++) {
+            NSInteger row = forContents ? (NSInteger)size->height - 1 - (y - top) : y - top;
+            NSUInteger offset = row * size->width + startX - left;
+            uint32_t *destination = pixels + y * width + startX;
+            if (alphaOnly) {
+                JHScatterBlendMaskRow(destination, (const uint8_t *)(size + 1) + offset, palette + dot.colorIndex * 256,
+                                      endX - startX);
+            } else {
+                JHScatterBlendRow(destination, (const uint32_t *)(size + 1) + offset, endX - startX);
+            }
+        }
+    }
+    CGImageRef image = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    *drawnArea = area;
+    return image;
+}
+
+@interface JHScatterPointsLayer : CALayer
+@property (nonatomic, strong) NSData *dots;
+@property (nonatomic, copy) NSArray *colors;
+@property (nonatomic) CGFloat maxRadius;
+@property (nonatomic, strong) JHScatterStampCache *stampCache;
+@property (nonatomic) BOOL triedRasterForDisplay;
+@end
+
+@implementation JHScatterPointsLayer
+
+/// 正常显示时直接提交已合成的位图，避免再复制到另一幅画布。
+- (void)display {
+    CGFloat scale = self.contentsScale;
+    CGRect area = self.bounds;
+    if (_stampCache && CGPointEqualToPoint(area.origin, CGPointZero) &&
+        floor(area.size.width * scale) == area.size.width * scale &&
+        floor(area.size.height * scale) == area.size.height * scale) {
+        CGColorSpaceRef rgb = _stampCache.colorSpace ?
+            CGColorSpaceRetain((__bridge CGColorSpaceRef)_stampCache.colorSpace) : CGColorSpaceCreateDeviceRGB();
+        const JHScatterDot *dots = _dots.bytes;
+        NSUInteger count = _dots.length / sizeof(JHScatterDot);
+        uint8_t *visible = _maxRadius >= 4 ? JHScatterVisibleDots(dots, count, _colors, area, scale) : NULL;
+        CGImageRef image = JHScatterRenderCachedDots(dots, count, visible, _stampCache, area,
+                                                    CGAffineTransformMakeScale(scale, scale), rgb, YES, &area);
+        free(visible);
+        CGColorSpaceRelease(rgb);
+        if (image) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            self.contents = (__bridge id)image;
+            [CATransaction commit];
+            CGImageRelease(image);
+            return;
+        }
+        _triedRasterForDisplay = YES;
+    }
+    [super display];
+    _triedRasterForDisplay = NO;
+}
+
+/// 在同一画布按数据顺序绘点，保留重叠时的覆盖次序及透明度。
+- (void)drawInContext:(CGContextRef)context {
+    const JHScatterDot *dots = _dots.bytes;
+    NSUInteger count = _dots.length / sizeof(JHScatterDot);
+    NSUInteger currentColor = NSNotFound;
+    CGRect clip = CGContextGetClipBoundingBox(context);
+    CGAffineTransform transform = CGContextGetCTM(context);
+    CGFloat scale = MIN(fabs(transform.a), fabs(transform.d));
+    BOOL axisAligned = transform.b == 0 && transform.c == 0;
+    uint8_t *visible = axisAligned && scale >= 1 && _maxRadius >= 4 ?
+        JHScatterVisibleDots(dots, count, _colors, clip, scale) : NULL;
+    if (_stampCache && !_triedRasterForDisplay && CGBitmapContextGetBitsPerComponent(context) == 8) {
+        CGRect area = CGRectZero;
+        CGImageRef image = JHScatterRenderCachedDots(dots, count, visible, _stampCache, clip, transform,
+                                                    CGBitmapContextGetColorSpace(context), NO, &area);
+        if (image) {
+            CGContextSaveGState(context);
+            CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+            CGContextDrawImage(context, area, image);
+            CGContextRestoreGState(context);
+            CGImageRelease(image);
+            free(visible);
+            return;
+        }
+    }
+    for (NSUInteger i = 0; i < count; i++) {
+        JHScatterDot dot = dots[i];
+        if (visible ? !visible[i] : !CGRectIntersectsRect(clip, dot.bounds)) continue;
+        if (dot.colorIndex != currentColor) {
+            currentColor = dot.colorIndex;
+            CGContextSetFillColorWithColor(context, (__bridge CGColorRef)_colors[currentColor]);
+        }
+        CGContextFillEllipseInRect(context, dot.bounds);
+    }
+    free(visible);
+}
+@end
 
 @interface JHScatterChart ()
 @property (nonatomic) CGFloat minX;
 @property (nonatomic) CGFloat maxX;
+@property (nonatomic) CGFloat minY;
 @property (nonatomic) CGFloat maxY;
 @property (nonatomic) CGFloat plotWidth;
 @property (nonatomic) CGFloat plotHeight;
+@property (nonatomic) CGFloat bubbleInset;
+@property (nonatomic) double maxBubbleSize;
 @property (nonatomic, copy) NSArray *displayTicks;
 @property (nonatomic, strong) CALayer *pointsLayer;
+@property (nonatomic) CGRect renderedBounds;
+@property (nonatomic) BOOL hasRendered;
+@property (nonatomic, copy) NSArray *renderedInputs;
+@property (nonatomic, strong) JHScatterStampCache *stampCache;
 @end
 
 @implementation JHScatterChart
@@ -51,6 +674,11 @@
         _minX = MIN(_minX, x);
         _maxX = MAX(_maxX, x);
     }
+    if (_bubbleSizeArray) {
+        [self updateBubbleScale];
+        return;
+    }
+    _minY = _bubbleInset = 0;
     CGFloat maximum = 0;
     for (NSValue *value in _valueDataArray) {
         CGFloat y = value.CGPointValue.y;
@@ -59,24 +687,85 @@
     _maxY = maximum > 0 && maximum < 1 ? maximum : MAX(5, ceil(maximum / 5) * 5);
 }
 
+/// 使用与数据相同的下标取气泡面积，缺失或非法值不参与坐标范围计算。
+- (double)bubbleSizeAtIndex:(NSUInteger)index {
+    NSNumber *size = index < _bubbleSizeArray.count ? _bubbleSizeArray[index] : nil;
+    double value = [size isKindOfClass:NSNumber.class] ? size.doubleValue : 0;
+    return isfinite(value) && value > 0 ? value : 0;
+}
+
+/// 气泡支持正负坐标，没有显式 X 刻度时由有效数据定标，为最大的圆预留边缘空间。
+- (void)updateBubbleScale {
+    _minY = 0;
+    _maxY = 0;
+    _maxBubbleSize = 0;
+    _bubbleInset = MIN(isfinite(_maxRadius) ? MAX(0, _maxRadius) : 0, MIN(_plotWidth, _plotHeight) / 3);
+    CGFloat minimumX = INFINITY, maximumX = -INFINITY;
+    NSUInteger count = MIN(_valueDataArray.count, _bubbleSizeArray.count);
+    for (NSUInteger i = 0; i < count; i++) {
+        CGPoint point = [_valueDataArray[i] CGPointValue];
+        double size = [self bubbleSizeAtIndex:i];
+        if (!size || !isfinite(point.x) || !isfinite(point.y)) continue;
+        minimumX = MIN(minimumX, point.x);
+        maximumX = MAX(maximumX, point.x);
+        _minY = MIN(_minY, point.y);
+        _maxY = MAX(_maxY, point.y);
+        _maxBubbleSize = MAX(_maxBubbleSize, size);
+    }
+    if (_minY == _maxY) _maxY = 1;
+    if (!_displayTicks.count && _maxBubbleSize > 0) {
+        _minX = minimumX;
+        _maxX = maximumX;
+        NSMutableArray *ticks = [NSMutableArray array];
+        NSUInteger tickCount = minimumX < maximumX ? 5 : 1;
+        for (NSUInteger i = 0; i < tickCount; i++) {
+            CGFloat fraction = i / 4.0;
+            [ticks addObject:@(minimumX * (1 - fraction) + maximumX * fraction)];
+        }
+        _displayTicks = ticks;
+    }
+}
+
+/// 在有限范围内插值，异号极值的距离大于浮点上限时先缩放再作差。
+static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum) {
+    CGFloat width = maximum - minimum;
+    if (isfinite(width)) return (value - minimum) / width;
+    return (value / 2 - minimum / 2) / (maximum / 2 - minimum / 2);
+}
+
 /// 单个 X 刻度落在原点；有范围时保留区间比例。
 - (CGFloat)xForValue:(double)value {
-    if (_maxX <= _minX) return self.chartOrigin.x;
-    return self.chartOrigin.x + (value - _minX) / (_maxX - _minX) * _plotWidth;
+    CGFloat span = _plotWidth - _bubbleInset * 2;
+    if (_maxX <= _minX) return self.chartOrigin.x + (_bubbleSizeArray ? _plotWidth / 2 : 0);
+    return self.chartOrigin.x + _bubbleInset + JHScatterFraction(value, _minX, _maxX) * span;
+}
+
+/// 气泡及其刻度沿可用高度共享同一归一化坐标。
+- (CGFloat)yForFraction:(CGFloat)fraction {
+    return self.chartOrigin.y - _bubbleInset - (_plotHeight - _bubbleInset * 2) * fraction;
 }
 
 /// 由 Y 值所属的区间选择颜色，缺少配置时使用默认蓝色。
 - (UIColor *)colorForValue:(CGFloat)value {
-    if (!_levelEnable) return UIColor.blueColor;
+    NSUInteger index = [self levelIndexForValue:value];
+    return index < _levelColorArray.count ? _levelColorArray[index] : UIColor.blueColor;
+}
+
+/// 返回等级的原始索引，未启用时使用默认颜色。
+- (NSUInteger)levelIndexForValue:(CGFloat)value {
+    if (!_levelEnable) return NSNotFound;
     NSUInteger index = 0;
     while (index < _levelValueArray.count && value > [_levelValueArray[index] doubleValue]) index++;
-    return index < _levelColorArray.count ? _levelColorArray[index] : UIColor.blueColor;
+    return index;
 }
 
 /// 仅移除散点图自己的图层。
 - (void)clear {
+    _hasRendered = NO;
+    _renderedInputs = nil;
     [_pointsLayer removeFromSuperlayer];
     _pointsLayer = nil;
+    _stampCache = nil;
 }
 
 /// 绘制共享坐标范围的轴和刻度，小数值使用有效数字。
@@ -91,48 +780,142 @@
 
     for (NSUInteger i = 0; i <= 6; i++) {
         CGFloat fraction = i / 6.0;
-        CGPoint point = CGPointMake(origin.x, origin.y - _plotHeight * fraction);
+        CGPoint point = CGPointMake(origin.x, [self yForFraction:fraction]);
         [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x - 3, point.y)
                  andIsDottedLine:NO andColor:self.xAndYLineColor];
-        NSString *text = [NSString stringWithFormat:(_maxY < 1 ? @"%.3g" : @"%.1f"), _maxY * fraction];
+        CGFloat value = _minY * (1 - fraction) + _maxY * fraction;
+        NSString *format = _bubbleSizeArray || _maxY < 1 ? @"%.3g" : @"%.1f";
+        NSString *text = [NSString stringWithFormat:format, value];
         CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];
         [self drawText:text andContext:context atPoint:CGPointMake(point.x - size.width - 3, point.y - size.height / 2)
              WithColor:self.xAndYLineColor andFontSize:self.yDescTextFontSize];
     }
 
-    for (id tick in _displayTicks) {
-        CGPoint point = CGPointMake([self xForValue:[tick doubleValue]], origin.y);
-        [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x, point.y - 3)
-                 andIsDottedLine:NO andColor:self.xAndYLineColor];
-        NSString *text = [tick description];
-        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:text];
-        [self drawText:text andContext:context atPoint:CGPointMake(point.x - size.width / 2, point.y + 5)
-             WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
-    }
+    NSArray *ticks = _displayTicks;
+    [self drawHorizontalTicks:ticks origin:origin width:_plotWidth labelOffset:5 position:^CGFloat(NSUInteger index) {
+        return [self xForValue:[ticks[index] doubleValue]];
+    } context:context];
 }
 
 /// 替换上一轮的散点，半径按当前 Y 轴的最大值确定。
 - (void)showAnimation {
-    [self clear];
+    [self renderPoints];
+}
+
+/// 按当前尺寸更新坐标、刻度和散点图层。
+- (void)renderPoints {
+    NSArray *inputs = [self pointRenderingInputs];
+    CGPoint axisOrigin = CGPointMake(self.contentInsets.left, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
+    if (_hasRendered && CGPointEqualToPoint(self.chartOrigin, axisOrigin) && [_renderedInputs isEqualToArray:inputs]) return;
+
+    [_pointsLayer removeFromSuperlayer];
+    _pointsLayer = nil;
+    _hasRendered = YES;
+    _renderedInputs = inputs;
+    _renderedBounds = self.bounds;
     [self updateScale];
     [self setNeedsDisplay];
+    if (_displayTicks.count && _valueDataArray.count >= JHDenseScatterPointCount && !CGRectIsEmpty(self.bounds)) {
+        [self drawDensePoints];
+        return;
+    }
+    _stampCache = nil;
     if (!_displayTicks.count) return;
 
-    for (NSValue *value in _valueDataArray) {
-        CGPoint point = value.CGPointValue;
-        if (point.y <= 0 || !isfinite(point.x) || !isfinite(point.y)) continue;
+    for (NSUInteger i = 0; i < _valueDataArray.count; i++) {
+        CGPoint point = [_valueDataArray[i] CGPointValue];
+        CGRect dotBounds = [self dotBoundsForPoint:point index:i];
+        if (CGRectIsNull(dotBounds)) continue;
         if (!_pointsLayer) {
             _pointsLayer = [CALayer layer];
             [self.layer addSublayer:_pointsLayer];
         }
-        CGFloat fraction = point.y / _maxY;
-        CGPoint center = CGPointMake([self xForValue:point.x], self.chartOrigin.y - fraction * _plotHeight);
-        CGFloat radius = fraction * MAX(0, _maxRadius);
         CAShapeLayer *dot = [CAShapeLayer layer];
-        dot.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(center.x - radius, center.y - radius,
-                                                                     2 * radius, 2 * radius)].CGPath;
+        dot.path = [UIBezierPath bezierPathWithOvalInRect:dotBounds].CGPath;
         dot.fillColor = [self colorForValue:point.y].CGColor;
         [_pointsLayer addSublayer:dot];
     }
+}
+
+/// 保存数据、坐标及颜色快照，重复提交时保留已画好的散点画布和刻度。
+- (NSArray *)pointRenderingInputs {
+    return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
+             @(self.contentScaleFactor), @(_maxRadius), @(_levelEnable),
+             @[@(self.xDescTextFontSize), @(self.yDescTextFontSize), self.xAndYLineColor ?: NSNull.null],
+             [_valueDataArray copy] ?: @[], _xLineDataArray ? [[NSArray alloc] initWithArray:_xLineDataArray copyItems:YES] : @[],
+             _levelValueArray ? [[NSArray alloc] initWithArray:_levelValueArray copyItems:YES] : @[],
+             [_levelColorArray copy] ?: @[], _bubbleSizeArray ?: NSNull.null, self.traitCollection];
+}
+
+/// 散点画布和刻度随 Auto Layout 尺寸变化同步更新。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_hasRendered && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderPoints];
+}
+
+/// 两种点数下的实现共用同一坐标变换和半径计算。
+- (CGRect)dotBoundsForPoint:(CGPoint)point index:(NSUInteger)index {
+    if (!isfinite(point.x) || !isfinite(point.y)) return CGRectNull;
+    CGFloat fraction = JHScatterFraction(point.y, _minY, _maxY);
+    CGFloat radius;
+    if (_bubbleSizeArray) {
+        double size = [self bubbleSizeAtIndex:index];
+        if (!size) return CGRectNull;
+        radius = sqrt(size / _maxBubbleSize) * _bubbleInset;
+    } else {
+        if (point.y <= 0) return CGRectNull;
+        radius = fraction * MAX(0, _maxRadius);
+    }
+    CGPoint center = CGPointMake([self xForValue:point.x], [self yForFraction:fraction]);
+    if (!isfinite(center.x) || !isfinite(center.y) || !isfinite(radius)) return CGRectNull;
+    return CGRectMake(center.x - radius, center.y - radius, 2 * radius, 2 * radius);
+}
+
+/// 密集散点只创建一个图层并紧凑存储坐标。
+- (void)drawDensePoints {
+    NSMutableArray *colors = [NSMutableArray array];
+    if (_levelEnable) {
+        for (UIColor *color in _levelColorArray) [colors addObject:(__bridge id)color.CGColor];
+    }
+    NSUInteger defaultIndex = colors.count;
+    [colors addObject:(__bridge id)UIColor.blueColor.CGColor];
+    NSMutableData *dots = [NSMutableData dataWithCapacity:_valueDataArray.count * sizeof(JHScatterDot)];
+    for (NSUInteger i = 0; i < _valueDataArray.count; i++) {
+        CGPoint point = [_valueDataArray[i] CGPointValue];
+        CGRect bounds = [self dotBoundsForPoint:point index:i];
+        if (CGRectIsNull(bounds)) continue;
+        JHScatterDot dot = {bounds, MIN(defaultIndex, [self levelIndexForValue:point.y])};
+        [dots appendBytes:&dot length:sizeof(dot)];
+    }
+    if (!dots.length) {
+        _stampCache = nil;
+        return;
+    }
+    BOOL translucent = NO, usesPattern = NO;
+    for (id entry in colors) {
+        CGColorRef color = (__bridge CGColorRef)entry;
+        CGFloat alpha = CGColorGetAlpha(color);
+        translucent |= alpha > 0 && alpha < 1;
+        usesPattern |= CGColorGetPattern(color) != NULL;
+    }
+    NSUInteger rasterThreshold = _maxRadius < 4 ? JHScatterSmallMarkerRasterThreshold : JHScatterRasterThreshold;
+    if (dots.length / sizeof(JHScatterDot) >= rasterThreshold && translucent && !usesPattern && colors.count <= 128) {
+        if (![_stampCache.colors isEqualToArray:colors]) {
+            _stampCache = [JHScatterStampCache new];
+            _stampCache.colors = colors;
+        }
+    } else {
+        _stampCache = nil;
+    }
+    JHScatterPointsLayer *layer = [JHScatterPointsLayer layer];
+    layer.frame = self.bounds;
+    layer.contentsScale = self.contentScaleFactor;
+    layer.colors = colors;
+    layer.dots = dots;
+    layer.maxRadius = _maxRadius;
+    layer.stampCache = _stampCache;
+    _pointsLayer = layer;
+    [self.layer addSublayer:layer];
+    [layer setNeedsDisplay];
 }
 @end

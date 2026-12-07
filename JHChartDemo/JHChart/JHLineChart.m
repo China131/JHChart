@@ -7,19 +7,264 @@
 //
 
 #import "JHLineChart.h"
+#import "JHMarkerPixels.h"
 #define kXandYSpaceForSuperView 20.0
+static const NSUInteger JHDenseLineMarkerCount = 64;
+static const NSUInteger JHLineMarkerCanvasThreshold = 512;
+static const NSUInteger JHLineMarkerRasterThreshold = 2048;
+static const CGFloat JHLineMarkerMaxTilePixels = 2000000;
+static const CGFloat JHLineMarkerMaxTotalPixels = 6000000;
+static const CGFloat JHLineMarkerRadius = 2.5;
+static const NSUInteger JHLineMarkerPhases = 64;
+static const CGFloat JHMinimumAnnotationSpacing = 6;
+static const CGFloat JHMinimumTickSpacing = 2;
+
+/// 陡而窄的曲线段用折线近似，横向误差小于半个物理像素，保留原始端点。
+static void JHLineAppendSegment(UIBezierPath *path, CGPoint start, CGPoint end, BOOL curved, CGFloat scale) {
+    CGFloat dx = end.x - start.x;
+    CGFloat width = fabs(dx) * scale;
+    if (!curved || !(width >= 2)) {
+        [path addLineToPoint:end];
+        return;
+    }
+    CGFloat dy = end.y - start.y;
+    if (width <= 5.8 && fabs(dy) > 4 * fabs(dx)) {
+        if (width >= 3.4) {
+            // 三次曲线在 t = 1/4、1/2、3/4 时的归一化坐标。
+            [path addLineToPoint:CGPointMake(start.x + dx * 0.296875, start.y + dy * 0.15625)];
+            [path addLineToPoint:CGPointMake(start.x + dx * 0.5, start.y + dy * 0.5)];
+            [path addLineToPoint:CGPointMake(start.x + dx * 0.703125, start.y + dy * 0.84375)];
+        }
+        [path addLineToPoint:end];
+        return;
+    }
+    CGFloat midpoint = (start.x + end.x) / 2;
+    [path addCurveToPoint:end controlPoint1:CGPointMake(midpoint, start.y) controlPoint2:CGPointMake(midpoint, end.y)];
+}
+
+/// 允许数据源用 NSNull 表示缺测，沿用数字和数字字符串的转换。
+static double JHLineSampleValue(id sample) {
+    return sample == NSNull.null ? NAN : [sample doubleValue];
+}
+
+typedef struct {
+    double positiveBase, negativeBase, top, amount;
+} JHLineStackedValue;
+
+typedef struct {
+    CGFloat positiveY, negativeY;
+    double amount;
+} JHLineStackedBase;
+
+/// 在符号变化的区间内按数值比例定位过零点，并用本侧基底收拢面积。
+static CGPoint JHLineStackedCrossing(const CGPoint *points, const JHLineStackedBase *bases,
+                                    NSUInteger left, BOOL negative) {
+    NSUInteger right = left + 1;
+    double first = fabs(bases[left].amount), second = fabs(bases[right].amount);
+    double scale = MAX(first, second);
+    double t = (first / scale) / (first / scale + second / scale);
+    CGFloat firstY = negative ? bases[left].negativeY : bases[left].positiveY;
+    CGFloat secondY = negative ? bases[right].negativeY : bases[right].positiveY;
+    return CGPointMake(points[left].x + (points[right].x - points[left].x) * t, firstY + (secondY - firstY) * t);
+}
+
+/// 根据原始点坐标计算标记圆的外接矩形。
+static CGRect JHLineMarkerRect(CGPoint center) {
+    return CGRectMake(center.x - JHLineMarkerRadius, center.y - JHLineMarkerRadius,
+                      JHLineMarkerRadius * 2, JHLineMarkerRadius * 2);
+}
+
+/// 点列以连续的 CGPoint 存储，描边、标记和说明读取同一份坐标。
+static NSUInteger JHLinePointCount(NSData *points) {
+    return points.length / sizeof(CGPoint);
+}
+
+/// 预先转换刻度值，跳过代表基线的首刻度。
+static NSData *JHLineTickMagnitudes(NSArray *ticks, double minimum) {
+    NSUInteger start = ticks.count && [ticks.firstObject doubleValue] == minimum ? 1 : 0;
+    NSMutableData *data = [NSMutableData dataWithLength:(ticks.count - start) * sizeof(double)];
+    double *magnitudes = data.mutableBytes;
+    for (NSUInteger i = start; i < ticks.count; i++) {
+        magnitudes[i - start] = fabs([ticks[i] doubleValue]);
+    }
+    return data;
+}
+
+/// 在相邻刻度间插值，末段保持原有的外推规则。
+static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacing, NSData *ticks) {
+    double magnitude = minimum > 0 ? MAX(minimum, value) : fabs(value);
+    double previous = minimum;
+    const double *magnitudes = ticks.bytes;
+    NSUInteger count = ticks.length / sizeof(double);
+    for (NSUInteger i = 0; i < count; i++) {
+        double next = magnitudes[i];
+        if (next <= previous) return 0;
+        if (magnitude <= next || i + 1 == count) {
+            CGFloat height = (i + (magnitude - previous) / (next - previous)) * spacing;
+            return value < 0 ? -height : height;
+        }
+        previous = next;
+    }
+    return 0;
+}
+
+@interface JHLineMarkerCache : NSObject
+@property (nonatomic, copy, readonly) NSArray *colors;
+@property (nonatomic, readonly) CGFloat scale;
+@property (nonatomic, readonly) NSUInteger stampSize;
+@property (nonatomic, strong, readonly) NSMutableData *stamps;
+@property (nonatomic, strong, readonly) NSMutableData *ready;
+@property (nonatomic, strong, readonly) NSData *palette;
+@property (nonatomic, strong, readonly) id scratch;
+@property (nonatomic, strong, readonly) id colorSpace;
+- (instancetype)initWithColors:(NSArray *)colors scale:(CGFloat)scale;
+@end
+
+@implementation JHLineMarkerCache
+/// 折线顶点半径固定，按物理像素中的位置复用遮罩，各系列共用同一份几何。
+- (instancetype)initWithColors:(NSArray *)colors scale:(CGFloat)scale {
+    if (!(self = [super init])) return nil;
+    _colors = [colors copy];
+    _scale = scale;
+    _stampSize = ceil(JHLineMarkerRadius * 2 * scale) + 3;
+    NSUInteger phases = JHLineMarkerPhases * JHLineMarkerPhases;
+    _stamps = [NSMutableData dataWithLength:phases * _stampSize * _stampSize];
+    _ready = [NSMutableData dataWithLength:phases];
+    CGContextRef scratch = CGBitmapContextCreate(NULL, _stampSize, _stampSize, 8, 0, NULL, kCGImageAlphaOnly);
+    if (!scratch) return nil;
+    CGContextTranslateCTM(scratch, 0, _stampSize);
+    CGContextScaleCTM(scratch, 1, -1);
+    CGContextSetGrayFillColor(scratch, 0, 1);
+    _scratch = CFBridgingRelease(scratch);
+    _colorSpace = CFBridgingRelease(CGColorSpaceCreateDeviceRGB());
+    _palette = JHMarkerPalette(colors, (__bridge CGColorSpaceRef)_colorSpace, YES);
+    return _palette ? self : nil;
+}
+@end
+
+/// 空像素无需写入，完全不透明的像素直接覆盖，其余像素按原顺序混合。
+static void JHLineBlendMarkerRow(uint32_t *restrict target, const uint8_t *restrict mask,
+                                 const uint32_t *palette, NSUInteger count) {
+    for (NSUInteger i = 0; i < count; i++) {
+        uint8_t coverage = mask[i];
+        if (!coverage) continue;
+        uint32_t front = palette[coverage];
+        uint8_t alpha = ((const uint8_t *)&front)[3];
+        target[i] = alpha == 255 ? front : JHMarkerBlendPixel(front, target[i], alpha);
+    }
+}
+
+/// 将顶点逐个合成到画布，按 1/64 个物理像素复用 Quartz 生成的圆形遮罩。
+static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cache, NSArray<NSData *> *series, CGRect area) {
+    CGFloat scale = cache.scale;
+    NSUInteger width = (NSUInteger)(area.size.width * scale), height = (NSUInteger)(area.size.height * scale);
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4,
+                                                 (__bridge CGColorSpaceRef)cache.colorSpace,
+                                                 kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    if (!bitmap) return NULL;
+    uint32_t *pixels = CGBitmapContextGetData(bitmap);
+    uint8_t *stamps = cache.stamps.mutableBytes, *ready = cache.ready.mutableBytes;
+    const uint32_t *palette = cache.palette.bytes;
+    NSUInteger size = cache.stampSize, stampLength = size * size;
+    NSUInteger phases = JHLineMarkerPhases;
+    CGContextRef scratch = (__bridge CGContextRef)cache.scratch;
+    const uint8_t *scratchPixels = CGBitmapContextGetData(scratch);
+    NSUInteger scratchStride = CGBitmapContextGetBytesPerRow(scratch);
+    CGFloat diameter = JHLineMarkerRadius * scale * 2;
+    for (NSUInteger m = 0; m < series.count; m++) {
+        NSData *data = series[m];
+        NSUInteger count = JHLinePointCount(data);
+        const CGPoint *points = data.bytes;
+        const uint32_t *color = palette + m * 256;
+        for (NSUInteger i = 0; i < count; i++) {
+            CGPoint point = points[i];
+            CGFloat x = (point.x - area.origin.x - JHLineMarkerRadius) * scale;
+            CGFloat y = (point.y - area.origin.y - JHLineMarkerRadius) * scale;
+            if (!(x > -diameter && x < width && y > -diameter && y < height)) continue;
+            NSInteger ix = llround(x * phases), iy = llround(y * phases);
+            NSUInteger subX = (NSUInteger)ix & (phases - 1), subY = (NSUInteger)iy & (phases - 1);
+            NSInteger left = (ix - (NSInteger)subX) / (NSInteger)phases - 1;
+            NSInteger top = (iy - (NSInteger)subY) / (NSInteger)phases - 1;
+            NSUInteger index = subY * phases + subX;
+            uint8_t *stamp = stamps + index * stampLength;
+            if (!ready[index]) {
+                CGContextClearRect(scratch, CGRectMake(0, 0, size, size));
+                CGContextFillEllipseInRect(scratch, CGRectMake(1 + subX / (CGFloat)phases,
+                                                              1 + subY / (CGFloat)phases, diameter, diameter));
+                for (NSUInteger row = 0; row < size; row++) {
+                    memcpy(stamp + row * size, scratchPixels + row * scratchStride, size);
+                }
+                ready[index] = 1;
+            }
+            NSInteger firstX = MAX(left, 0), lastX = MIN(left + (NSInteger)size, (NSInteger)width);
+            NSInteger firstY = MAX(top, 0), lastY = MIN(top + (NSInteger)size, (NSInteger)height);
+            for (NSInteger row = firstY; row < lastY; row++) {
+                const uint8_t *mask = stamp + (row - top) * size + firstX - left;
+                uint32_t *target = pixels + row * width + firstX;
+                JHLineBlendMarkerRow(target, mask, color, (NSUInteger)(lastX - firstX));
+            }
+        }
+    }
+    CGImageRef image = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    return image;
+}
+
+@interface JHLineMarkerLayer : CALayer
+@property (nonatomic, copy) NSArray<NSData *> *series;
+@property (nonatomic, copy) NSArray *colors;
+@property (nonatomic, strong) JHLineMarkerCache *markerCache;
+@end
+
+@implementation JHLineMarkerLayer
+/// 提交合成后的位图，复用与矢量绘制相同的点顺序和图层范围。
+- (void)display {
+    if (_markerCache) {
+        CGImageRef image = JHLineRenderMarkers(_markerCache, _series, self.bounds);
+        if (image) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            self.contents = (__bridge id)image;
+            [CATransaction commit];
+            CGImageRelease(image);
+            return;
+        }
+    }
+    [super display];
+}
+
+/// 按系列和点的原有顺序绘制，半透明标记继续逐点叠加。
+- (void)drawInContext:(CGContextRef)context {
+    CGRect clip = CGContextGetClipBoundingBox(context);
+    for (NSUInteger i = 0; i < _series.count; i++) {
+        CGContextSetFillColorWithColor(context, (__bridge CGColorRef)_colors[i]);
+        NSData *series = _series[i];
+        const CGPoint *coordinates = series.bytes;
+        NSUInteger count = JHLinePointCount(series);
+        for (NSUInteger j = 0; j < count; j++) {
+            CGPoint point = coordinates[j];
+            if (!isfinite(point.y)) continue;
+            CGRect marker = JHLineMarkerRect(point);
+            if (CGRectIntersectsRect(clip, marker)) CGContextFillEllipseInRect(context, marker);
+        }
+    }
+}
+@end
 
 @interface JHLineChart ()
 
 @property (assign, nonatomic)   CGFloat  xLength;
 @property (assign , nonatomic)  CGFloat  yLength;
 @property (assign , nonatomic)  CGFloat  perXLen ;
-@property (nonatomic,strong)    NSMutableArray * drawDataArr;
+@property (nonatomic, strong) NSArray<NSData *> *pointSeries;
+@property (nonatomic, strong) NSArray<NSData *> *stackedBases;
+@property (nonatomic, strong) JHLineMarkerCache *markerCache;
 @property (nonatomic, copy) NSArray *xLabels;
 @property (nonatomic, copy) NSArray *displaySeries;
 @property (nonatomic) NSUInteger firstDataIndex;
 @property (nonatomic) NSUInteger leftXCount;
 @property (nonatomic) NSUInteger renderGeneration;
+@property (nonatomic) CGRect renderedBounds;
 @property (nonatomic) BOOL customYScale;
 @property (assign , nonatomic) BOOL  isEndAnimation ;
 @property (nonatomic,strong) NSMutableArray * layerArr;
@@ -80,6 +325,7 @@
 - (void)clear {
     _valueArr = nil;
     _valueBaseRightYLineArray = nil;
+    _markerCache = nil;
     [self removePlottedSeries];
 }
 
@@ -92,7 +338,8 @@
         [layer removeFromSuperlayer];
     }
     [_layerArr removeAllObjects];
-    _drawDataArr = nil;
+    _pointSeries = nil;
+    _stackedBases = nil;
     _displaySeries = nil;
     [self setNeedsDisplay];
 }
@@ -111,7 +358,13 @@
 
 /// 双 Y 轴目前仅用于第一象限。
 - (BOOL)hasRightAxis {
-    return _showDoubleYLevelLine && _lineChartQuadrantType == JHLineChartQuadrantTypeFirstQuardrant;
+    return _showDoubleYLevelLine && _lineChartQuadrantType == JHLineChartQuadrantTypeFirstQuardrant &&
+           ![self usesStackedAreas];
+}
+
+/// 堆叠选项仅作用于开启填充的折线。
+- (BOOL)usesStackedAreas {
+    return _contentFill && _areaStacking != JHLineChartAreaStackingNone;
 }
 
 /// 单点落在原点，跨原点时左右分别按对应刻度数均分。
@@ -140,8 +393,8 @@
  *  获取X与Y轴的长度
  */
 - (void)configChartXAndYLength{
-    _xLength = CGRectGetWidth(self.frame)-self.contentInsets.left-self.contentInsets.right;
-    _yLength = CGRectGetHeight(self.frame)-self.contentInsets.top-self.contentInsets.bottom;
+    _xLength = MAX(0, CGRectGetWidth(self.bounds) - self.contentInsets.left - self.contentInsets.right);
+    _yLength = MAX(0, CGRectGetHeight(self.bounds) - self.contentInsets.top - self.contentInsets.bottom);
 }
 
 
@@ -161,24 +414,39 @@
 
 /// 自动刻度单正向轴可以使用非零起点，手动刻度与双轴沿用既有规则。
 - (double)scaleMinimum {
-    return !_customYScale && ![self hasNegativeY] && ![self hasRightAxis] && isfinite(_minimumYValue)
+    return !_customYScale && ![self usesStackedAreas] && ![self hasNegativeY] &&
+        ![self hasRightAxis] && isfinite(_minimumYValue)
         ? MAX(0, _minimumYValue) : 0;
 }
 
-/**
- *  更新Y轴的刻度大小
- */
+/// 更新自动刻度，沿用显式刻度优先的规则。
 - (void)updateYScale {
     if (_customYScale) return;
+    NSArray<NSData *> *stack = [self usesStackedAreas] ? [self stackedAreaValuesForLabelCount:[self currentXLabels].count] : nil;
+    [self updateYScaleWithStack:stack];
+}
+
+/// 堆叠使用累计值的范围，百分比轴使用等距的百分比刻度。
+- (void)updateYScaleWithStack:(NSArray<NSData *> *)stackedValues {
     BOOL signedAxis = [self hasNegativeY];
     double minimum = [self scaleMinimum];
     double maximum = minimum;
     double reference = _referenceLineValue.doubleValue;
     if (_referenceLineValue && isfinite(reference)) maximum = MAX(maximum, signedAxis ? fabs(reference) : reference);
-    for (NSArray *series in _valueArr) {
-        for (id value in series) {
-            double number = [value doubleValue];
-            if (isfinite(number)) maximum = MAX(maximum, signedAxis ? fabs(number) : number);
+    BOOL percent = stackedValues && _areaStacking == JHLineChartAreaStackingPercent;
+    if (stackedValues) {
+        for (NSData *data in stackedValues) {
+            const JHLineStackedValue *values = data.bytes;
+            for (NSUInteger i = 0; i < data.length / sizeof(JHLineStackedValue); i++) {
+                if (isfinite(values[i].top)) maximum = MAX(maximum, signedAxis ? fabs(values[i].top) : values[i].top);
+            }
+        }
+    } else {
+        for (NSArray *series in _valueArr) {
+            for (id value in series) {
+                double number = JHLineSampleValue(value);
+                if (isfinite(number)) maximum = MAX(maximum, signedAxis ? fabs(number) : number);
+            }
         }
     }
     double rounded = ceil(maximum / 5) * 5;
@@ -194,7 +462,10 @@
     } else if (rounded > 5) {
         step = 2;
     }
-    if (_yGridLineCount > 0 || minimum > 0) {
+    if (percent) {
+        count = _yGridLineCount > 0 ? MIN(100, _yGridLineCount) : 5;
+        step = 100.0 / count;
+    } else if (_yGridLineCount > 0 || minimum > 0) {
         count = _yGridLineCount > 0 ? MIN(100, _yGridLineCount) : 5;
         double required = (maximum - minimum) / count;
         step = required > 0 && required < 1 ? required : MAX(1, ceil(required));
@@ -202,19 +473,31 @@
     NSMutableArray *upper = [NSMutableArray array];
     if (minimum > 0) [upper addObject:[@(minimum) stringValue]];
     NSMutableArray *lower = [NSMutableArray array];
+    // 舍入后的步长可能把末刻度推到浮点上限之外，此时改按实际最大值等分。
+    BOOL useDataLimit = !percent && !isfinite(minimum + step * count);
     for (NSUInteger i = 1; i <= count; i++) {
-        [upper addObject:[@(minimum + step * i) stringValue]];
-        if (signedAxis) [lower addObject:[@(-step * i) stringValue]];
+        double tick = minimum + step * i;
+        if (percent && i == count) tick = 100;
+        if (useDataLimit) tick = i == count ? maximum : minimum + (maximum - minimum) * (i / (double)count);
+        [upper addObject:useDataLimit ? @(tick) : [@(tick) stringValue]];
+        if (signedAxis) [lower addObject:useDataLimit ? @(-tick) : [@(-tick) stringValue]];
     }
     if (signedAxis) {
         _yLineDataArr = @[upper, lower];
     } else if ([self hasRightAxis]) {
         double rightMaximum = 0;
         for (NSArray *series in _valueBaseRightYLineArray) {
-            for (id value in series) rightMaximum = MAX(rightMaximum, [value doubleValue]);
+            for (id value in series) {
+                double number = JHLineSampleValue(value);
+                if (isfinite(number)) rightMaximum = MAX(rightMaximum, number);
+            }
         }
         double rightStep = MAX(1, ceil(rightMaximum / count));
-        for (NSUInteger i = 1; i <= count; i++) [lower addObject:[@(rightStep * i) stringValue]];
+        BOOL useRightLimit = !isfinite(rightStep * count);
+        for (NSUInteger i = 1; i <= count; i++) {
+            double tick = useRightLimit ? rightMaximum * (i / (double)count) : rightStep * i;
+            [lower addObject:useRightLimit ? @(tick) : [@(tick) stringValue]];
+        }
         _yLineDataArr = @[upper, lower];
     } else {
         _yLineDataArr = upper;
@@ -243,12 +526,12 @@
     switch (_lineChartQuadrantType) {
         case JHLineChartQuadrantTypeFirstQuardrant:
         {
-            self.chartOrigin = CGPointMake(self.contentInsets.left, self.frame.size.height-self.contentInsets.bottom);
+            self.chartOrigin = CGPointMake(self.contentInsets.left, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
         }
             break;
         case JHLineChartQuadrantTypeFirstAndSecondQuardrant:
         {
-            self.chartOrigin = CGPointMake(self.contentInsets.left+_xLength/2, CGRectGetHeight(self.frame)-self.contentInsets.bottom);
+            self.chartOrigin = CGPointMake(self.contentInsets.left + _xLength / 2, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
         }
             break;
         case JHLineChartQuadrantTypeFirstAndFouthQuardrant:
@@ -281,14 +564,28 @@
 
 /// 绘制一侧的纵轴刻度。双轴即使没有网格也保留右侧短刻线。
 - (void)drawYTicks:(NSArray *)ticks right:(BOOL)right descending:(BOOL)descending context:(CGContextRef)context {
+    if (!ticks.count) return;
     CGFloat x = right ? self.contentInsets.left + _xLength : self.chartOrigin.x;
     CGFloat spacing = [self spacingForTicks:ticks];
-    CGFloat offset = [ticks.firstObject doubleValue] == [self scaleMinimum] ? 0 : 1;
+    NSUInteger offset = [ticks.firstObject doubleValue] == [self scaleMinimum] ? 0 : 1;
+    CGFloat labelSpacing = ceil([UIFont systemFontOfSize:self.yDescTextFontSize].lineHeight) + 2;
+    CGFloat minimumLabelDistance = 0;
+    BOOL sharedOriginLabel = NO;
+    if ([self hasNegativeY]) {
+        NSArray *positive = [self ticksForSide:0], *negative = [self ticksForSide:1];
+        BOOL positiveShowsZero = positive.count && [positive.firstObject doubleValue] == 0;
+        BOOL negativeShowsZero = negative.count && [negative.firstObject doubleValue] == 0;
+        sharedOriginLabel = descending && positiveShowsZero;
+        minimumLabelDistance = positiveShowsZero || negativeShowsZero ? labelSpacing : labelSpacing / 2;
+    }
+    CGFloat lastDistance = (ticks.count - 1 + offset) * spacing;
     for (NSUInteger i = 0; i < ticks.count; i++) {
-        CGFloat y = self.chartOrigin.y + (descending ? 1 : -1) * (i + offset) * spacing;
+        BOOL originTick = i + offset == 0;
+        CGFloat distance = (i + offset) * spacing;
+        CGFloat y = self.chartOrigin.y + (descending ? distance : -distance);
         CGPoint point = CGPointMake(x, y);
         if (_showYLevelLine && !right) {
-            if (i + offset > 0) {
+            if (!originTick) {
                 [self drawLineWithContext:context andStarPoint:CGPointMake(self.contentInsets.left, y)
                      andEndPoint:CGPointMake(self.contentInsets.left + _xLength, y) andIsDottedLine:_yGridLinesDashed andColor:self.xAndYLineColor];
             }
@@ -296,10 +593,15 @@
             [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(x + (right ? -3 : 3), y)
                      andIsDottedLine:NO andColor:self.xAndYLineColor];
         }
-        NSString *text = [ticks[i] description];
+        // 密集刻度保留网格位置，稀疏显示数字并给末端读数留出空间。
+        if (originTick ? sharedOriginLabel : (distance < minimumLabelDistance ||
+            (i + 1 < ticks.count && lastDistance - distance < labelSpacing))) continue;
+        NSString *text = [self usesStackedAreas] && _areaStacking == JHLineChartAreaStackingPercent
+            ? [NSString stringWithFormat:@"%.4g%%", [ticks[i] doubleValue]] : [ticks[i] description];
         CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];
         [self drawText:text andContext:context atPoint:CGPointMake(right ? x + 3 : x - size.width - 3, y - size.height / 2)
              WithColor:_xAndYNumberColor andFontSize:self.yDescTextFontSize];
+        minimumLabelDistance = distance + labelSpacing;
     }
 }
 
@@ -312,8 +614,10 @@
     return _yLineDataArr[side];
 }
 
-/// 直接在绘图上下文绘制旋转文字，重复刷新不会创建额外的 UILabel。
-- (CGFloat)drawXLabel:(NSString *)text atPoint:(CGPoint)point afterX:(CGFloat)previousEnd context:(CGContextRef)context {
+/// 只有可用宽度时才格式化和测量文字，旋转标签直接写入绘图上下文。
+- (CGFloat)drawXLabel:(id)label atPoint:(CGPoint)point afterX:(CGFloat)previousEnd context:(CGContextRef)context {
+    if (point.x <= previousEnd) return previousEnd;
+    NSString *text = [label description];
     if (_showXDescVertical) {
         CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(_xDescMaxWidth, CGFLOAT_MAX)
                                            textFont:self.xDescTextFontSize aimString:text];
@@ -328,12 +632,25 @@
         return point.x + halfWidth + 2;
     } else {
         CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:text];
-        [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x, point.y - 3)
-                 andIsDottedLine:NO andColor:self.xAndYLineColor];
         if (point.x - size.width / 2 < previousEnd) return previousEnd;
         [self drawText:text andContext:context atPoint:CGPointMake(point.x - size.width / 2, point.y + 2)
              WithColor:_xAndYNumberColor andFontSize:self.xDescTextFontSize];
         return point.x + size.width / 2 + 2;
+    }
+}
+
+/// 稀疏绘制密集的水平刻线，始终保留标签对应的刻线及原始数据坐标。
+- (void)drawXTicksInContext:(CGContextRef)context {
+    CGFloat labelEnd = -CGFLOAT_MAX, lastTickX = -CGFLOAT_MAX;
+    for (NSUInteger i = 0; i < _xLabels.count; i++) {
+        CGPoint point = CGPointMake([self xForIndex:i], self.chartOrigin.y);
+        CGFloat nextLabelEnd = [self drawXLabel:_xLabels[i] atPoint:point afterX:labelEnd context:context];
+        if (!_showXDescVertical && (nextLabelEnd > labelEnd || point.x - lastTickX >= JHMinimumTickSpacing)) {
+            [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x, point.y - 3)
+                     andIsDottedLine:NO andColor:self.xAndYLineColor];
+            lastTickX = point.x;
+        }
+        labelEnd = nextLabelEnd;
     }
 }
 
@@ -351,10 +668,7 @@
         [self drawLineWithContext:context andStarPoint:CGPointMake(right, self.chartOrigin.y)
              andEndPoint:CGPointMake(right, top) andIsDottedLine:NO andColor:self.xAndYLineColor];
     }
-    CGFloat labelEnd = -CGFLOAT_MAX;
-    for (NSUInteger i = 0; i < _xLabels.count; i++) {
-        labelEnd = [self drawXLabel:[_xLabels[i] description] atPoint:CGPointMake([self xForIndex:i], self.chartOrigin.y) afterX:labelEnd context:context];
-    }
+    [self drawXTicksInContext:context];
     [self drawYTicks:[self ticksForSide:0] right:NO descending:NO context:context];
     if ([self hasRightAxis] || [self hasNegativeY]) {
         [self drawYTicks:[self ticksForSide:1] right:[self hasRightAxis] descending:[self hasNegativeY] context:context];
@@ -370,12 +684,14 @@
 /// 参考线与数据点使用同一个坐标变换，超出显式刻度范围时不绘制。
 - (void)drawReferenceLineInContext:(CGContextRef)context {
     double value = _referenceLineValue.doubleValue;
-    if (!_referenceLineValue || !isfinite(value) || (value < [self scaleMinimum] && ![self hasNegativeY])) return;
+    double minimum = [self scaleMinimum];
+    if (!_referenceLineValue || !isfinite(value) || (value < minimum && ![self hasNegativeY])) return;
     BOOL negative = [self hasNegativeY] && value < 0;
     if (value < 0 && !negative) return;
     NSArray *ticks = [self ticksForSide:negative ? 1 : 0];
     if (!ticks.count || fabs(value) > fabs([ticks.lastObject doubleValue])) return;
-    CGFloat y = self.chartOrigin.y - [self heightForValue:value ticks:ticks];
+    CGFloat height = JHLineHeightForValue(value, minimum, [self spacingForTicks:ticks], JHLineTickMagnitudes(ticks, minimum));
+    CGFloat y = self.chartOrigin.y - height;
     CGFloat left = self.contentInsets.left, right = left + _xLength;
     UIColor *color = _referenceLineColor ?: UIColor.redColor;
     [self drawLineWithContext:context andStarPoint:CGPointMake(left, y)
@@ -388,114 +704,238 @@
     }
 }
 
-/// 在相邻刻度间插值，同时支持自定义的非等差刻度。
-- (CGFloat)heightForValue:(double)value ticks:(NSArray *)ticks {
-    double minimum = [self scaleMinimum];
-    double magnitude = minimum > 0 ? MAX(minimum, value) : fabs(value);
-    double previous = minimum;
-    NSUInteger first = [ticks.firstObject doubleValue] == minimum ? 1 : 0;
-    CGFloat spacing = [self spacingForTicks:ticks];
-    for (NSUInteger i = first; i < ticks.count; i++) {
-        double next = fabs([ticks[i] doubleValue]);
-        if (next <= previous) return 0;
-        if (magnitude <= next || i + 1 == ticks.count) {
-            CGFloat height = (i - first + (magnitude - previous) / (next - previous)) * spacing;
-            return value < 0 ? -height : height;
-        }
-        previous = next;
-    }
-    return 0;
+/// 数据索引按水平刻度排列，跨轴时将左右刻度拼到同一序列。
+- (NSArray *)currentXLabels {
+    if (![self hasNegativeX]) return [_xLineDataArr copy];
+    if (_xLineDataArr.count != 2 || ![_xLineDataArr[0] isKindOfClass:NSArray.class] ||
+        ![_xLineDataArr[1] isKindOfClass:NSArray.class]) return @[];
+    return [_xLineDataArr[0] arrayByAddingObjectsFromArray:_xLineDataArr[1]];
 }
 
-/// 用本次数据生成与标签一一对应的点，兼容部分月份尚无数据的情况。
-- (void)configValueDataArray {
-    _leftXCount = 0;
-    if ([self hasNegativeX]) {
-        if (_xLineDataArr.count == 2 && [_xLineDataArr[0] isKindOfClass:NSArray.class] &&
-            [_xLineDataArr[1] isKindOfClass:NSArray.class]) {
-            _leftXCount = [_xLineDataArr[0] count];
-            _xLabels = [_xLineDataArr[0] arrayByAddingObjectsFromArray:_xLineDataArr[1]];
-        } else {
-            _xLabels = @[];
-        }
-    } else {
-        _xLabels = [_xLineDataArr copy];
+/// 逐列累计正负数值。未填报的单元格保留断点，其余系列继续累计。
+- (NSArray<NSData *> *)stackedAreaValuesForLabelCount:(NSUInteger)count {
+    if (![self usesStackedAreas]) return nil;
+    NSMutableArray<NSMutableData *> *series = [NSMutableArray arrayWithCapacity:_valueArr.count];
+    NSUInteger columns = 0;
+    for (NSArray *values in _valueArr) {
+        NSUInteger length = MIN(count, values.count);
+        columns = MAX(columns, length);
+        [series addObject:[NSMutableData dataWithLength:length * sizeof(JHLineStackedValue)]];
     }
+    BOOL percent = _areaStacking == JHLineChartAreaStackingPercent;
+    for (NSUInteger column = 0; column < columns; column++) {
+        double totals[2] = {0, 0}, maxima[2] = {0, 0};
+        for (NSUInteger i = 0; i < series.count; i++) {
+            if (column >= series[i].length / sizeof(JHLineStackedValue)) continue;
+            JHLineStackedValue *values = series[i].mutableBytes;
+            double amount = JHLineSampleValue(_valueArr[i][column]);
+            values[column].amount = isfinite(amount) ? amount : NAN;
+            if (percent && isfinite(amount)) {
+                NSUInteger side = amount < 0;
+                double magnitude = fabs(amount);
+                if (magnitude > maxima[side]) {
+                    totals[side] = 1 + totals[side] * (maxima[side] / magnitude);
+                    maxima[side] = magnitude;
+                } else if (maxima[side] > 0) {
+                    totals[side] += magnitude / maxima[side];
+                }
+            }
+        }
+        double base[2] = {0, 0};
+        for (NSMutableData *data in series) {
+            if (column >= data.length / sizeof(JHLineStackedValue)) continue;
+            JHLineStackedValue *values = data.mutableBytes;
+            double amount = values[column].amount;
+            NSUInteger side = amount < 0;
+            double contribution = percent && maxima[side] > 0 ? (amount / maxima[side]) / totals[side] * 100 : amount;
+            double top = base[side] + contribution;
+            values[column] = (JHLineStackedValue){base[0], base[1], top, contribution};
+            if (isfinite(top)) base[side] = top;
+        }
+    }
+    return series;
+}
+
+/// 用本次数据生成与标签一一对应的点，堆叠时同时保存带状填充的两侧基底。
+- (void)configValueDataArrayWithStack:(NSArray<NSData *> *)stackedValues {
+    _leftXCount = ([self hasNegativeX] && _xLabels.count) ? [_xLineDataArr[0] count] : 0;
     _perXLen = _xLabels.count > 1 ? MAX(0, _xLength - kXandYSpaceForSuperView) / (_xLabels.count - 1) : 0;
+    BOOL hasNegativeY = [self hasNegativeY];
+    BOOL hasRightAxis = [self hasRightAxis];
     NSArray *upper = [self ticksForSide:0];
-    NSArray *other = ([self hasRightAxis] || [self hasNegativeY]) ? [self ticksForSide:1] : upper;
+    NSArray *other = (hasRightAxis || hasNegativeY) ? [self ticksForSide:1] : upper;
+    double minimum = [self scaleMinimum];
+    CGFloat upperSpacing = [self spacingForTicks:upper];
+    CGFloat otherSpacing = (other == upper) ? upperSpacing : [self spacingForTicks:other];
+    NSData *upperTicks = JHLineTickMagnitudes(upper, minimum);
+    NSData *otherTicks = (other == upper) ? upperTicks : JHLineTickMagnitudes(other, minimum);
     _firstDataIndex = [self hasNegativeX] ? 0 : MAX(0, _drawPathFromXIndex);
     NSMutableArray *seriesSnapshot = [NSMutableArray array];
     for (NSArray *series in _valueArr) [seriesSnapshot addObject:[series copy]];
-    if ([self hasRightAxis]) {
+    if (hasRightAxis) {
         for (NSArray *series in _valueBaseRightYLineArray) [seriesSnapshot addObject:[series copy]];
     }
     _displaySeries = seriesSnapshot;
-    _drawDataArr = [NSMutableArray array];
+    NSMutableArray<NSData *> *pointSeries = [NSMutableArray arrayWithCapacity:_displaySeries.count];
+    NSMutableArray<NSData *> *stackedBases = stackedValues ? [NSMutableArray arrayWithCapacity:_displaySeries.count] : nil;
+    CGFloat originY = self.chartOrigin.y;
     for (NSUInteger m = 0; m < _displaySeries.count; m++) {
         NSArray *series = _displaySeries[m];
-        NSMutableArray *points = [NSMutableArray array];
-        for (NSUInteger i = _firstDataIndex; i < MIN(series.count, _xLabels.count); i++) {
-            double value = [series[i] doubleValue];
-            NSArray *ticks = (m >= _valueArr.count || ([self hasNegativeY] && value < 0)) ? other : upper;
-            CGPoint p = CGPointMake([self xForIndex:i], self.chartOrigin.y - [self heightForValue:value ticks:ticks]);
-            [points addObject:[NSValue valueWithCGPoint:p]];
+        NSUInteger limit = MIN(series.count, _xLabels.count);
+        NSUInteger start = MIN(_firstDataIndex, limit);
+        NSMutableData *points = [NSMutableData dataWithLength:(limit - start) * sizeof(CGPoint)];
+        CGPoint *coordinates = points.mutableBytes;
+        const JHLineStackedValue *values = stackedValues[m].bytes;
+        NSMutableData *bases = stackedValues ? [NSMutableData dataWithLength:(limit - start) * sizeof(JHLineStackedBase)] : nil;
+        JHLineStackedBase *base = bases.mutableBytes;
+        BOOL rightSeries = m >= _valueArr.count;
+        for (NSUInteger i = start; i < limit; i++) {
+            double value = values ? values[i].top : JHLineSampleValue(series[i]);
+            BOOL secondAxis = rightSeries || (hasNegativeY && value < 0);
+            CGFloat y = isfinite(value) ? originY - JHLineHeightForValue(value, minimum,
+                secondAxis ? otherSpacing : upperSpacing, secondAxis ? otherTicks : upperTicks) : NAN;
+            coordinates[i - start] = CGPointMake([self xForIndex:i], y);
+            if (base) {
+                CGFloat above = originY - JHLineHeightForValue(values[i].positiveBase, minimum, upperSpacing, upperTicks);
+                CGFloat below = originY - JHLineHeightForValue(values[i].negativeBase, minimum, otherSpacing, otherTicks);
+                base[i - start] = (JHLineStackedBase){above, below, values[i].amount};
+            }
         }
-        [_drawDataArr addObject:points];
+        [pointSeries addObject:points];
+        if (bases) [stackedBases addObject:bases];
     }
+    _pointSeries = pointSeries;
+    _stackedBases = stackedBases;
 }
 
 /// 启动本轮绘制，静态模式立即展示最终结果。
 - (void)showAnimation {
+    [self renderLineWithDuration:self.animationDuration];
+}
+
+/// 首次布局和尺寸变化时重新投影已有数据，避免重复启动动画。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_pointSeries && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderLineWithDuration:0];
+}
+
+/// 让坐标轴、数据路径和说明使用同一轮布局。
+- (void)renderLineWithDuration:(NSTimeInterval)duration {
     [self removePlottedSeries];
+    _renderedBounds = self.bounds;
     [self configChartXAndYLength];
     [self configChartOrigin];
-    if (!_customYScale) [self updateYScale];
-    [self configValueDataArray];
+    _xLabels = [self currentXLabels];
+    NSArray<NSData *> *stackedValues = [self stackedAreaValuesForLabelCount:_xLabels.count];
+    if (!_customYScale) [self updateYScaleWithStack:stackedValues];
+    [self configValueDataArrayWithStack:stackedValues];
     NSUInteger generation = _renderGeneration;
     [CATransaction begin];
-    if (self.animationDuration > 0) {
+    if (duration > 0) {
         __weak typeof(self) weakSelf = self;
         [CATransaction setCompletionBlock:^{
             if (weakSelf.renderGeneration == generation) [weakSelf drawPoint];
         }];
     }
-    for (NSUInteger i = 0; i < _drawDataArr.count; i++) [self drawPathWithDataArr:_drawDataArr[i] andIndex:i];
+    for (NSUInteger i = 0; i < _pointSeries.count; i++) [self drawPathWithPoints:_pointSeries[i] andIndex:i duration:duration];
     [CATransaction commit];
-    if (self.animationDuration <= 0) [self drawPoint];
+    if (duration <= 0) [self drawPoint];
     [self setNeedsDisplay];
 }
 
-/// 从同一条折线路径生成描边和封闭填充，避免两条路径的点发生偏差。
-- (void)drawPathWithDataArr:(NSArray<NSValue *> *)points andIndex:(NSUInteger)index {
-    if (points.count == 0) return;
-    CGPoint previous = points.firstObject.CGPointValue;
+/// 连续有效值形成一段描边和填充，缺测处不会连线或补零。
+- (void)drawPathWithPoints:(NSData *)points andIndex:(NSUInteger)index duration:(NSTimeInterval)duration {
     UIBezierPath *path = [UIBezierPath bezierPath];
-    [path moveToPoint:previous];
-    for (NSUInteger i = 1; i < points.count; i++) {
-        CGPoint p = points[i].CGPointValue;
-        if (_pathCurve) {
-            CGFloat x = (p.x + previous.x) / 2;
-            [path addCurveToPoint:p controlPoint1:CGPointMake(x, previous.y) controlPoint2:CGPointMake(x, p.y)];
-        } else {
-            [path addLineToPoint:p];
-        }
-        previous = p;
+    UIBezierPath *area = _contentFill ? [UIBezierPath bezierPath] : nil;
+    NSData *bases = _stackedBases[index];
+    if (bases) {
+        [self buildStackedPath:path area:area points:points bases:bases];
+    } else {
+        [self buildLinePath:path area:area points:points];
     }
-    if (_contentFill) {
-        UIBezierPath *area = [path copy];
-        [area addLineToPoint:CGPointMake(previous.x, self.chartOrigin.y)];
-        [area addLineToPoint:CGPointMake(points.firstObject.CGPointValue.x, self.chartOrigin.y)];
-        [area closePath];
+    [self addStroke:path area:area series:index duration:duration];
+}
+
+/// 普通折线与面积从原有基线绘制，缺测值分隔各段。
+- (void)buildLinePath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points {
+    CGFloat baseline = self.chartOrigin.y;
+    CGFloat scale = MAX(1, self.contentScaleFactor);
+    const CGPoint *coordinates = points.bytes;
+    NSUInteger count = JHLinePointCount(points);
+    NSUInteger i = 0;
+    while (i < count) {
+        CGPoint start = coordinates[i++];
+        if (!isfinite(start.y)) continue;
+        UIBezierPath *run = area ? [UIBezierPath bezierPath] : path;
+        [run moveToPoint:start];
+        CGPoint previous = start;
+        for (; i < count; i++) {
+            CGPoint point = coordinates[i];
+            if (!isfinite(point.y)) break;
+            JHLineAppendSegment(run, previous, point, _pathCurve, scale);
+            previous = point;
+        }
+        if (area) {
+            [path appendPath:run];
+            [run addLineToPoint:CGPointMake(previous.x, baseline)];
+            [run addLineToPoint:CGPointMake(start.x, baseline)];
+            [run closePath];
+            [area appendPath:run];
+        }
+    }
+}
+
+/// 将同侧连续点闭合到各自的累计基底，避免正负色带跨过别的系列。
+- (void)buildStackedPath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points bases:(NSData *)bases {
+    const CGPoint *coordinates = points.bytes;
+    const JHLineStackedBase *baseline = bases.bytes;
+    NSUInteger count = JHLinePointCount(points);
+    CGFloat scale = MAX(1, self.contentScaleFactor);
+    for (NSUInteger i = 0; i < count;) {
+        if (!isfinite(coordinates[i].y)) {
+            i++;
+            continue;
+        }
+        NSUInteger start = i;
+        BOOL negative = baseline[start].amount < 0;
+        while (++i < count && isfinite(coordinates[i].y) && (baseline[i].amount < 0) == negative) {}
+        NSUInteger end = i - 1;
+        BOOL hasLeftCrossing = start > 0 && isfinite(coordinates[start - 1].y);
+        BOOL hasRightCrossing = i < count && isfinite(coordinates[i].y);
+        UIBezierPath *run = [UIBezierPath bezierPath];
+        CGPoint previous = hasLeftCrossing ? JHLineStackedCrossing(coordinates, baseline, start - 1, negative) : coordinates[start];
+        [run moveToPoint:previous];
+        for (NSUInteger j = hasLeftCrossing ? start : start + 1; j <= end; j++) {
+            JHLineAppendSegment(run, previous, coordinates[j], _pathCurve, scale);
+            previous = coordinates[j];
+        }
+        if (hasRightCrossing) [run addLineToPoint:JHLineStackedCrossing(coordinates, baseline, end, negative)];
+        [path appendPath:run];
+        previous = CGPointMake(coordinates[end].x, negative ? baseline[end].negativeY : baseline[end].positiveY);
+        [run addLineToPoint:previous];
+        for (NSUInteger j = end; j > start; j--) {
+            CGPoint point = CGPointMake(coordinates[j - 1].x, negative ? baseline[j - 1].negativeY : baseline[j - 1].positiveY);
+            JHLineAppendSegment(run, previous, point, _pathCurve, scale);
+            previous = point;
+        }
+        [run closePath];
+        [area appendPath:run];
+    }
+}
+
+/// 给生成的轮廓配置颜色和既有动画，切换绘制模式时仍沿用同一图层生命周期。
+- (void)addStroke:(UIBezierPath *)path area:(UIBezierPath *)area series:(NSUInteger)index duration:(NSTimeInterval)duration {
+    if (path.empty) return;
+    if (area) {
         CAShapeLayer *fill = [CAShapeLayer layer];
         fill.path = area.CGPath;
         UIColor *color = index < _contentFillColorArr.count ? _contentFillColorArr[index] : UIColor.lightGrayColor;
         fill.fillColor = color.CGColor;
-        if (self.animationDuration > 0) {
+        if (duration > 0) {
             CABasicAnimation *delay = [CABasicAnimation animationWithKeyPath:@"opacity"];
             delay.fromValue = @0;
             delay.toValue = @0;
-            delay.duration = self.animationDuration;
+            delay.duration = duration;
             [fill addAnimation:delay forKey:@"waitForStroke"];
         }
         [self.layer addSublayer:fill];
@@ -507,11 +947,11 @@
     UIColor *color = index < _valueLineColorArr.count ? _valueLineColorArr[index] : UIColor.orangeColor;
     stroke.strokeColor = color.CGColor;
     stroke.lineWidth = _animationPathWidth > 0 ? _animationPathWidth : 2;
-    if (self.animationDuration > 0) {
+    if (duration > 0) {
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         animation.fromValue = @0;
         animation.toValue = @1;
-        animation.duration = self.animationDuration;
+        animation.duration = duration;
         [stroke addAnimation:animation forKey:@"strokeEnd"];
     }
     [self.layer addSublayer:stroke];
@@ -521,19 +961,136 @@
 /// 本轮动画完成时一次性放置全部顶点。
 - (void)drawPoint {
     _isEndAnimation = YES;
-    for (NSUInteger i = 0; _hasPoint && i < _drawDataArr.count; i++) {
+    if (!_hasPoint || ![self drawDenseMarkerLayer]) {
+        _markerCache = nil;
+        if (_hasPoint) [self drawVectorMarkers];
+    }
+    [self setNeedsDisplay];
+}
+
+/// 创建独立画布，图层坐标和点数据共用图表的坐标系。
+- (void)addMarkerLayerInArea:(CGRect)area colors:(NSArray *)colors scale:(CGFloat)scale {
+    JHLineMarkerLayer *layer = [JHLineMarkerLayer layer];
+    layer.series = _pointSeries;
+    layer.colors = colors;
+    layer.markerCache = _markerCache;
+    layer.frame = area;
+    layer.bounds = area;
+    layer.contentsScale = scale;
+    [self.layer addSublayer:layer];
+    [_layerArr addObject:layer];
+    [layer setNeedsDisplay];
+}
+
+/// 沿长边切分大画布。每块绘制与其相交的圆点，跨边界的圆点保持完整。
+- (BOOL)addMarkerLayersInArea:(CGRect)area colors:(NSArray *)colors scale:(CGFloat)scale {
+    if (area.size.width * area.size.height * scale * scale <= JHLineMarkerMaxTilePixels) {
+        [self addMarkerLayerInArea:area colors:colors scale:scale];
+        return YES;
+    }
+    BOOL horizontal = area.size.width >= area.size.height;
+    CGFloat shortSide = horizontal ? area.size.height : area.size.width;
+    CGFloat length = horizontal ? area.size.width : area.size.height;
+    CGFloat tileLength = floor(JHLineMarkerMaxTilePixels / (shortSide * scale * scale));
+    if (tileLength < 1) return NO;
+    for (CGFloat offset = 0; offset < length; offset += tileLength) {
+        CGFloat span = MIN(tileLength, length - offset);
+        CGRect tile = horizontal ? CGRectMake(area.origin.x + offset, area.origin.y, span, area.size.height)
+                                 : CGRectMake(area.origin.x, area.origin.y + offset, area.size.width, span);
+        [self addMarkerLayerInArea:tile colors:colors scale:scale];
+    }
+    return YES;
+}
+
+/// 按标记实际范围选择画布，限制单块和整张图表的像素数。
+- (BOOL)drawDenseMarkerLayer {
+    NSUInteger count = 0;
+    for (NSData *points in _pointSeries) count += JHLinePointCount(points);
+    CGRect bounds = self.bounds;
+    if (count < JHLineMarkerCanvasThreshold || CGRectIsEmpty(bounds)) return NO;
+
+    CGRect area = CGRectNull;
+    NSUInteger visibleCount = 0;
+    BOOL clips = self.clipsToBounds;
+    for (NSData *points in _pointSeries) {
+        const CGPoint *coordinates = points.bytes;
+        NSUInteger count = JHLinePointCount(points);
+        for (NSUInteger i = 0; i < count; i++) {
+            CGPoint point = coordinates[i];
+            if (!isfinite(point.y)) continue;
+            CGRect marker = JHLineMarkerRect(point);
+            if (clips && !CGRectIntersectsRect(bounds, marker)) continue;
+            visibleCount++;
+            area = CGRectUnion(area, marker);
+        }
+    }
+    if (visibleCount < JHLineMarkerCanvasThreshold) return NO;
+    if (clips) area = CGRectIntersection(bounds, area);
+    area = CGRectIntegral(area);
+    CGFloat scale = MAX(1, self.contentScaleFactor);
+    if (area.size.width * area.size.height * scale * scale > JHLineMarkerMaxTotalPixels) return NO;
+
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:_pointSeries.count];
+    for (NSUInteger i = 0; i < _pointSeries.count; i++) {
         UIColor *color = i < _pointColorArr.count ? _pointColorArr[i] : UIColor.orangeColor;
-        for (NSValue *value in _drawDataArr[i]) {
+        [colors addObject:(__bridge id)color.CGColor];
+    }
+    if (visibleCount >= JHLineMarkerRasterThreshold && scale <= 3 && floor(scale) == scale) {
+        if (_markerCache.scale != scale || ![_markerCache.colors isEqualToArray:colors]) {
+            _markerCache = JHMarkerColorsSupportRaster(colors) ?
+                [[JHLineMarkerCache alloc] initWithColors:colors scale:scale] : nil;
+        }
+    } else {
+        _markerCache = nil;
+    }
+    return [self addMarkerLayersInArea:area colors:colors scale:scale];
+}
+
+/// 少量标记或超大绘制范围保留矢量图层。
+- (void)drawVectorMarkers {
+    for (NSUInteger i = 0; i < _pointSeries.count; i++) {
+        UIColor *color = i < _pointColorArr.count ? _pointColorArr[i] : UIColor.orangeColor;
+        NSData *points = _pointSeries[i];
+        const CGPoint *coordinates = points.bytes;
+        NSUInteger count = JHLinePointCount(points);
+        if (count >= JHDenseLineMarkerCount && CGColorGetAlpha(color.CGColor) == 1) {
+            [self drawCombinedMarkers:points color:color];
+            continue;
+        }
+        for (NSUInteger j = 0; j < count; j++) {
+            CGPoint center = coordinates[j];
+            if (!isfinite(center.y)) continue;
             CAShapeLayer *marker = [CAShapeLayer layer];
-            marker.bounds = CGRectMake(0, 0, 5, 5);
-            marker.position = value.CGPointValue;
+            marker.bounds = CGRectMake(0, 0, JHLineMarkerRadius * 2, JHLineMarkerRadius * 2);
+            marker.position = center;
             marker.path = [UIBezierPath bezierPathWithOvalInRect:marker.bounds].CGPath;
             marker.fillColor = color.CGColor;
             [self.layer addSublayer:marker];
             [_layerArr addObject:marker];
         }
     }
-    [self setNeedsDisplay];
+}
+
+/// 同一组不透明标记共用一条路径，保留每个采样点及其原始坐标。
+- (void)drawCombinedMarkers:(NSData *)points color:(UIColor *)color {
+    CGMutablePathRef path = CGPathCreateMutable();
+    const CGPoint *coordinates = points.bytes;
+    NSUInteger count = JHLinePointCount(points);
+    for (NSUInteger i = 0; i < count; i++) {
+        CGPoint point = coordinates[i];
+        if (!isfinite(point.y)) continue;
+        CGPathAddEllipseInRect(path, NULL, JHLineMarkerRect(point));
+    }
+    if (CGPathIsEmpty(path)) {
+        CGPathRelease(path);
+        return;
+    }
+    CAShapeLayer *markers = [CAShapeLayer layer];
+    markers.path = path;
+    markers.fillColor = color.CGColor;
+    CGPathRelease(path);
+    [self.layer addSublayer:markers];
+    [_layerArr addObject:markers];
 }
 
 /// 尝试在点的上下两侧放置说明。已经占用的位置留给先绘制的数据系列。
@@ -555,11 +1112,21 @@
 
 /// 按原始下标绘制引导线及数据说明；后续重绘沿用同一轮数据。
 - (void)drawPositionLineWithContext:(CGContextRef)context {
+    if (!_showValueLeadingLine && !_showPointDescription) return;
     NSMutableArray *occupied = [NSMutableArray array];
-    for (NSUInteger m = 0; m < _drawDataArr.count; m++) {
-        NSArray *points = _drawDataArr[m];
-        for (NSUInteger i = 0; i < points.count; i++) {
-            CGPoint p = [points[i] CGPointValue];
+    for (NSUInteger m = 0; m < _pointSeries.count; m++) {
+        NSData *points = _pointSeries[m];
+        const CGPoint *coordinates = points.bytes;
+        NSUInteger count = JHLinePointCount(points);
+        BOOL dense = count > 1 &&
+            (coordinates[count - 1].x - coordinates[0].x) / (count - 1) < JHMinimumAnnotationSpacing;
+        CGFloat nextAnnotationX = -CGFLOAT_MAX;
+        for (NSUInteger i = 0; i < count; i++) {
+            CGPoint p = coordinates[i];
+            if (!isfinite(p.y)) continue;
+            // 点的间距小于文字和虚线需要的空间时，保留点和曲线，稀疏绘制说明。
+            if (dense && p.x < nextAnnotationX) continue;
+            nextAnnotationX = p.x + JHMinimumAnnotationSpacing;
             if (_showValueLeadingLine) {
                 UIColor *color = m < _positionLineColorArr.count ? _positionLineColorArr[m] : UIColor.orangeColor;
                 [self drawLineWithContext:context andStarPoint:CGPointMake(self.chartOrigin.x, p.y) andEndPoint:p andIsDottedLine:YES andColor:color];

@@ -10,12 +10,27 @@
 #import "JHIndexPath.h"
 #import "JHColumnItem.h"
 
+static const NSUInteger JHColumnViewportThreshold = 64;
+static const NSUInteger JHColumnsPerTile = 16;
+
+typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
+
+@interface JHColumnTile : NSObject
+@property (nonatomic) CGFloat start;
+@property (nonatomic) CGFloat end;
+@property (nonatomic) NSRange range;
+@property (nonatomic, copy) JHColumnTileRenderer render;
+@end
+
+@implementation JHColumnTile
+@end
+
 @interface JHColumnItem (HorizontalLayout)
 - (instancetype)initWithHorizontalFrame:(CGRect)frame originX:(CGFloat)originX scale:(CGFloat)scale
                                   values:(id)values colors:(id)colors;
 @end
 
-@interface JHColumnChart ()<JHColumnItemActionDelegate>
+@interface JHColumnChart ()<JHColumnItemActionDelegate, UIScrollViewDelegate>
 
 //背景图
 @property (nonatomic,strong)UIScrollView *BGScrollView;
@@ -38,7 +53,11 @@
 @property (nonatomic,assign) CGFloat perHeight;
 
 @property (nonatomic , strong) NSMutableArray * drawLineValue;
+@property (nonatomic) BOOL hasRendered;
 @property (nonatomic) BOOL renderedHorizontally;
+@property (nonatomic, strong) NSMutableArray<JHColumnTile *> *tiles;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, UIView *> *visibleTiles;
+@property (nonatomic) NSRange mountedRange;
 @end
 
 @implementation JHColumnChart
@@ -78,6 +97,7 @@
     if (!_BGScrollView) {
 
         _BGScrollView = [[UIScrollView alloc] initWithFrame:self.bounds];
+        _BGScrollView.delegate = self;
         _BGScrollView.showsHorizontalScrollIndicator = NO;
         _BGScrollView.backgroundColor = _bgVewBackgoundColor;
         [self addSubview:_BGScrollView];
@@ -172,13 +192,14 @@
     [self renderChartAnimated:self.animationDuration > 0];
 }
 
-/// 横条在 Auto Layout 确定或改变图表宽度后更新比例，滚动高度变化只调整视口。
+/// 在 Auto Layout 确定尺寸后重新投影柱体。横条单独改变高度时只需调整视口。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (!_renderedHorizontally || _orientation != JHColumnChartOrientationHorizontal ||
-        CGRectEqualToRect(_BGScrollView.frame, self.bounds)) return;
-    if (CGRectGetWidth(_BGScrollView.frame) == CGRectGetWidth(self.bounds)) {
+    if (!_hasRendered || CGRectEqualToRect(_BGScrollView.frame, self.bounds)) return;
+    if (_renderedHorizontally != (_orientation == JHColumnChartOrientationHorizontal)) return;
+    if (_renderedHorizontally && CGRectGetWidth(_BGScrollView.frame) == CGRectGetWidth(self.bounds)) {
         _BGScrollView.frame = self.bounds;
+        [self updateVisibleTilesAnimated:NO];
     } else {
         [self renderChartAnimated:NO];
     }
@@ -194,7 +215,8 @@
         if (group.count != 1) singleColumnGroups = NO;
     }
     self.BGScrollView.frame = self.bounds;
-    _renderedHorizontally = count > 0 && _orientation == JHColumnChartOrientationHorizontal;
+    _hasRendered = YES;
+    _renderedHorizontally = _orientation == JHColumnChartOrientationHorizontal;
     if (count == 0) {
         self.BGScrollView.contentSize = CGSizeZero;
         return;
@@ -202,6 +224,10 @@
     _columnWidth = (_columnWidth <= 0 ? 30 : _columnWidth);
     _typeSpace = (_typeSpace <= 0 ? 15 : _typeSpace);
     self.BGScrollView.backgroundColor = _bgVewBackgoundColor;
+    if (count >= JHColumnViewportThreshold) {
+        _tiles = [NSMutableArray array];
+        _visibleTiles = [NSMutableDictionary dictionary];
+    }
     if (_renderedHorizontally) {
         [self drawHorizontalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated];
         return;
@@ -258,6 +284,10 @@
         NSUInteger gridCount = MIN(_gridLineCount, 100);
         CGFloat pace = gridCount ? floor(_maxHeight / gridCount) : 0;
         if (gridCount && pace == 0) pace = _maxHeight / gridCount;
+        UIFont *tickFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
+        NSDictionary *tickAttributes = @{NSFontAttributeName:tickFont};
+        CGFloat labelHeight = ceil(tickFont.lineHeight);
+        CGFontRef tickFontRef = gridCount ? CGFontCreateWithFontName((__bridge CFStringRef)tickFont.fontName) : NULL;
         for (NSUInteger i = 0; i < gridCount; i++) {
             CGFloat height = _perHeight * (i+1)*pace;
             [second moveToPoint:P_M(_originSize.x, CGRectGetHeight(self.frame) - _originSize.y -height)];
@@ -269,16 +299,11 @@
             
             textLayer.contentsScale = [UIScreen mainScreen].scale;
             NSString *text = [NSString stringWithFormat:@"%g", (i + 1) * pace];
-            UIFont *font = [UIFont systemFontOfSize:self.yDescTextFontSize];
-            CGFloat width = ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width);
-            CGFloat labelHeight = ceil(font.lineHeight);
+            CGFloat width = ceil([text sizeWithAttributes:tickAttributes].width);
             CGFloat tickY = CGRectGetHeight(self.bounds) - _originSize.y - height;
             textLayer.frame = CGRectMake(_originSize.x - width - 3, tickY - labelHeight / 2, width, labelHeight);
-            CFStringRef fontName = (__bridge CFStringRef)font.fontName;
-            CGFontRef fontRef = CGFontCreateWithFontName(fontName);
-            textLayer.font = fontRef;
-            textLayer.fontSize = font.pointSize;
-            CGFontRelease(fontRef);
+            textLayer.font = tickFontRef;
+            textLayer.fontSize = tickFont.pointSize;
             
             textLayer.string = text;
             
@@ -287,6 +312,7 @@
             [self.layerArr addObject:textLayer];
 
         }
+        if (tickFontRef) CGFontRelease(tickFontRef);
         
         CAShapeLayer *shapeLayer = [CAShapeLayer layer];
         
@@ -324,65 +350,144 @@
     
 
     CGFloat groupX = _originSize.x + _drawFromOriginX + _typeSpace;
-    for (NSInteger i = 0; i<_valueArr.count; i++) {
-        
-        
-        NSArray *arr = _valueArr[i];
-
-        CGFloat groupWidth = arr.count * _columnWidth;
-        if (_xShowInfoText.count == _valueArr.count && arr.count) {
-            NSString *text = [_xShowInfoText[i] description];
-            UIFont *font = [UIFont systemFontOfSize:self.xDescTextFontSize];
-            CGSize size = [text boundingRectWithSize:CGSizeMake(groupWidth, CGFLOAT_MAX)
-                                             options:NSStringDrawingUsesLineFragmentOrigin
-                                          attributes:@{NSFontAttributeName:font} context:nil].size;
-            CATextLayer *label = [CATextLayer layer];
-            label.frame = CGRectMake(groupX, CGRectGetHeight(self.bounds) - _originSize.y + 5, groupWidth, ceil(size.height));
-            label.string = text;
-            label.fontSize = font.pointSize;
-            label.contentsScale = UIScreen.mainScreen.scale;
-            label.alignmentMode = kCAAlignmentCenter;
-            label.foregroundColor = (_drawTextColorForX_Y ?: UIColor.blackColor).CGColor;
-            [self.layerArr addObject:label];
-            [self.BGScrollView.layer addSublayer:label];
-        }
-        CGFloat baseline = CGRectGetHeight(self.bounds) - _originSize.y - 1;
-        if (_isShowLineChart && i < _lineValueArray.count && arr.count) {
-            CGPoint point = CGPointMake(groupX + groupWidth / 2, baseline - [_lineValueArray[i] doubleValue] * _perHeight);
+    CGFloat baseline = CGRectGetHeight(self.bounds) - _originSize.y - 1;
+    UIFont *categoryFont = [UIFont systemFontOfSize:self.xDescTextFontSize];
+    UIFont *numberFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
+    CGFloat scale = _perHeight, columnWidth = _columnWidth;
+    for (NSUInteger i = 0; i < _valueArr.count; i++) {
+        NSArray *group = [self groupForDisplay:_valueArr[i]];
+        CGFloat groupWidth = group.count * columnWidth;
+        NSString *title = _xShowInfoText.count == _valueArr.count ? [[_xShowInfoText[i] description] copy] : nil;
+        NSArray *colors = [self displayColorsForGroup:group index:i singleColumnGroups:singleColumnGroups];
+        if (_isShowLineChart && i < _lineValueArray.count && group.count) {
+            CGPoint point = CGPointMake(groupX + groupWidth / 2, baseline - [_lineValueArray[i] doubleValue] * scale);
             [self.drawLineValue addObject:[NSValue valueWithCGPoint:point]];
         }
-        for (NSInteger j = 0; j < arr.count; j++) {
-            CGFloat value = [self totalForColumn:arr[j]];
-            CGFloat height = value * _perHeight;
-            id colors = [self colorsForBar:arr[j] row:j group:i singleColumnGroups:singleColumnGroups];
-            CGFloat x = groupX + j * _columnWidth;
-            CGRect frame = CGRectMake(x, baseline - height, _columnWidth, height);
-            JHColumnItem *itemsView = [[JHColumnItem alloc] initWithFrame:frame perHeight:_perHeight
-                                                               valueArray:arr[j] colors:colors];
-            itemsView.clipsToBounds = YES;
-            itemsView.delegate = self;
-            itemsView.index = [NSIndexPath indexPathForRow:j inSection:i];
-            itemsView.indexPath = [JHIndexPath indexPathWithSection:(int)i row:(int)j index:0];
-            [self.showViewArr addObject:itemsView];
-            itemsView.frame = CGRectMake(x, baseline, _columnWidth, 0);
-            [self.BGScrollView addSubview:itemsView];
-
-            if (!animated) {
-                itemsView.frame = frame;
-                [self addValueLabel:value aboveColumn:itemsView];
-            } else {
-                [UIView animateWithDuration:1 animations:^{
-                    itemsView.frame = frame;
-                } completion:^(BOOL finished) {
-                    if (finished && itemsView.superview == self.BGScrollView) {
-                        [self addValueLabel:value aboveColumn:itemsView];
-                    }
-                }];
+        [self addTilesFrom:groupX count:group.count animated:animated render:^(JHColumnChart *chart, UIView *host, NSRange range, BOOL animate) {
+            if (title && NSLocationInRange(group.count / 2, range)) {
+                CGSize size = [title boundingRectWithSize:CGSizeMake(groupWidth, CGFLOAT_MAX)
+                                                  options:NSStringDrawingUsesLineFragmentOrigin
+                                               attributes:@{NSFontAttributeName:categoryFont} context:nil].size;
+                CATextLayer *label = [chart textLayerWithText:title fontSize:categoryFont.pointSize
+                                                       frame:CGRectMake(groupX, baseline + 6, groupWidth, ceil(size.height))
+                                                   alignment:kCAAlignmentCenter];
+                label.truncationMode = kCATruncationNone;
+                [chart addLayer:label toHost:host];
             }
-        }
+            for (NSUInteger j = range.location; j < NSMaxRange(range); j++) {
+                CGFloat value = [chart totalForColumn:group[j]];
+                CGFloat height = value * scale;
+                CGFloat x = groupX + j * columnWidth;
+                CGRect frame = CGRectMake(x, baseline - height, columnWidth, height);
+                JHColumnItem *bar = [[JHColumnItem alloc] initWithFrame:frame perHeight:scale
+                                                            valueArray:group[j] colors:colors[j]];
+                [chart addBar:bar toHost:host group:i index:j];
+                if (!animate) {
+                    [chart addValueLabel:value aboveColumn:bar font:numberFont host:host];
+                } else {
+                    bar.frame = CGRectMake(x, baseline, columnWidth, 0);
+                    [UIView animateWithDuration:1 animations:^{ bar.frame = frame; } completion:^(BOOL finished) {
+                        if (finished && bar.superview == host && (host == chart.BGScrollView || host.superview == chart.BGScrollView)) {
+                            [chart addValueLabel:value aboveColumn:bar font:numberFont host:host];
+                        }
+                    }];
+                }
+            }
+        }];
         groupX += groupWidth + _typeSpace;
     }
+    [self updateVisibleTilesAnimated:animated];
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
+}
+
+/// 保留已提交的堆叠数据，调用方之后改动数组时不会影响新滚入的条目。
+- (NSArray *)groupForDisplay:(NSArray *)group {
+    if (!_tiles) return group;
+    return [[NSArray alloc] initWithArray:group copyItems:YES];
+}
+
+/// 在本轮提交数据时完成颜色解析，滚动时沿用原组索引的颜色。
+- (NSArray *)displayColorsForGroup:(NSArray *)group index:(NSUInteger)index singleColumnGroups:(BOOL)singleColumnGroups {
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:group.count];
+    for (NSUInteger i = 0; i < group.count; i++) {
+        id itemColor = [self colorsForBar:group[i] row:i group:index singleColumnGroups:singleColumnGroups];
+        [colors addObject:_tiles ? [itemColor copy] : itemColor];
+    }
+    return colors;
+}
+
+/// 柱子与滚动窗口共用原数据的点击坐标。
+- (void)addBar:(JHColumnItem *)bar toHost:(UIView *)host group:(NSUInteger)group index:(NSUInteger)index {
+    bar.delegate = self;
+    bar.index = [NSIndexPath indexPathForRow:index inSection:group];
+    bar.indexPath = [JHIndexPath indexPathWithSection:(int)group row:(int)index index:0];
+    bar.clipsToBounds = YES;
+    [host addSubview:bar];
+    if (host == _BGScrollView) [self.showViewArr addObject:bar];
+}
+
+/// 小数据直接绘制，大数据按连续的位置存储渲染任务。
+- (void)addTilesFrom:(CGFloat)start count:(NSUInteger)count animated:(BOOL)animated render:(JHColumnTileRenderer)render {
+    if (!count) return;
+    if (!_tiles) {
+        render(self, _BGScrollView, NSMakeRange(0, count), animated);
+        return;
+    }
+    for (NSUInteger i = 0; i < count; i += JHColumnsPerTile) {
+        JHColumnTile *tile = [JHColumnTile new];
+        tile.range = NSMakeRange(i, MIN(JHColumnsPerTile, count - i));
+        tile.start = start + i * _columnWidth;
+        tile.end = tile.start + tile.range.length * _columnWidth;
+        tile.render = render;
+        [_tiles addObject:tile];
+    }
+}
+
+/// 用二分查找找出预绘制区间的第一项，只保留视口附近的柱图视图。
+- (void)updateVisibleTilesAnimated:(BOOL)animated {
+    if (!_tiles.count) return;
+    CGRect viewport = _BGScrollView.bounds;
+    BOOL horizontal = _renderedHorizontally;
+    CGFloat length = horizontal ? CGRectGetHeight(viewport) : CGRectGetWidth(viewport);
+    if (length <= 0) return;
+    CGFloat offset = horizontal ? CGRectGetMinY(viewport) : CGRectGetMinX(viewport);
+    CGFloat firstPosition = offset - length / 2;
+    CGFloat lastPosition = offset + length * 1.5;
+    NSUInteger first = 0, upper = _tiles.count;
+    while (first < upper) {
+        NSUInteger middle = first + (upper - first) / 2;
+        if (_tiles[middle].end <= firstPosition) first = middle + 1;
+        else upper = middle;
+    }
+    NSUInteger last = first;
+    while (last < _tiles.count && _tiles[last].start < lastPosition) last++;
+    NSRange visible = NSMakeRange(first, last - first);
+    if (NSEqualRanges(visible, _mountedRange)) return;
+    _mountedRange = visible;
+    for (NSNumber *key in _visibleTiles.allKeys) {
+        if (!NSLocationInRange(key.unsignedIntegerValue, visible)) {
+            [_visibleTiles[key] removeFromSuperview];
+            [_visibleTiles removeObjectForKey:key];
+        }
+    }
+    for (NSUInteger index = first; index < last; index++) {
+        NSNumber *key = @(index);
+        if (_visibleTiles[key]) continue;
+        JHColumnTile *tile = _tiles[index];
+        CGFloat tileLength = tile.end - tile.start;
+        CGRect frame = horizontal ? CGRectMake(0, tile.start, CGRectGetWidth(viewport), tileLength)
+                                  : CGRectMake(tile.start, 0, tileLength, CGRectGetHeight(viewport));
+        UIView *host = [[UIView alloc] initWithFrame:frame];
+        host.bounds = frame;
+        [_BGScrollView addSubview:host];
+        _visibleTiles[key] = host;
+        tile.render(self, host, tile.range, animated);
+    }
+}
+
+/// UIScrollView 每次移动时补齐刚进入视口的内容。
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self updateVisibleTilesAnimated:NO];
 }
 
 /// 返回同一根横条正负分段各自累加后的两端范围。
@@ -440,42 +545,46 @@
                                               minValue:minimum maxValue:maximum zeroX:zero];
 
     CGFloat y = top + _typeSpace;
+    CGFloat barHeight = _columnWidth;
     for (NSUInteger i = 0; i < _valueArr.count; i++) {
-        NSArray *group = _valueArr[i];
-        CGFloat groupHeight = group.count * _columnWidth;
-        if (i < _xShowInfoText.count && group.count) {
-            CGRect labelFrame = CGRectMake(2, y + (groupHeight - categoryHeight) / 2, MAX(0, categoryWidth - 4), categoryHeight);
-            [self addHorizontalLabel:[_xShowInfoText[i] description] fontSize:categoryFont.pointSize
-                              frame:labelFrame alignment:kCAAlignmentRight];
-        }
+        NSArray *group = [self groupForDisplay:_valueArr[i]];
+        CGFloat groupHeight = group.count * barHeight;
+        NSString *title = i < _xShowInfoText.count ? [[_xShowInfoText[i] description] copy] : nil;
+        NSArray *colors = [self displayColorsForGroup:group index:i singleColumnGroups:singleColumnGroups];
         if (_isShowLineChart && i < _lineValueArray.count && group.count && isfinite([_lineValueArray[i] doubleValue])) {
             CGPoint point = CGPointMake(zero + [_lineValueArray[i] doubleValue] * scale, y + groupHeight / 2);
             [self.drawLineValue addObject:[NSValue valueWithCGPoint:point]];
         }
-        for (NSUInteger j = 0; j < group.count; j++) {
-            id value = group[j];
-            CGPoint range = [self rangeForHorizontalBar:value];
-            CGRect frame = CGRectMake(zero + range.x * scale, y + j * _columnWidth,
-                                      (range.y - range.x) * scale, _columnWidth);
-            id colors = [self colorsForBar:value row:j group:i singleColumnGroups:singleColumnGroups];
-            JHColumnItem *bar = [[JHColumnItem alloc] initWithHorizontalFrame:frame
-                               originX:zero - frame.origin.x scale:scale values:value colors:colors];
-            bar.delegate = self;
-            bar.index = [NSIndexPath indexPathForRow:j inSection:i];
-            bar.indexPath = [JHIndexPath indexPathWithSection:(int)i row:(int)j index:0];
-            bar.clipsToBounds = YES;
-            [self.showViewArr addObject:bar];
-            [self.BGScrollView addSubview:bar];
-
-            if (range.x < 0) [self addHorizontalValue:range.x forBar:frame font:numberFont leftLimit:categoryWidth];
-            if (range.y > 0 || range.x == 0) [self addHorizontalValue:range.y forBar:frame font:numberFont leftLimit:categoryWidth];
-            if (animated) {
-                bar.frame = CGRectMake(zero, frame.origin.y, 0, frame.size.height);
-                [UIView animateWithDuration:self.animationDuration animations:^{ bar.frame = frame; }];
+        [self addTilesFrom:y count:group.count animated:animated render:^(JHColumnChart *chart, UIView *host, NSRange range, BOOL animate) {
+            if (title && NSLocationInRange(group.count / 2, range)) {
+                CGRect labelFrame = CGRectMake(2, y + (groupHeight - categoryHeight) / 2, MAX(0, categoryWidth - 4), categoryHeight);
+                CATextLayer *label = [chart textLayerWithText:title fontSize:categoryFont.pointSize
+                                                       frame:labelFrame alignment:kCAAlignmentRight];
+                [chart addLayer:label toHost:host];
             }
-        }
+            for (NSUInteger j = range.location; j < NSMaxRange(range); j++) {
+                id value = group[j];
+                CGPoint endpoints = [chart rangeForHorizontalBar:value];
+                CGRect frame = CGRectMake(zero + endpoints.x * scale, y + j * barHeight,
+                                          (endpoints.y - endpoints.x) * scale, barHeight);
+                JHColumnItem *bar = [[JHColumnItem alloc] initWithHorizontalFrame:frame originX:zero - frame.origin.x
+                                                                          scale:scale values:value colors:colors[j]];
+                [chart addBar:bar toHost:host group:i index:j];
+                if (endpoints.x < 0) {
+                    [chart addHorizontalValue:endpoints.x forBar:frame font:numberFont leftLimit:categoryWidth host:host];
+                }
+                if (endpoints.y > 0 || endpoints.x == 0) {
+                    [chart addHorizontalValue:endpoints.y forBar:frame font:numberFont leftLimit:categoryWidth host:host];
+                }
+                if (animate) {
+                    bar.frame = CGRectMake(zero, frame.origin.y, 0, frame.size.height);
+                    [UIView animateWithDuration:chart.animationDuration animations:^{ bar.frame = frame; }];
+                }
+            }
+        }];
         y += groupHeight + _typeSpace;
     }
+    [self updateVisibleTilesAnimated:animated];
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
 }
 
@@ -486,14 +595,17 @@
 }
 
 /// 正负堆叠分别标注两端累计值。
-- (void)addHorizontalValue:(CGFloat)value forBar:(CGRect)bar font:(UIFont *)font leftLimit:(CGFloat)leftLimit {
+- (void)addHorizontalValue:(CGFloat)value forBar:(CGRect)bar font:(UIFont *)font
+                 leftLimit:(CGFloat)leftLimit host:(UIView *)host {
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat height = ceil(font.lineHeight);
     CGFloat labelWidth = MIN(width * 0.18, [self horizontalValueLabelWidth:value font:font]);
     CGFloat x = value < 0 ? CGRectGetMinX(bar) - labelWidth - 3 : CGRectGetMaxX(bar) + 3;
     x = MAX(leftLimit, MIN(x, width - labelWidth));
-    [self addHorizontalLabel:[NSString stringWithFormat:@"%.2f", value] fontSize:font.pointSize
-                       frame:CGRectMake(x, CGRectGetMidY(bar) - height / 2, labelWidth, height) alignment:kCAAlignmentCenter];
+    CATextLayer *label = [self textLayerWithText:[NSString stringWithFormat:@"%.2f", value] fontSize:font.pointSize
+                                         frame:CGRectMake(x, CGRectGetMidY(bar) - height / 2, labelWidth, height)
+                                     alignment:kCAAlignmentCenter];
+    [self addLayer:label toHost:host];
 }
 
 /// 绘制横条的数值刻度和零值轴，避免和竖向柱图的分类标签混用。
@@ -530,8 +642,9 @@
         CGFloat width = MIN(chartWidth, ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width));
         CGFloat labelX = MAX(0, MIN(x - width / 2, chartWidth - width));
         if (labelX < nextLabelX) continue;
-        [self addHorizontalLabel:text fontSize:font.pointSize frame:CGRectMake(labelX, 0, width, ceil(font.lineHeight))
-                      alignment:kCAAlignmentCenter];
+        CATextLayer *label = [self textLayerWithText:text fontSize:font.pointSize
+                                             frame:CGRectMake(labelX, 0, width, ceil(font.lineHeight)) alignment:kCAAlignmentCenter];
+        [self addLayer:label toHost:_BGScrollView];
         nextLabelX = labelX + width + 3;
     }
     CAShapeLayer *guides = [CAShapeLayer layer];
@@ -543,8 +656,8 @@
     [self.BGScrollView.layer addSublayer:guides];
 }
 
-/// 按同一套样式绘制横条的数据、分类和数值轴标签。
-- (void)addHorizontalLabel:(NSString *)text fontSize:(CGFloat)fontSize frame:(CGRect)frame alignment:(NSString *)alignment {
+/// 统一创建按照数据坐标定位的标签。
+- (CATextLayer *)textLayerWithText:(NSString *)text fontSize:(CGFloat)fontSize frame:(CGRect)frame alignment:(NSString *)alignment {
     CATextLayer *label = [CATextLayer layer];
     label.frame = frame;
     label.string = text;
@@ -553,14 +666,18 @@
     label.alignmentMode = alignment;
     label.truncationMode = kCATruncationEnd;
     label.foregroundColor = (_drawTextColorForX_Y ?: UIColor.blackColor).CGColor;
-    [self.layerArr addObject:label];
-    [self.BGScrollView.layer addSublayer:label];
+    return label;
+}
+
+/// 仅将固定图层加入全局缓存，瓦片移出视口时自然回收其内容。
+- (void)addLayer:(CALayer *)layer toHost:(UIView *)host {
+    [host.layer addSublayer:layer];
+    if (host == _BGScrollView) [self.layerArr addObject:layer];
 }
 
 /// 柱顶文字按相同字号测量与绘制，在静态展示时同步添加。
-- (void)addValueLabel:(CGFloat)value aboveColumn:(JHColumnItem *)column {
+- (void)addValueLabel:(CGFloat)value aboveColumn:(JHColumnItem *)column font:(UIFont *)font host:(UIView *)host {
     NSString *text = [NSString stringWithFormat:@"%.2f", value];
-    UIFont *font = [UIFont systemFontOfSize:self.yDescTextFontSize];
     CGSize size = [text sizeWithAttributes:@{NSFontAttributeName:font}];
     CATextLayer *label = [CATextLayer layer];
     label.frame = CGRectMake(CGRectGetMidX(column.frame) - ceil(size.width) / 2,
@@ -570,8 +687,7 @@
     label.contentsScale = UIScreen.mainScreen.scale;
     label.alignmentMode = kCAAlignmentCenter;
     label.foregroundColor = (column.backgroundColor ?: self.drawTextColorForX_Y ?: UIColor.blackColor).CGColor;
-    [self.layerArr addObject:label];
-    [self.BGScrollView.layer addSublayer:label];
+    [self addLayer:label toHost:host];
 }
 
 /// 仅使用当前分组中心的坐标，折线与折点使用同一组值。
@@ -586,6 +702,7 @@
     line.fillColor = UIColor.clearColor.CGColor;
     line.strokeColor = _lineChartPathColor.CGColor;
     line.lineWidth = 2.5;
+    if (_tiles) line.zPosition = 1;
     [self.layerArr addObject:line];
     [self.BGScrollView.layer addSublayer:line];
     if (animated) {
@@ -595,11 +712,27 @@
         animation.duration = 1;
         [line addAnimation:animation forKey:@"strokeEnd"];
     }
+    if (_drawLineValue.count >= 64 && _lineChartValuePointColor && CGColorGetAlpha(_lineChartValuePointColor.CGColor) == 1) {
+        CGMutablePathRef markersPath = CGPathCreateMutable();
+        for (NSValue *value in _drawLineValue) {
+            CGPoint p = value.CGPointValue;
+            CGPathAddEllipseInRect(markersPath, NULL, CGRectMake(p.x - 4.5, p.y - 4.5, 9, 9));
+        }
+        CAShapeLayer *markers = [CAShapeLayer layer];
+        markers.path = markersPath;
+        markers.fillColor = _lineChartValuePointColor.CGColor;
+        if (_tiles) markers.zPosition = 1;
+        CGPathRelease(markersPath);
+        [self.layerArr addObject:markers];
+        [self.BGScrollView.layer addSublayer:markers];
+        return;
+    }
     for (NSValue *value in _drawLineValue) {
         CGPoint p = value.CGPointValue;
         CAShapeLayer *marker = [CAShapeLayer layer];
         marker.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x - 4.5, p.y - 4.5, 9, 9)].CGPath;
         marker.fillColor = _lineChartValuePointColor.CGColor;
+        if (_tiles) marker.zPosition = 1;
         [self.layerArr addObject:marker];
         [self.BGScrollView.layer addSublayer:marker];
     }
@@ -607,7 +740,12 @@
 
 /// 移除图表自有内容并释放缓存，取消中的柱动画不能回写旧标签。
 - (void)clear {
+    _hasRendered = NO;
     _renderedHorizontally = NO;
+    _tiles = nil;
+    _mountedRange = NSMakeRange(0, 0);
+    for (UIView *tile in _visibleTiles.allValues) [tile removeFromSuperview];
+    _visibleTiles = nil;
     for (UIView *view in _showViewArr) {
         [view removeFromSuperview];
         [view.layer removeAllAnimations];

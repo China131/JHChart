@@ -7,6 +7,17 @@
 //
 
 #import "JHChart.h"
+
+typedef struct {
+    NSUInteger indexPlusOne;
+    CGFloat x;
+} JHHorizontalTick;
+
+/// 优先居中显示刻度文字，在视图边缘调整起点以免末字符被裁切。
+static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
+    return MAX(CGRectGetMinX(bounds), MIN(center - width / 2, CGRectGetMaxX(bounds) - width));
+}
+
 @interface JHChart()
 
 
@@ -33,6 +44,74 @@
     _contentInsets = UIEdgeInsetsMake(10, 20, 10, 10);
     _chartOrigin = CGPointMake(_contentInsets.left, CGRectGetHeight(self.bounds) - _contentInsets.bottom);
     _animationDuration = 2;
+}
+
+/// 按 X 坐标筛选刻线，再为标签分配不重叠的空间。
+- (void)drawHorizontalTicks:(NSArray *)ticks
+                     origin:(CGPoint)origin
+                      width:(CGFloat)width
+                 labelOffset:(CGFloat)labelOffset
+                   position:(CGFloat (^)(NSUInteger index))position
+                    context:(CGContextRef)context {
+    if (!ticks.count || !position || !isfinite(width) || !isfinite(origin.x)) return;
+    CGFloat spacing = MAX(2, width / 4096);
+    NSUInteger count = (NSUInteger)floor(MAX(0, width) / spacing) + 1;
+    __attribute__((objc_precise_lifetime)) NSMutableData *slotsData =
+        [NSMutableData dataWithLength:count * sizeof(JHHorizontalTick)];
+    JHHorizontalTick *slots = slotsData.mutableBytes;
+    NSUInteger first = NSNotFound, last = 0;
+    JHHorizontalTick rightmost = {0};
+    for (NSUInteger i = 0; i < ticks.count; i++) {
+        CGFloat x = position(i);
+        if (!isfinite(x)) continue;
+        NSUInteger slot = (NSUInteger)MIN(count - 1, MAX(0, floor((x - origin.x) / spacing)));
+        if (!slots[slot].indexPlusOne || x < slots[slot].x) slots[slot] = (JHHorizontalTick){i + 1, x};
+        first = MIN(first, slot);
+        if (!rightmost.indexPlusOne || x > rightmost.x) {
+            rightmost = (JHHorizontalTick){i + 1, x};
+            last = slot;
+        }
+    }
+    if (first == NSNotFound) return;
+
+    CGFloat fontSize = self.xDescTextFontSize;
+    CGRect bounds = self.bounds;
+    CGFloat lineHeight = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
+    CGFloat labelY = MAX(origin.y, MIN(origin.y + labelOffset, CGRectGetMaxY(bounds) - lineHeight));
+    CGFloat lastLabelLeft = CGFLOAT_MAX;
+    if (first != last) {
+        NSString *lastLabel = [ticks[rightmost.indexPlusOne - 1] description];
+        CGFloat lastLabelWidth = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:lastLabel].width;
+        lastLabelLeft = JHAxisLabelLeft(rightmost.x, lastLabelWidth, bounds);
+        slots[last] = rightmost;
+    }
+
+    UIColor *color = self.xAndYLineColor;
+    CGFloat lastTick = -CGFLOAT_MAX, labelEnd = -CGFLOAT_MAX;
+    for (NSUInteger i = first; i <= last; i++) {
+        JHHorizontalTick tick = slots[i];
+        if (!tick.indexPlusOne) continue;
+        BOOL endpoint = i == first || i == last;
+        NSString *label = nil;
+        CGFloat labelLeft = 0, labelRight = 0;
+        if (tick.x >= labelEnd && (endpoint || tick.x < lastLabelLeft)) {
+            label = [ticks[tick.indexPlusOne - 1] description];
+            CGFloat labelWidth = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:label].width;
+            labelLeft = JHAxisLabelLeft(tick.x, labelWidth, bounds);
+            labelRight = labelLeft + labelWidth;
+            if (labelLeft < labelEnd || (!endpoint && labelRight + 2 > lastLabelLeft)) label = nil;
+        }
+        if (endpoint || label || (tick.x - lastTick >= 2 && rightmost.x - tick.x >= 2)) {
+            [self drawLineWithContext:context andStarPoint:CGPointMake(tick.x, origin.y)
+                          andEndPoint:CGPointMake(tick.x, origin.y - 3) andIsDottedLine:NO andColor:color];
+            lastTick = tick.x;
+        }
+        if (label) {
+            [self drawText:label andContext:context atPoint:CGPointMake(labelLeft, labelY)
+                 WithColor:color andFontSize:fontSize];
+            labelEnd = labelRight + 2;
+        }
+    }
 }
 
 -(void)showAnimation{
