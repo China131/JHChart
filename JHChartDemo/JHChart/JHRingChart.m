@@ -97,6 +97,16 @@ typedef struct {
     _customOrigin = YES;
 }
 
+/// 密集圆环沿用已有弧段，仅按新的显示倍率重画位图。
+- (void)setContentScaleFactor:(CGFloat)contentScaleFactor {
+    [super setContentScaleFactor:contentScaleFactor];
+    CALayer *canvas = _segmentsLayer.sublayers.firstObject;
+    if ([canvas isKindOfClass:JHRingSegmentLayer.class] && canvas.contentsScale != self.contentScaleFactor) {
+        canvas.contentsScale = self.contentScaleFactor;
+        [canvas setNeedsDisplay];
+    }
+}
+
 /// 移除上一轮渲染的环和标注。
 - (void)clear {
     _staticRenderingInputs = nil;

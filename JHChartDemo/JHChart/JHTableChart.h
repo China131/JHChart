@@ -76,7 +76,7 @@
 @property (nonatomic, assign) BOOL automaticallySizesRows;
 
 /**
- *  Table data font , default : [UIFont systemFontOfSize:15]
+ *  Body text font. Set to nil to restore the default 15-point system font.
  */
 @property (nonatomic, strong) UIFont * bodyTextFont;
 

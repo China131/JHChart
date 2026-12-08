@@ -10,6 +10,7 @@
 
 static void *JHTableViewportObservation = &JHTableViewportObservation;
 static const NSUInteger JHTableMeasurementWidthLimit = 8;
+static const CGFloat JHTableDefaultBodyFontSize = 15;
 
 @interface JHTableBackingLayer : CALayer
 @property (nonatomic) BOOL drawsInViewport;
@@ -149,7 +150,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     _tableChartTitleItemsHeight = 50;
     _lineColor = UIColor.darkGrayColor;
     _tableTitleFont = [UIFont systemFontOfSize:15];
-    _bodyTextFont = [UIFont systemFontOfSize:15];
+    _bodyTextFont = [UIFont systemFontOfSize:JHTableDefaultBodyFontSize];
     _tableTitleColor = UIColor.darkGrayColor;
     _bodyTextColor = UIColor.darkGrayColor;
     _contentViews = [NSMutableArray array];
@@ -764,6 +765,11 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 }
 
 #pragma mark - 数据行高及字体颜色处理
+/// 清空自定义字体时，测量和绘制都恢复为表格的默认字号。
+- (void)setBodyTextFont:(UIFont *)bodyTextFont {
+    _bodyTextFont = bodyTextFont ?: [UIFont systemFontOfSize:JHTableDefaultBodyFontSize];
+}
+
 /// 没有显式指定列标题字体时，持续使用当前的正文字体。
 - (UIFont *)colTitleFont {
     return _colTitleFont ?: self.bodyTextFont;

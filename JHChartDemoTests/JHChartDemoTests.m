@@ -592,6 +592,14 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 
 @implementation JHChartDemoTests
 
+/// 等到最后一个排队的指标任务把结果发布回主线程。
+- (void)waitForFinancialRebuild:(JHFinancialChart *)chart {
+    [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
+        return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
+    }] evaluatedWithObject:chart handler:nil];
+    [self waitForExpectationsWithTimeout:3 handler:nil];
+}
+
 /// 创建与 Demo 使用相同入口的折线图，并令测试同步绘制。
 - (JHObservedLine *)lineChart {
     JHObservedLine *line = [[JHObservedLine alloc] initWithFrame:CGRectMake(0, 0, 320, 240)
@@ -1040,6 +1048,31 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNotNil([segments.sublayers.firstObject animationForKey:@"strokeEnd"]);
     [ring clear];
     XCTAssertNil(segments.superlayer);
+}
+
+/// 无尺寸变更时，布局和显式刷新均能显示新倍率下的圆环位图。
+- (void)testDenseRingTracksDisplayScale {
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
+    ring.animationDuration = 0;
+    ring.contentScaleFactor = 1;
+    NSMutableArray *values = [NSMutableArray arrayWithCapacity:70];
+    for (NSUInteger i = 0; i < 70; i++) [values addObject:@1];
+    ring.valueDataArr = values;
+    [ring showAnimation];
+    for (NSNumber *scale in @[@1, @3, @2]) {
+        ring.contentScaleFactor = scale.doubleValue;
+        if (scale.doubleValue == 3) {
+            [ring setNeedsLayout];
+            [ring layoutIfNeeded];
+        } else {
+            [ring showAnimation];
+        }
+        CALayer *segments = [ring valueForKey:@"segmentsLayer"];
+        CALayer *canvas = segments.sublayers.firstObject;
+        [canvas displayIfNeeded];
+        XCTAssertEqual(canvas.contentsScale, scale.doubleValue);
+        XCTAssertNotNil(canvas.contents);
+    }
 }
 
 /// #44 仅数值改变时复用一份网格，替换数据图层。
@@ -1949,6 +1982,30 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [chart.layer displayIfNeeded];
     ChartPixel cleared = PixelInChartLayer(chart.layer, CGPointMake(65, 65));
     XCTAssertTrue(cleared.red > 210 && cleared.green > 210 && cleared.blue > 210);
+}
+
+/// 同时反转色阶和数值后，亚像素网格的每个单元格仍应显示相同的颜色。
+- (void)testSubpixelHeatmapPreservesColorOrder {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 180, 100)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.contentScaleFactor = 1;
+    chart.showsColorScale = NO;
+    ChartPixel pixels[2];
+    for (NSUInteger pass = 0; pass < 2; pass++) {
+        chart.minimumColor = pass ? UIColor.blueColor : UIColor.redColor;
+        chart.maximumColor = pass ? UIColor.redColor : UIColor.blueColor;
+        NSMutableArray *row = [NSMutableArray arrayWithCapacity:4096];
+        for (NSUInteger i = 0; i < 4096; i++) [row addObject:@((i + pass) % 2)];
+        chart.values = @[row];
+        [chart showAnimation];
+        [chart.layer displayIfNeeded];
+        pixels[pass] = PixelInChartLayer(chart.layer, CGPointMake(90, 50));
+    }
+    XCTAssertGreaterThan(pixels[0].red, pixels[0].green);
+    XCTAssertGreaterThan(pixels[0].blue, pixels[0].green);
+    XCTAssertEqual(pixels[0].red, pixels[1].red);
+    XCTAssertEqual(pixels[0].green, pixels[1].green);
+    XCTAssertEqual(pixels[0].blue, pixels[1].blue);
 }
 
 /// 批量填色保留透明度、行末缺测颜色和单元格间距。
@@ -3282,10 +3339,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
                                                                       low:10 close:30 volume:75];
     XCTAssertTrue([chart upsertSample:revision]);
     for (NSUInteger i = 4100; i < samples.count; i++) XCTAssertTrue([chart upsertSample:samples[i]]);
-    [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
-        return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
-    }] evaluatedWithObject:chart handler:nil];
-    [self waitForExpectationsWithTimeout:3 handler:nil];
+    [self waitForFinancialRebuild:chart];
     NSArray<JHFinancialSample *> *result = chart.samples;
     XCTAssertNil(FinancialIndicators(chart));
     XCTAssertEqualObjects([[chart valueForKey:@"priceAverages"] valueForKey:@"period"], (@[@7]));
@@ -3304,13 +3358,38 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     JHFinancialSample *older = [[JHFinancialSample alloc] initWithDate:[samples.firstObject.date dateByAddingTimeInterval:-86400]
                                                                  open:10 high:12 low:8 close:9 volume:40];
     XCTAssertEqual([chart prependSamples:@[older]], 1u);
-    [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
-        return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
-    }] evaluatedWithObject:chart handler:nil];
-    [self waitForExpectationsWithTimeout:3 handler:nil];
+    [self waitForFinancialRebuild:chart];
     XCTAssertEqual([[chart valueForKey:@"priceAverages"] firstObject], priceAverage);
     XCTAssertEqual([[chart valueForKey:@"volumeAverages"] firstObject], volumeAverage);
     XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"volumeAverages", 1), (40 + samples.firstObject.volume) / 2, 0.000001);
+}
+
+/// 前插排在指标重建之后时，均线仍包含入队期间的末根修订、追加及后续实时值。
+- (void)testQueuedFinancialPrependIncludesLiveTail {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(4203);
+    chart.priceMovingAveragePeriods = @[@3];
+    chart.volumeMovingAveragePeriods = @[@3];
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(1, 4200)]];
+    [self waitForFinancialRebuild:chart];
+
+    chart.indicators = JHFinancialIndicatorMACD;
+    XCTAssertTrue([[chart valueForKey:@"indicatorRebuildRunning"] boolValue]);
+    XCTAssertEqual([chart prependSamples:@[samples.firstObject]], 1u);
+    JHFinancialSample *revision = [[JHFinancialSample alloc] initWithDate:samples[4200].date
+        open:30 high:30 low:30 close:30 volume:75];
+    XCTAssertTrue([chart upsertSample:revision]);
+    XCTAssertTrue([chart upsertSample:samples[4201]]);
+    [self waitForFinancialRebuild:chart];
+    XCTAssertTrue([chart upsertSample:samples[4202]]);
+
+    NSArray<JHFinancialSample *> *result = chart.samples;
+    for (NSUInteger i = 4200; i <= 4202; i++) {
+        double price = (result[i - 2].close + result[i - 1].close + result[i].close) / 3;
+        double volume = (result[i - 2].volume + result[i - 1].volume + result[i].volume) / 3;
+        XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"priceAverages", i), price, 0.000001);
+        XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"volumeAverages", i), volume, 0.000001);
+    }
 }
 
 /// 缓存只在缺少完整数据时断开，有限极值的均值也保持有限。
@@ -3421,10 +3500,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     NSMutableArray *input = [[samples subarrayWithRange:NSMakeRange(0, 4200)] mutableCopy];
     for (NSUInteger i = 29; i < input.count; i += 29) input[i] = NSNull.null;
     [chart resetWithSamples:input];
-    [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
-        return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
-    }] evaluatedWithObject:chart handler:nil];
-    [self waitForExpectationsWithTimeout:3 handler:nil];
+    [self waitForFinancialRebuild:chart];
     XCTAssertNotNil([chart valueForKey:@"barSummaries"]);
 
     typedef struct { double open, high, low, close, volume; } Bar;
@@ -3693,6 +3769,26 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     chart.bounds = CGRectMake(0, 0, 480, 290);
     DisplayGauge(chart);
     XCTAssertTrue(chart.chartOrigin.x > center.x);
+}
+
+/// 读数已拆到子视图后，局部重绘也会显示新单位。
+- (void)testGaugePartialRedrawUpdatesUnit {
+    JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 320, 260)];
+    chart.drawnLabels = [NSMutableArray array];
+    chart.unit = @"m";
+    chart.value = 17;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    chart.value = 23;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"23m"]);
+
+    [chart.drawnLabels removeAllObjects];
+    chart.unit = @"km";
+    [chart setNeedsDisplayInRect:CGRectInset(chart.bounds, 20, 20)];
+    DisplayGauge(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"23km"]);
 }
 
 /// 越界读数裁到端点，无效轴域或非有限读数不会生成旧指针。
@@ -5277,6 +5373,23 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
+/// 清空自定义字体后，固定行高和自动行高都能继续测量和绘制正文。
+- (void)testTableHeightAfterClearingBodyFont {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 180, 300)];
+    table.dataArr = @[@[@"一行表格内容，用于验证默认字体下的自动换行和高度计算。"]];
+    table.automaticallySizesRows = YES;
+    CGFloat defaultHeight = [table heightFromThisDataSource];
+    table.bodyTextFont = [UIFont systemFontOfSize:32];
+    XCTAssertGreaterThan([table heightFromThisDataSource], defaultHeight);
+    table.automaticallySizesRows = NO;
+    table.bodyTextFont = nil;
+    XCTAssertEqual([table heightFromThisDataSource], table.minHeightItems + 2 * table.beginSpace);
+    table.automaticallySizesRows = YES;
+    XCTAssertEqual([table heightFromThisDataSource], defaultHeight);
+    [table showAnimation];
+    XCTAssertNoThrow(DrawChart(table));
+}
+
 /// 固定行高的单元格应为粗体和等宽文字预留实际占用的宽度。
 - (void)testTableMeasuresTheConfiguredBodyFont {
     JHObservedTable *table = [[JHObservedTable alloc] initWithFrame:CGRectMake(0, 0, 260, 130)];
@@ -5491,6 +5604,34 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         XCTAssertTrue(label.bounds.size.height >= label.font.lineHeight);
         XCTAssertTrue(CGRectContainsRect(chart.bounds, label.frame));
     }
+}
+
+/// 滚动容器后，VoiceOver 已持有的同一个轴元素也返回新的屏幕位置。
+- (void)testDenseRadarAccessibilityFrameFollowsScroll {
+    UIWindow *window = UIApplication.sharedApplication.delegate.window;
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 330, 300)];
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    scroll.contentSize = CGSizeMake(330, 600);
+    [window addSubview:scroll];
+    [self addTeardownBlock:^{ [scroll removeFromSuperview]; }];
+    JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 100, 330, 300)];
+    [scroll addSubview:radar];
+    NSMutableArray *titles = [NSMutableArray arrayWithCapacity:48];
+    for (NSUInteger i = 0; i < 48; i++) [titles addObject:[NSString stringWithFormat:@"轴 %lu", (unsigned long)i]];
+    radar.valueDescArray = titles;
+    [radar showAnimation];
+    UIView *canvas = radar.subviews.firstObject;
+    UIAccessibilityElement *axis = canvas.accessibilityElements.firstObject;
+    XCTAssertNotNil(axis);
+    XCTAssertEqual(axis.accessibilityContainer, canvas);
+    XCTAssertEqual(canvas.window, window);
+    CGRect before = axis.accessibilityFrame;
+    XCTAssertFalse(CGRectIsEmpty(before));
+    scroll.contentOffset = CGPointMake(0, 60);
+    CGRect after = axis.accessibilityFrame;
+    XCTAssertEqualWithAccuracy(CGRectGetMinY(after), CGRectGetMinY(before) - 60, 0.01,
+                               @"滚动前 %@，滚动后 %@，当前偏移 %@", NSStringFromCGRect(before),
+                               NSStringFromCGRect(after), NSStringFromCGPoint(scroll.contentOffset));
 }
 
 /// 密集雷达图保留每个轴的可访问名称，调整尺寸和启用点击时重建正确布局。

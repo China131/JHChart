@@ -1,11 +1,11 @@
-# JHChart 2.1.0
+# JHChart 2.2.0
 
 [![CI Status](http://img.shields.io/travis/简豪/JHChart.svg?style=flat)](https://travis-ci.org/简豪/JHChart)
 [![Version](https://img.shields.io/github/v/release/China131/JHChart)](https://github.com/China131/JHChart/releases)
 [![License](https://img.shields.io/cocoapods/l/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 [![Platform](https://img.shields.io/cocoapods/p/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 
-Version 2.1.0 adds live K-line updates, history pagination and technical indicators. [Version history](#version-history) · [Installation](#installation) · [Run the Demo App](#run-the-demo-app) · [Chart examples](#detailed-usage)
+Version 2.2.0 adds K-line date navigation, adjustable price scales, price lines and trade markers. It also improves rendering for dense charts. [Version history](#version-history) · [Installation](#installation) · [Run the Demo App](#run-the-demo-app) · [Chart examples](#detailed-usage)
 
 | K-line with indicators | Stacked area | Calendar heatmap |
 | --- | --- | --- |
@@ -15,6 +15,16 @@ Well, I admit that there are a lot of other graphics libraries on the GitHub. Bu
 
 
 ## Version history
+
+### 2.2.0 (2026-12-08)
+
+- **K-line charts.** Navigate to a date or date range, switch between linear and logarithmic price scales, and adjust the visible price range. Configure indicator periods and panel heights, and add price lines and buy, sell or event markers. [K-line examples](#k-line-examples)
+- **Rendering.** Dense line and wave charts retain peaks, troughs and gaps when sampling paths. Financial charts rebuild indicators in the background, tables reuse measured heights, and gauges redraw the needle separately when the value changes. [Rendering benchmarks](benchmarks/README.md)
+- **Correctness.** Price and volume moving averages include live candle revisions and appends received during a queued history load. Clearing a table’s body font restores the default, and partial gauge redraws refresh the displayed unit.
+- **Display and accessibility.** Dense heatmaps preserve color order when cells share a pixel. Dense rings redraw at the current display scale, and VoiceOver focus follows radar axis labels as the chart scrolls.
+- **Demo app.** Try price-axis controls, date navigation, indicator settings and annotations in the K-line example. The README includes updated simulator previews.
+
+[GitHub release](https://github.com/China131/JHChart/releases/tag/v2.2.0) · [Compare 2.1.0 to 2.2.0](https://github.com/China131/JHChart/compare/v2.1.0...v2.2.0)
 
 ### 2.1.0 (2026-12-08)
 
@@ -134,7 +144,7 @@ The previews on this page were captured from the Demo App on an iPhone 15 simula
 ### Swift Package Manager
 
 In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`.
-Select **Up to Next Major Version**, enter `2.1.0`, and add the **JHChart** product to your app target.
+Select **Up to Next Major Version**, enter `2.2.0`, and add the **JHChart** product to your app target.
 The package supports iOS 12 and later and Mac Catalyst 14 and later. It requires Swift tools 5.5 or later.
 
 ```swift
@@ -173,10 +183,10 @@ final class LineExampleViewController: UIViewController {
 
 ### CocoaPods
 
-Install version 2.1.0 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
+Install version 2.2.0 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
 
 ```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.1.0'
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.2.0'
 ```
 
 CocoaPods Trunk is [read-only](https://blog.cocoapods.org/CocoaPods-Specs-Repo/) and lists JHChart up to version 1.2.3.
@@ -189,7 +199,7 @@ pod 'JHChart', :path => '../JHChart'
 
 ### Development version
 
-The [K-line price scale and date navigation](#price-scale-and-date-navigation), [indicator controls](#indicator-parameters-and-panel-layout) and [annotations](#price-lines-and-markers) examples use the development version. The other examples work with 2.1.0. To track development on `master`, select **Branch** in Xcode or use this CocoaPods declaration.
+To track development on `master`, select **Branch** in Xcode or use this CocoaPods declaration.
 
 ```ruby
 pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :branch => 'master'
@@ -463,7 +473,7 @@ Use `resetWithSamples:` when the interval or symbol changes. It returns to the l
 
 ##### Price scale and date navigation
 
-This example uses the [development version](#development-version). Drag up or down on the price labels at the left of the main plot to zoom the price axis. Double-tap the same area to restore automatic scaling. The demo exposes the same controls through **价格轴** and **定位时间**.
+Drag up or down on the price labels at the left of the main plot to zoom the price axis. Double-tap the same area to restore automatic scaling. The demo exposes the same controls through **价格轴** and **定位时间**.
 
 ```objc
 chart.priceScaleMode = JHFinancialPriceScaleModeLogarithmic;
@@ -530,7 +540,7 @@ The Demo’s indicator menu includes MACD and RSI alongside these additions. Rep
 
 ##### Indicator parameters and panel layout
 
-This example uses the [development version](#development-version). Keep the selected indicators and the current time range while editing their settings. Drag the short handle at the upper right of a study panel to resize it. Double-tap the handle to collapse the panel. In the demo, use **指标设置** to edit parameters or restore panel heights.
+Keep the selected indicators and the current time range while editing their settings. Drag the short handle at the upper right of a study panel to resize it. Double-tap the handle to collapse the panel. In the demo, use **指标设置** to edit parameters or restore panel heights.
 
 ```objc
 chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI |
@@ -549,7 +559,7 @@ For long histories, the affected indicators rebuild in the background while the 
 
 <img src="docs/previews/kline-annotations.png" width="390" alt="Candlestick chart with a reference price line, buy and sell markers, and an event label">
 
-This example uses the [development version](#development-version). Add a labeled horizontal price line or place a buy, sell or event marker at a candle's opening time and a raw price. In the demo, choose **价格轴 → 显示样例标注**.
+Add a labeled horizontal price line or place a buy, sell or event marker at a candle's opening time and a raw price. In the demo, choose **价格轴 → 显示样例标注**.
 
 ```objc
 JHFinancialSample *candle = chart.samples.lastObject;

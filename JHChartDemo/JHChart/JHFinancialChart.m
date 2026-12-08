@@ -1062,6 +1062,8 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     JHFinancialSample *previous = order == NSOrderedSame ? last : nil;
     if (previous) _renderedSamples[count - 1] = sample;
     else [_renderedSamples addObject:sample];
+    // 尚未取得快照的前插任务须重算整条均线，才能包含这次末根变动。
+    _prependedAverageCount = 0;
     NSUInteger tail = _renderedSamples.count - 1;
     _denseBarDirtyFrom = MIN(_denseBarDirtyFrom, tail);
     if (_barSummaries) JHFinancialRefreshBarSummaries(_barSummaries, _renderedSamples, tail);

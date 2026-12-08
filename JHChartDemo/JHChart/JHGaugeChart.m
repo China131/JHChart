@@ -155,6 +155,12 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     [_readoutView setNeedsDisplay];
 }
 
+/// 读数视图与表盘共用 bounds，局部失效区域同步传递给两层。
+- (void)setNeedsDisplayInRect:(CGRect)rect {
+    [super setNeedsDisplayInRect:rect];
+    [_readoutView setNeedsDisplayInRect:rect];
+}
+
 /// 清除表盘与读数。
 - (void)clear {
     _hasScale = NO;

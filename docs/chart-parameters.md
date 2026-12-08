@@ -300,7 +300,7 @@ Factories return `nil` for invalid bounds or when no usable observations are ava
 
 Displays candlesticks or OHLC bars with panning, pinch zoom, volume, and a shared crosshair. Tap to select a candle. Long-press and slide to inspect adjacent candles. Default insets are `(24, 46, 22, 12)`. Use the view and update methods on the main thread.
 
-Live updates, history pagination, moving averages and indicators are available in 2.1.0. The price scale, date navigation, custom indicator parameters, panel controls and annotations below use the [development version](../README.md#development-version).
+Live updates, history pagination, moving averages and indicators have been available since 2.1.0. Version 2.2.0 adds price scale controls, date navigation, custom indicator parameters, panel controls and annotations.
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -349,7 +349,7 @@ Use `initWithDate:open:high:low:close:volume:` to create a `JHFinancialSample`. 
 
 | Method | Effect |
 | --- | --- |
-| `resetWithSamples:` | Commits a new symbol or period, follows its latest 60 candles, clears selection, enables history and invalidates outstanding history callbacks. The development version also restores automatic price scaling. |
+| `resetWithSamples:` | Commits a new symbol or period, follows its latest 60 candles, clears selection, enables history and invalidates outstanding history callbacks. Since 2.2.0, this also restores automatic price scaling. |
 | `upsertSample:` | Replaces the last candle when its open time matches, or appends a newer candle. Returns `NO` for an earlier time or while a replacement snapshot is awaiting commit. An already committed empty chart can receive its first candle. |
 | `prependSamples:` | Inserts a strictly ascending page of older candles and returns the count inserted. An overlapping tail is skipped. The visible candles, selection and configured window size are preserved. For long histories, moving averages and indicators refresh after the background rebuild. |
 | `scrollToLatest` | Returns to the latest candles and resumes following updates at the current zoom level. |

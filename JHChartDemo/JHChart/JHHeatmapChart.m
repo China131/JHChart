@@ -377,7 +377,10 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     if (_hasMissingTails) {
         [self drawMissingTailsInPlot:plot cellWidth:cellWidth cellHeight:cellHeight gutter:gutter context:context];
     }
-    if (_renderedCellCount >= 2048) {
+    // 只有相邻单元格之间至少隔一个设备像素时，重排填色才不会改变边缘混色。
+    CGAffineTransform device = CGContextGetCTM(context);
+    BOOL separatePixels = device.b == 0 && device.c == 0 && gutter * MIN(fabs(device.a), fabs(device.d)) >= 1;
+    if (_renderedCellCount >= 2048 && separatePixels) {
         [self drawDenseCellsInPlot:plot width:cellWidth height:cellHeight gutter:gutter from:lower to:upper context:context];
     } else {
         [self drawCellsInPlot:plot width:cellWidth height:cellHeight gutter:gutter from:lower to:upper context:context];

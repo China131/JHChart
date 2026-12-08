@@ -13,6 +13,26 @@ static double JHRadarValue(id value) {
     return [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
 }
 
+@interface JHRadarAxisElement : UIAccessibilityElement
+@property (nonatomic) CGRect labelFrame;
+@end
+
+@implementation JHRadarAxisElement
+
+/// 缓存标签在画布中的位置，滚动时按当前容器位置换算屏幕坐标。
+- (CGRect)accessibilityFrame {
+    UIView *canvas = self.accessibilityContainer;
+    UIScreen *screen = canvas.window.screen;
+    return screen ? [canvas convertRect:_labelFrame toCoordinateSpace:screen.coordinateSpace] : CGRectZero;
+}
+
+/// 容器坐标与轴标签使用同一份几何数据。
+- (CGRect)accessibilityFrameInContainerSpace {
+    return _labelFrame;
+}
+
+@end
+
 @interface JHRadarLabelCanvas : UIView
 @property (nonatomic, copy) NSArray<NSString *> *titles;
 @property (nonatomic, copy) NSData *positions;
@@ -46,14 +66,10 @@ static double JHRadarValue(id value) {
         const CGRect *positions = _positions.bytes;
         for (NSUInteger i = 0; i < _titles.count; i++) {
             if (!_titles[i].length || CGRectIsEmpty(positions[i])) continue;
-            UIAccessibilityElement *element = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:self];
+            JHRadarAxisElement *element = [[JHRadarAxisElement alloc] initWithAccessibilityContainer:self];
             element.accessibilityLabel = _titles[i];
             element.accessibilityTraits = UIAccessibilityTraitStaticText;
-            if (@available(iOS 10.0, *)) {
-                element.accessibilityFrameInContainerSpace = positions[i];
-            } else {
-                element.accessibilityFrame = UIAccessibilityConvertFrameToScreenCoordinates(positions[i], self);
-            }
+            element.labelFrame = positions[i];
             [elements addObject:element];
         }
         _axisAccessibilityElements = elements;

@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'JHChart'
-  s.version          = '2.1.0'
+  s.version          = '2.2.0'
   s.summary          = 'Customizable iOS charts drawn with UIKit and Core Animation.'
   s.homepage         = 'https://github.com/China131/JHChart'
   s.license          = { :type => 'MIT', :file => 'LICENSE' }
