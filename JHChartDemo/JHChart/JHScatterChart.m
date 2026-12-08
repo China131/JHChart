@@ -787,6 +787,8 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x - 3, point.y)
                  andIsDottedLine:NO andColor:self.xAndYLineColor];
         CGFloat value = _minY * (1 - fraction) + _maxY * fraction;
+        // 抹掉内部零刻度的插值误差，保留数据范围两端的小数。
+        if (i > 0 && i < 6 && fabs(value) <= MAX(fabs(_minY), fabs(_maxY)) * DBL_EPSILON) value = 0;
         NSString *format = _bubbleSizeArray || _maxY < 1 ? @"%.3g" : @"%.1f";
         NSString *text = [NSString stringWithFormat:format, value];
         CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];

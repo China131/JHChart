@@ -9,74 +9,62 @@
 #import "ViewController.h"
 #import "JHShowController.h"
 
-@interface ViewController ()<UITableViewDelegate,UITableViewDataSource>
-@property (nonatomic,strong) NSArray * itemsArr;
-@property (nonatomic,strong) UITableView * tableView;
+@interface ViewController () <UITableViewDelegate, UITableViewDataSource>
+@property (nonatomic, copy) NSArray<NSString *> *itemsArr;
 @end
 
 @implementation ViewController
 
+/// 列出可运行的图表示例，并让列表在旋转时与安全区一起调整。
 - (void)viewDidLoad {
     [super viewDidLoad];
-   
-    self.view.backgroundColor = [UIColor whiteColor];
+    self.title = @"JHChart 示例";
+    self.view.backgroundColor = UIColor.whiteColor;
+    self.itemsArr = @[
+        @"折线图-第一象限", @"折线图-第一二象限", @"折线图-第一四象限", @"折线图-全象限",
+        @"饼图", @"环状图", @"柱线组合图", @"表格", @"雷达图", @"散点图", @"横向条形图", @"气泡图",
+        @"堆叠面积图", @"百分比堆叠面积图", @"直方图", @"热力图", @"日历热力图",
+        @"区间带", @"区间柱", @"误差棒", @"箱线图", @"K 线图", @"OHLC 图",
+        @"瀑布图", @"漏斗图", @"仪表盘", @"甘特图", @"矩形树图", @"旭日图", @"桑基图", @"地图图表",
+        @"普通柱图", @"分组柱图", @"正值波形", @"双向波形"
+    ];
 
-    
-    _itemsArr = @[@"折线图-第一象限",@"折线图-第一二象限",@"折线图第一四象限",@"折线图-全象限",
-                  @"饼图",@"环状图",@"柱状图",@"表格",@"雷达图",@"散点图",@"横向条形图",@"气泡图",
-                  @"堆叠面积图",@"百分比堆叠面积图",@"直方图",@"热力图",@"日历热力图",
-                  @"区间带",@"区间柱",@"误差棒",@"箱线图",@"K 线图",@"OHLC 图",
-                  @"瀑布图",@"漏斗图",@"仪表盘",@"甘特图",@"矩形树图",@"旭日图",@"桑基图",@"地图图表"];
-
-    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, self.view.frame.size.width,self.view.frame.size.height - 64) style:UITableViewStylePlain];
-    _tableView.dataSource = self;
-    _tableView.delegate  =self;
-    [self.view addSubview:_tableView];
-    
+    UITableView *tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    tableView.translatesAutoresizingMaskIntoConstraints = NO;
+    tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    tableView.dataSource = self;
+    tableView.delegate = self;
+    [tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"example"];
+    [self.view addSubview:tableView];
+    UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [tableView.topAnchor constraintEqualToAnchor:safeArea.topAnchor],
+        [tableView.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor],
+        [tableView.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor],
+        [tableView.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor]
+    ]];
 }
 
-- (void)didReceiveMemoryWarning {
-    [super didReceiveMemoryWarning];
-    // Dispose of any resources that can be recreated.
-}
-
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    
-    return 1;
-}
-
+/// 返回可展示的示例数量。
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-
-    return _itemsArr.count;
+    return self.itemsArr.count;
 }
 
-
+/// 显示示例名称和详情入口。
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"reuseIdentifier"];
-    
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"reuseIdentifier"];
-    }
-    
-    cell.textLabel.text = _itemsArr[indexPath.row];
-    cell.textLabel.textAlignment = NSTextAlignmentCenter;
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"example" forIndexPath:indexPath];
+    cell.textLabel.text = self.itemsArr[indexPath.row];
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
 
-
--(void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath{
-    
-    
+/// 打开选定图表，使用列表名称作为导航标题。
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
     JHShowController *show = [JHShowController new];
-    
     show.index = indexPath.row;
-    
-    [self.navigationController pushViewController:show animated:YES];  
-    
-    
-    
+    show.title = self.itemsArr[indexPath.row];
+    [self.navigationController pushViewController:show animated:YES];
 }
-
 
 @end

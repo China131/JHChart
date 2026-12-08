@@ -9,32 +9,61 @@
 #import <XCTest/XCTest.h>
 
 @interface JHChartDemoUITests : XCTestCase
-
+@property (nonatomic, strong) XCUIApplication *app;
 @end
 
 @implementation JHChartDemoUITests
 
+/// 每个场景从竖屏示例列表启动。
 - (void)setUp {
     [super setUp];
-    
-    // Put setup code here. This method is called before the invocation of each test method in the class.
-    
-    // In UI tests it is usually best to stop immediately when a failure occurs.
     self.continueAfterFailure = NO;
-    // UI tests must launch the application that they test. Doing this in setup will make sure it happens for each test method.
-    [[[XCUIApplication alloc] init] launch];
-    
-    // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
+    XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
+    self.app = [XCUIApplication new];
+    [self.app launch];
 }
 
+/// 旋转用例结束后恢复竖屏。
 - (void)tearDown {
-    // Put teardown code here. This method is called after the invocation of each test method in the class.
+    XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
     [super tearDown];
 }
 
-- (void)testExample {
-    // Use recording to get started writing UI tests.
-    // Use XCTAssert and related functions to verify your tests produce the correct results.
+/// 打开真实的示例页面，沿用列表导航和导航栏。
+- (void)openDemo:(NSString *)name {
+    XCUIElement *table = self.app.tables.firstMatch;
+    XCTAssertTrue([table waitForExistenceWithTimeout:10]);
+    XCUIElement *cell = [table.cells containingType:XCUIElementTypeStaticText identifier:name].firstMatch;
+    for (NSUInteger pass = 0; pass < 8 && !cell.hittable; pass++) [table swipeUp];
+    XCTAssertTrue(cell.hittable);
+    [cell tap];
+    XCTAssertTrue([self.app.buttons[@"价格轴"] waitForExistenceWithTimeout:5]);
+}
+
+/// 点按 1 分钟分段中心，验证该触点由周期控件接收。
+- (void)testMinutePeriodReceivesCenterTap {
+    [self openDemo:@"K 线图"];
+    XCUIElement *minute = self.app.segmentedControls.buttons[@"1m"];
+    XCTAssertTrue([minute waitForExistenceWithTimeout:5]);
+    [[minute coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)] tap];
+    XCTAssertTrue(minute.exists && minute.selected);
+}
+
+/// 旋转到横屏后，图表下方的提示仍完整落在屏幕窗口内。
+- (void)testOHLCFitsLandscape {
+    [self openDemo:@"OHLC 图"];
+    XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
+    XCUIElement *window = self.app.windows.firstMatch;
+    NSPredicate *landscape = [NSPredicate predicateWithBlock:^BOOL(XCUIElement *element, NSDictionary *bindings) {
+        return element.frame.size.width > element.frame.size.height;
+    }];
+    XCTNSPredicateExpectation *rotated = [[XCTNSPredicateExpectation alloc] initWithPredicate:landscape object:window];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[rotated] timeout:10], XCTWaiterResultCompleted);
+    XCUIElement *hint = self.app.staticTexts[@"模拟行情 · 拖动左侧价格轴缩放 · 双击复位"];
+    XCTAssertTrue([hint waitForExistenceWithTimeout:5]);
+    XCTAssertTrue(!CGRectIsEmpty(hint.frame) && CGRectContainsRect(window.frame, hint.frame));
+    XCTAssertTrue(self.app.buttons[@"价格轴"].hittable);
+    XCTAssertTrue(self.app.buttons[@"定位时间"].hittable);
 }
 
 @end

@@ -76,7 +76,7 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 typedef struct { uint8_t red, green, blue, alpha; } ChartPixel;
 
 /// 实际合成一个像素，读取图层坐标处的颜色与透明度。
-static ChartPixel PixelInChartLayer(CALayer *layer, CGPoint point) {
+static ChartPixel PixelInChartLayerAtScale(CALayer *layer, CGPoint point, CGFloat scale) {
     ChartPixel pixel = {0};
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     CGContextRef bitmap = CGBitmapContextCreate(&pixel, 1, 1, 8, 4, rgb,
@@ -84,17 +84,27 @@ static ChartPixel PixelInChartLayer(CALayer *layer, CGPoint point) {
     CGColorSpaceRelease(rgb);
     if (!bitmap) return pixel;
     CGContextTranslateCTM(bitmap, 0, 1);
-    CGContextScaleCTM(bitmap, 1, -1);
-    CGContextTranslateCTM(bitmap, -floor(point.x), -floor(point.y));
+    CGContextScaleCTM(bitmap, scale, -scale);
+    CGContextTranslateCTM(bitmap, -floor(point.x * scale) / scale, -floor(point.y * scale) / scale);
     [layer renderInContext:bitmap];
     CGContextRelease(bitmap);
     return pixel;
 }
 
+/// 保留其他绘制测试的 1 倍采样坐标。
+static ChartPixel PixelInChartLayer(CALayer *layer, CGPoint point) {
+    return PixelInChartLayerAtScale(layer, point, 1);
+}
+
+/// 验证细线与子图层在指定倍率的实际颜色。
+static BOOL LayerDrawsBlueAtScale(CALayer *layer, CGPoint point, CGFloat scale) {
+    ChartPixel pixel = PixelInChartLayerAtScale(layer, point, scale);
+    return pixel.blue > 175 && pixel.red < 80 && pixel.green < 80 && pixel.alpha > 200;
+}
+
 /// 验证子图层经过滚动坐标转换后仍绘制预期颜色。
 static BOOL LayerDrawsBlueAtPoint(CALayer *layer, CGPoint point) {
-    ChartPixel pixel = PixelInChartLayer(layer, point);
-    return pixel.blue > 175 && pixel.red < 80 && pixel.green < 80 && pixel.alpha > 200;
+    return LayerDrawsBlueAtScale(layer, point, 1);
 }
 
 /// 创建指定时区中某一天的测试样本。
@@ -1611,6 +1621,14 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(chart.xLabels.lastObject, @"6");
     XCTAssertEqualObjects(chart.yLabels.firstObject, @"-2");
     XCTAssertEqualObjects(chart.yLabels.lastObject, @"4");
+
+    [chart.yLabels removeAllObjects];
+    chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(0, -1)],
+                             [NSValue valueWithCGPoint:CGPointMake(1, 5)]];
+    chart.bubbleSizeArray = @[@1, @4];
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertEqualObjects(chart.yLabels[1], @"0");
 }
 
 /// 无效尺寸保留原始数据下标。换尺寸、换数据和退出气泡模式都重新投影。
@@ -2346,6 +2364,9 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     pan.focalPoint = CGPointMake(CGRectGetMaxX(plot) - 12,
         CGRectGetMaxY(frame) + 1);
     XCTAssertEqual([chart panelHandleAtPoint:pan.focalPoint], 1u);
+    pan.translation = CGPointMake(0, -10);
+    pan.focalPoint = CGPointMake(pan.focalPoint.x, pan.focalPoint.y + pan.translation.y);
+    XCTAssertEqual([chart panelHandleAtPoint:pan.focalPoint], NSNotFound);
     pan.velocity = CGPointMake(0, -100);
     pan.reportedState = UIGestureRecognizerStateBegan;
     [chart handlePan:pan];
@@ -2602,6 +2623,34 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(chart.markerDraws > 100 && chart.markerDraws <= ceil(width / 1.2) + 1);
     XCTAssertNil([[JHFinancialMarker alloc] initWithCandleDate:samples[0].date price:NAN
         style:JHFinancialMarkerStyleBuy title:nil color:UIColor.greenColor]);
+}
+
+/// 乱序的同类型标记按时间定位，同一根 K 线保留最先提交的标记。
+- (void)testFinancialUnorderedMarkersPreserveSameDateOrder {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(12);
+    [chart resetWithSamples:samples];
+    chart.drawnText = [NSMutableArray array];
+    JHFinancialMarker *later = [[JHFinancialMarker alloc] initWithCandleDate:samples[9].date
+        price:samples[9].close style:JHFinancialMarkerStyleEvent title:@"Later" color:UIColor.blueColor];
+    JHFinancialMarker *first = [[JHFinancialMarker alloc] initWithCandleDate:samples[3].date
+        price:samples[3].close style:JHFinancialMarkerStyleEvent title:@"First" color:UIColor.blueColor];
+    JHFinancialMarker *second = [[JHFinancialMarker alloc] initWithCandleDate:samples[3].date
+        price:samples[3].close style:JHFinancialMarkerStyleEvent title:@"Second" color:UIColor.blueColor];
+    NSMutableArray *input = [NSMutableArray arrayWithArray:@[later, first, second]];
+    chart.markers = input;
+    DrawFinancialLayers(chart);
+    XCTAssertTrue([chart.drawnText containsObject:@"First"]);
+    XCTAssertTrue([chart.drawnText containsObject:@"Later"]);
+    XCTAssertFalse([chart.drawnText containsObject:@"Second"]);
+
+    [input exchangeObjectAtIndex:1 withObjectAtIndex:2];
+    XCTAssertEqualObjects(chart.markers, (@[later, first, second]));
+    chart.markers = input;
+    [chart.drawnText removeAllObjects];
+    DrawFinancialLayers(chart);
+    XCTAssertTrue([chart.drawnText containsObject:@"Second"]);
+    XCTAssertFalse([chart.drawnText containsObject:@"First"]);
 }
 
 /// 空位、精确端点、时间间隔和未提交的新数据都按已显示窗口处理。
@@ -3083,8 +3132,9 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     CGFloat height = chart.bounds.size.height - insets.top - insets.bottom;
     CGFloat priceBottom = insets.top + height * 0.76 - 10;
     CGFloat volumeBottom = chart.bounds.size.height - insets.bottom;
-    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(x, insets.top + 10)));
-    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(x, priceBottom - 10)));
+    CGFloat scale = chart.contentScaleFactor;
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, CGPointMake(x, insets.top + 10), scale));
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, CGPointMake(x, priceBottom - 10), scale));
     ChartPixel peak = PixelInChartLayer(chart.layer, CGPointMake(x, volumeBottom - height * 0.12));
     XCTAssertTrue(peak.blue > peak.red + 20);
 
@@ -3092,12 +3142,12 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     CGFloat tailX = insets.left + 997.5 * slot;
     CGFloat tailY = insets.top + (priceBottom - insets.top) * 0.2;
     CGPoint tailWick = CGPointMake(tailX, tailY);
-    XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, tailWick));
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer, tailWick, scale));
     JHFinancialSample *last = samples.lastObject;
     JHFinancialSample *revision = [[JHFinancialSample alloc] initWithDate:last.date open:10 high:18 low:9 close:10 volume:3];
     XCTAssertTrue([chart upsertSample:revision]);
     [chart.layer displayIfNeeded];
-    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, tailWick));
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, tailWick, scale));
 }
 
 /// 密集窗口平移后，离开视口的极值不会留在价格和成交量轴域。

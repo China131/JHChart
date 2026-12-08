@@ -126,6 +126,47 @@ static NSUInteger JHFinancialMarkerBound(NSArray<JHFinancialMarker *> *markers, 
 }
 
 typedef struct {
+    NSTimeInterval time;
+    NSUInteger index;
+} JHFinancialMarkerOrder;
+
+/// 先按开盘时间排序，同一时刻沿用提交顺序。
+static int JHFinancialCompareMarkers(const void *left, const void *right) {
+    const JHFinancialMarkerOrder *a = left, *b = right;
+    if (a->time != b->time) return a->time < b->time ? -1 : 1;
+    return (a->index > b->index) - (a->index < b->index);
+}
+
+/// 乱序输入只提取一次时间，排序过程不再向对象查询日期。
+static NSArray<JHFinancialMarker *> *JHFinancialSortMarkers(NSArray<JHFinancialMarker *> *group) {
+    NSMutableData *data = [NSMutableData dataWithLength:group.count * sizeof(JHFinancialMarkerOrder)];
+    JHFinancialMarkerOrder *order = data.mutableBytes;
+    NSUInteger index = 0;
+    for (JHFinancialMarker *marker in group) {
+        order[index] = (JHFinancialMarkerOrder){marker.candleDate.timeIntervalSinceReferenceDate, index};
+        index++;
+    }
+    qsort(order, group.count, sizeof(*order), JHFinancialCompareMarkers);
+    NSMutableArray *sorted = [NSMutableArray arrayWithCapacity:group.count];
+    for (NSUInteger i = 0; i < group.count; i++) [sorted addObject:group[order[i].index]];
+    return sorted;
+}
+
+/// 批量比较标记引用，识别内容未变的可变输入，同时保留快照隔离。
+static BOOL JHFinancialSameMarkers(NSArray *input, NSArray *snapshot) {
+    if (input == snapshot) return YES;
+    if (input.count != snapshot.count) return NO;
+    __unsafe_unretained id current[128], previous[128];
+    for (NSUInteger offset = 0; offset < input.count; offset += 128) {
+        NSRange range = NSMakeRange(offset, MIN(128, input.count - offset));
+        [input getObjects:current range:range];
+        [snapshot getObjects:previous range:range];
+        if (memcmp(current, previous, range.length * sizeof(id))) return NO;
+    }
+    return YES;
+}
+
+typedef struct {
     double open, high, low, close, volume;
 } JHFinancialBar;
 
@@ -150,8 +191,15 @@ typedef struct {
     NSUInteger count;
 } JHFinancialAverageWindow;
 
+typedef struct {
+    double close;
+    double volume;
+} JHFinancialAverageInput;
+
 /// 先按周期缩放，再用补偿求和减少滚动加减产生的误差和溢出。
-static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
+static inline void JHFinancialAdjustAverage(JHFinancialAverageWindow *window, double value, double scale, BOOL adding) {
+    if (!isfinite(value)) return;
+    value *= adding ? scale : -scale;
     double sum = window->sum + value;
     if (fabs(window->sum) >= fabs(value)) {
         window->correction += (window->sum - sum) + value;
@@ -159,6 +207,13 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
         window->correction += (value - sum) + window->sum;
     }
     window->sum = sum;
+    if (adding) window->count++; else window->count--;
+}
+
+/// 缺少完整周期时留空，已缩放的平均值还原后保持有限。
+static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NSUInteger period) {
+    if (window.count != period) return NAN;
+    return 2 * fmax(-DBL_MAX * 0.5, fmin(DBL_MAX * 0.5, window.sum + window.correction));
 }
 
 /// 每条均线以连续 double 缓存数值，末根更新只写末尾。
@@ -168,9 +223,9 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
 @property (nonatomic, strong) JHFinancialIndicatorSeries *series;
 @property (nonatomic, readonly) NSMutableData *values;
 @property (nonatomic) JHFinancialAverageWindow tail;
-- (void)rebuildPrefix:(NSUInteger)end samples:(NSArray *)samples;
+- (void)rebuildPrefix:(NSUInteger)end inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count;
 - (void)updateTailWithSamples:(NSArray *)samples replacing:(nullable JHFinancialSample *)previous;
-- (void)prependCount:(NSUInteger)count samples:(NSArray *)samples;
+- (void)prependCount:(NSUInteger)added inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count;
 @end
 
 @implementation JHFinancialAverage
@@ -180,31 +235,24 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     return _series.values;
 }
 
-/// 将移入、移出的样本计入同一个完整周期。
-- (void)applySample:(JHFinancialSample *)sample adding:(BOOL)adding toWindow:(JHFinancialAverageWindow *)window {
-    if (!sample) return;
-    double value = (_volume ? sample.volume : sample.close) * (0.5 / _period);
-    JHFinancialSum(window, adding ? value : -value);
-    if (adding) window->count++; else window->count--;
-}
-
-/// 缺少完整周期时留空，已缩放的平均值还原后保持有限。
-- (double)averageForWindow:(JHFinancialAverageWindow)window {
-    if (window.count != _period) return NAN;
-    return 2 * fmax(-DBL_MAX * 0.5, fmin(DBL_MAX * 0.5, window.sum + window.correction));
-}
-
 /// 初次计算全序列，或仅重算前插历史后受影响的前缀。
-- (void)rebuildPrefix:(NSUInteger)end samples:(NSArray *)samples {
-    _series.values.length = samples.count * sizeof(double);
+- (void)rebuildPrefix:(NSUInteger)end inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count {
+    _series.values.length = count * sizeof(double);
     double *values = _series.values.mutableBytes;
+    const NSUInteger period = _period;
+    const BOOL volume = _volume;
+    const double scale = 0.5 / period;
     JHFinancialAverageWindow window = {0};
     for (NSUInteger i = 0; i < end; i++) {
-        if (i >= _period) [self applySample:JHFinancialSampleAt(samples, i - _period) adding:NO toWindow:&window];
-        [self applySample:JHFinancialSampleAt(samples, i) adding:YES toWindow:&window];
-        values[i] = [self averageForWindow:window];
+        if (i >= period) {
+            JHFinancialAverageInput outgoing = inputs[i - period];
+            JHFinancialAdjustAverage(&window, volume ? outgoing.volume : outgoing.close, scale, NO);
+        }
+        JHFinancialAverageInput incoming = inputs[i];
+        JHFinancialAdjustAverage(&window, volume ? incoming.volume : incoming.close, scale, YES);
+        values[i] = JHFinancialAverageValue(window, period);
     }
-    if (end == samples.count) _tail = window;
+    if (end == count) _tail = window;
     [_series rebuildSummaries];
 }
 
@@ -212,21 +260,46 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
 - (void)updateTailWithSamples:(NSArray *)samples replacing:(JHFinancialSample *)previous {
     NSUInteger index = samples.count - 1;
     JHFinancialSample *outgoing = previous ?: (index >= _period ? JHFinancialSampleAt(samples, index - _period) : nil);
-    [self applySample:outgoing adding:NO toWindow:&_tail];
-    [self applySample:JHFinancialSampleAt(samples, index) adding:YES toWindow:&_tail];
-    [_series updateTail:[self averageForWindow:_tail] replacing:previous != nil];
+    JHFinancialSample *incoming = JHFinancialSampleAt(samples, index);
+    double scale = 0.5 / _period;
+    if (outgoing) JHFinancialAdjustAverage(&_tail, _volume ? outgoing.volume : outgoing.close, scale, NO);
+    if (incoming) JHFinancialAdjustAverage(&_tail, _volume ? incoming.volume : incoming.close, scale, YES);
+    [_series updateTail:JHFinancialAverageValue(_tail, _period) replacing:previous != nil];
 }
 
 /// 既有完整窗口的值随索引平移，只补算新页及最早的 period - 1 个旧点。
-- (void)prependCount:(NSUInteger)count samples:(NSArray *)samples {
+- (void)prependCount:(NSUInteger)added inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count {
     NSUInteger length = _series.values.length;
-    _series.values.length = samples.count * sizeof(double);
+    _series.values.length = count * sizeof(double);
     void *bytes = _series.values.mutableBytes;
-    memmove((uint8_t *)bytes + count * sizeof(double), bytes, length);
-    [self rebuildPrefix:count + MIN(samples.count - count, _period - 1) samples:samples];
+    memmove((uint8_t *)bytes + added * sizeof(double), bytes, length);
+    [self rebuildPrefix:added + MIN(count - added, _period - 1) inputs:inputs count:count];
 }
 
 @end
+
+/// 对象行情只读取一遍，价格和成交量均线共用连续输入。
+static void JHFinancialRebuildAverages(NSArray<JHFinancialAverage *> *averages, NSArray *samples, NSUInteger added) {
+    if (!averages.count) return;
+    NSUInteger count = samples.count, length = count;
+    if (added) {
+        NSUInteger maximumPeriod = 1;
+        for (JHFinancialAverage *average in averages) maximumPeriod = MAX(maximumPeriod, average.period);
+        length = added + MIN(count - added, maximumPeriod - 1);
+    }
+    NSMutableData *data = [NSMutableData dataWithLength:length * sizeof(JHFinancialAverageInput)];
+    JHFinancialAverageInput *inputs = data.mutableBytes;
+    NSUInteger index = 0;
+    for (id entry in samples) {
+        if (index == length) break;
+        JHFinancialSample *sample = [entry isKindOfClass:JHFinancialSample.class] ? entry : nil;
+        inputs[index++] = sample ? (JHFinancialAverageInput){sample.close, sample.volume} : (JHFinancialAverageInput){NAN, NAN};
+    }
+    for (JHFinancialAverage *average in averages) {
+        if (added) [average prependCount:added inputs:inputs count:count];
+        else [average rebuildPrefix:count inputs:inputs count:count];
+    }
+}
 
 typedef struct {
     JHFinancialIndicators indicator;
@@ -331,6 +404,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @property (nonatomic) NSUInteger denseBarStride;
 @property (nonatomic) NSUInteger denseBarDirtyFrom;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
+@property (nonatomic) CGPoint panTouchStart;
 @property (nonatomic, strong) UIPinchGestureRecognizer *pinch;
 @property (nonatomic, strong) UITapGestureRecognizer *tap;
 @property (nonatomic, strong) UITapGestureRecognizer *resetAxisTap;
@@ -696,23 +770,33 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 
 /// 一次按类型和时间索引标记，平移时只查询可见日期。
 - (void)setMarkers:(NSArray<JHFinancialMarker *> *)markers {
-    NSMutableArray<JHFinancialMarker *> *valid = [NSMutableArray array];
+    if (JHFinancialSameMarkers(markers, _markers)) return;
     NSArray<NSMutableArray<JHFinancialMarker *> *> *groups = @[
         [NSMutableArray array], [NSMutableArray array], [NSMutableArray array]
     ];
+    NSTimeInterval lastTime[] = {-INFINITY, -INFINITY, -INFINITY};
+    BOOL needsSort[] = {NO, NO, NO};
+    BOOL hasInvalidMarker = NO;
     for (JHFinancialMarker *marker in markers) {
-        if (![marker isKindOfClass:JHFinancialMarker.class]) continue;
-        [valid addObject:marker];
-        [groups[marker.style] addObject:marker];
+        if (![marker isKindOfClass:JHFinancialMarker.class]) {
+            hasInvalidMarker = YES;
+            continue;
+        }
+        JHFinancialMarkerStyle style = marker.style;
+        NSTimeInterval time = marker.candleDate.timeIntervalSinceReferenceDate;
+        needsSort[style] |= time < lastTime[style];
+        lastTime[style] = time;
+        [groups[style] addObject:marker];
     }
     NSMutableArray *sorted = [NSMutableArray arrayWithCapacity:groups.count];
-    for (NSMutableArray<JHFinancialMarker *> *group in groups) {
-        [sorted addObject:[group sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(JHFinancialMarker *a, JHFinancialMarker *b) {
-            return [a.candleDate compare:b.candleDate];
-        }]];
+    for (NSUInteger style = 0; style < groups.count; style++) {
+        [sorted addObject:needsSort[style] ? JHFinancialSortMarkers(groups[style]) : groups[style]];
     }
     _markersByStyle = sorted;
-    _markers = [valid copy];
+    _markers = hasInvalidMarker ? [markers filteredArrayUsingPredicate:
+        [NSPredicate predicateWithBlock:^BOOL(id marker, NSDictionary *bindings) {
+            return [marker isKindOfClass:JHFinancialMarker.class];
+        }]] : [markers copy] ?: @[];
     [self refreshAnnotationView];
 }
 
@@ -751,9 +835,9 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         average.period = period;
         average.volume = volume;
         average.series = [JHFinancialIndicatorSeries new];
-        [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
         [averages addObject:average];
     }
+    JHFinancialRebuildAverages(averages, _renderedSamples, 0);
     return averages;
 }
 
@@ -801,8 +885,8 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         _hasPendingSamples = NO;
         _historyRequest = nil;
         _denseBars = nil;
-        for (JHFinancialAverage *average in _priceAverages) [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
-        for (JHFinancialAverage *average in _volumeAverages) [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
+        NSArray *averages = [(_priceAverages ?: @[]) arrayByAddingObjectsFromArray:_volumeAverages ?: @[]];
+        JHFinancialRebuildAverages(averages, _renderedSamples, 0);
         [self rebuildIndicators];
         NSDate *currentDate = [self sampleAtIndex:_selectedSampleIndex].date;
         if (!currentDate || ![currentDate isEqualToDate:selectionDate]) _selectedSampleIndex = NSNotFound;
@@ -873,8 +957,8 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [_renderedSamples insertObjects:[samples subarrayWithRange:NSMakeRange(0, count)]
                          atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, count)]];
     _denseBars = nil;
-    for (JHFinancialAverage *average in _priceAverages) [average prependCount:count samples:_renderedSamples];
-    for (JHFinancialAverage *average in _volumeAverages) [average prependCount:count samples:_renderedSamples];
+    NSArray *averages = [(_priceAverages ?: @[]) arrayByAddingObjectsFromArray:_volumeAverages ?: @[]];
+    JHFinancialRebuildAverages(averages, _renderedSamples, count);
     [self rebuildIndicators];
     if (_selectedSampleIndex != NSNotFound) _selectedSampleIndex += count;
     if (_panning) _panOrigin = _visibleRange.location + count + _panShift;
@@ -1184,9 +1268,17 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 
 /// 在普通图面保留单击读数的响应速度。
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    if (recognizer == _pan) _panTouchStart = [touch locationInView:self];
     if (recognizer != _resetAxisTap) return YES;
     CGPoint point = [touch locationInView:self];
     return [self isPriceAxisPoint:point] || [self panelHandleAtPoint:point] != NSNotFound;
+}
+
+/// 使用手指落下的位置命中窄手柄，避免超过识别阈值后已离开手柄区域。
+- (CGPoint)startPointForPan:(UIPanGestureRecognizer *)recognizer {
+    if (recognizer == _pan) return _panTouchStart;
+    CGPoint location = [recognizer locationInView:self], translation = [recognizer translationInView:self];
+    return CGPointMake(location.x - translation.x, location.y - translation.y);
 }
 
 /// 双击主图价格刻度恢复自动缩放。
@@ -1204,7 +1296,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     if (recognizer != _pan) return [super gestureRecognizerShouldBegin:recognizer];
     CGPoint velocity = [_pan velocityInView:self];
     if (fabs(velocity.y) > fabs(velocity.x)) {
-        CGPoint point = [_pan locationInView:self];
+        CGPoint point = [self startPointForPan:_pan];
         return [self isPriceAxisPoint:point] || [self panelHandleAtPoint:point] != NSNotFound;
     }
     return _visibleRange.length > 0 && fabs(velocity.x) > fabs(velocity.y);
@@ -1240,7 +1332,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 /// 从拖动开始时的窗口计算位移，每跨过一根即可回看相邻周期。
 - (void)handlePan:(UIPanGestureRecognizer *)recognizer {
     if (recognizer.state == UIGestureRecognizerStateBegan) {
-        CGPoint point = [recognizer locationInView:self], velocity = [recognizer velocityInView:self];
+        CGPoint point = [self startPointForPan:recognizer], velocity = [recognizer velocityInView:self];
         if (fabs(velocity.y) > fabs(velocity.x) && [self isPriceAxisPoint:point]) {
             [self beginPriceAxisAdjustmentInPricePlot:[self panelsInPlot:[self plotRect]].price atPoint:point];
             return;
@@ -1391,10 +1483,10 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat slotWidth = [self dataWidthInPlot:plot] / _visibleRange.length;
     NSUInteger stride = [self strideForPlot:plot];
-    // 亚像素密集区间适当放宽指标的取样格，保留每格极值并减少路径点。
+    // 极密集视口合并更多样本，减少昂贵的折返描边，仍保留每格极值和断点。
     NSUInteger indicatorStride = stride;
     if (stride >= 4 && _indicators != JHFinancialIndicatorNone) {
-        CGFloat groupWidth = slotWidth < 1.0 / 32.0 ? 6.0 : 3.6;
+        CGFloat groupWidth = slotWidth < 1.0 / 32.0 ? 12.0 : 3.6;
         indicatorStride = (NSUInteger)MIN(_visibleRange.length, ceil(groupWidth / slotWidth));
     }
     const JHFinancialBar *bars = [self denseBarsForStride:stride];

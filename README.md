@@ -5,9 +5,11 @@
 [![License](https://img.shields.io/cocoapods/l/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 [![Platform](https://img.shields.io/cocoapods/p/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 
-Version 2.1.0 adds live K-line updates, history pagination and technical indicators. [Version history](#version-history) · [Installation](#installation) · [Chart examples and previews](#new-chart-types-in-200)
+Version 2.1.0 adds live K-line updates, history pagination and technical indicators. [Version history](#version-history) · [Installation](#installation) · [Run the Demo App](#run-the-demo-app) · [Chart examples](#detailed-usage)
 
-![some nice chart](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/JHChart.png)
+| K-line with indicators | Stacked area | Calendar heatmap |
+| --- | --- | --- |
+| <a href="#indicator-panels-and-scrubbing"><img src="docs/previews/kline-indicators.png" width="185" alt="K-line with MACD, RSI, volume and a crosshair"></a> | <a href="#stacked-area-and-100-stacked-area"><img src="docs/previews/stacked-area.png" width="290" alt="Three data series stacked by value"></a> | <a href="#calendar-heatmap"><img src="docs/previews/calendar-heatmap.png" width="290" alt="Daily activity rendered as a calendar heatmap"></a> |
 
 Well, I admit that there are a lot of other graphics libraries on the GitHub. But, because of my project needs, most of the library can not fully meet my needs. So I took out a little free time, I wrote a chart library. Initial plan to write only a few lines (my project needs), did not expect the release to GitHub after a number of friends told me that they need more styles.I don't want to tell them I just intend to do it here, so it's a bit of a development to the present 0.1.1 version, basically meet the needs of users before. Of course, the follow-up will continue to update, add more features.
 
@@ -121,6 +123,12 @@ A simple, feature rich and customizable iOS development chart library.
 [Click here](http://www.jianshu.com/p/299066102982) if you want to see the usage of the Chinese description.
 
 
+## Run the Demo App
+
+Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), select the **JHChartDemo** scheme, and run it on an iPhone simulator. The project builds the chart sources directly. The example list includes 35 runnable screens. In **K 线图**, use **组合示例** to switch between intraday, trend and volume views. The app generates its market data locally.
+
+The previews on this page were captured from the Demo App on an iPhone 15 simulator. The complete Objective-C implementations and sample data are in [JHShowController.m](JHChartDemo/JHShowController.m).
+
 ## Installation
 
 ### Swift Package Manager
@@ -133,10 +141,32 @@ The package supports iOS 12 and later and Mac Catalyst 14 and later. It requires
 import JHChart
 import UIKit
 
-let chart = JHLineChart(frame: CGRect(x: 0, y: 0, width: 320, height: 220))
-chart.xLineDataArr = ["Mon", "Tue", "Wed"]
-chart.valueArr = [[12, 18, 15]]
-chart.showAnimation()
+final class LineExampleViewController: UIViewController {
+    private let chart = JHLineChart(frame: .zero)
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .white
+
+        chart.xLineDataArr = ["Mon", "Tue", "Wed"]
+        chart.valueArr = [[12, 18, 15]]
+        chart.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(chart)
+
+        let area = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            chart.topAnchor.constraint(equalTo: area.topAnchor, constant: 12),
+            chart.leadingAnchor.constraint(equalTo: area.leadingAnchor, constant: 12),
+            chart.trailingAnchor.constraint(equalTo: area.trailingAnchor, constant: -12),
+            chart.heightAnchor.constraint(equalToConstant: 220)
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        chart.showAnimation()
+    }
+}
 ```
 
 [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
@@ -171,10 +201,12 @@ pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :branch => 'ma
 
 ### New chart types in 2.0.0
 
-Each preview is rendered by JHChart using the example data below. Import JHChart with `@import JHChart;` for Swift Package Manager, `#import <JHChart/JHChartHeader.h>` for CocoaPods, or `#import "JHChartHeader.h"` for copied sources. Use one Objective-C example at a time inside a view controller method. All examples use this frame inside the controller’s view.
+Import JHChart with `@import JHChart;` for Swift Package Manager, `#import <JHChart/JHChartHeader.h>` for CocoaPods, or `#import "JHChartHeader.h"` for copied sources. Run one Objective-C snippet at a time after the controller’s view has been laid out. The snippets share this initial frame. See the Demo App source for the complete screen and its sample data.
 
 ```objc
-CGRect frame = CGRectMake(12, 60, CGRectGetWidth(self.view.bounds) - 24, 264);
+CGRect safeArea = self.view.safeAreaLayoutGuide.layoutFrame;
+CGRect frame = CGRectMake(CGRectGetMinX(safeArea) + 12, CGRectGetMinY(safeArea) + 12,
+                          CGRectGetWidth(safeArea) - 24, 290);
 ```
 
 #### Bubble chart
@@ -183,17 +215,17 @@ CGRect frame = CGRectMake(12, 60, CGRectGetWidth(self.view.bounds) - 24, 264);
 
 ```objc
 JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:frame];
-chart.contentInsets = UIEdgeInsetsMake(20, 38, 28, 16);
+chart.contentInsets = UIEdgeInsetsMake(24, 38, 28, 16);
 chart.maxRadius = 28;
 chart.valueDataArray = @[
-    [NSValue valueWithCGPoint:CGPointMake(-2, -3)],
-    [NSValue valueWithCGPoint:CGPointMake(0, 1)],
-    [NSValue valueWithCGPoint:CGPointMake(2, 1)],
-    [NSValue valueWithCGPoint:CGPointMake(6, 3)]
+    [NSValue valueWithCGPoint:CGPointMake(-2, -1)],
+    [NSValue valueWithCGPoint:CGPointMake(0, 2)],
+    [NSValue valueWithCGPoint:CGPointMake(3, 2)],
+    [NSValue valueWithCGPoint:CGPointMake(7, 5)]
 ];
 chart.bubbleSizeArray = @[@3, @4, @9, @16];
 chart.levelEnable = YES;
-chart.levelValueArray = @[@0, @2];
+chart.levelValueArray = @[@0, @3];
 chart.levelColorArray = @[
     [UIColor colorWithRed:0.85 green:0.30 blue:0.24 alpha:0.8],
     [UIColor colorWithRed:0.16 green:0.46 blue:0.76 alpha:0.8],
@@ -215,7 +247,7 @@ Bubble area encodes the corresponding entry in `bubbleSizeArray`. Use `maxRadius
 
 ```objc
 JHLineChart *chart = [[JHLineChart alloc] initWithFrame:frame];
-chart.contentInsets = UIEdgeInsetsMake(20, 38, 24, 16);
+chart.contentInsets = UIEdgeInsetsMake(24, 38, 24, 16);
 chart.xLineDataArr = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May", @"Jun"];
 chart.valueArr = @[@[@12, @18, @17, @25, @20, @29],
                    @[@15, @14, @19, @21, @26, @18],
@@ -406,7 +438,7 @@ Supply samples in chronological order. By default the visible range follows the 
 
 ##### Live updates, history and moving averages
 
-The rest of the K-line examples require the [development version](#development-version).
+Use the same chart instance when updating its candles, loading history or switching intervals.
 
 ```objc
 chart.showsLatestPrice = YES;
@@ -473,7 +505,8 @@ Long-press any panel, then slide to read adjacent candles. Release to keep the l
 Enable indicators individually or in combination. The example below enables every addition.
 
 ```objc
-chart.indicators = JHFinancialIndicatorEMA | JHFinancialIndicatorBollingerBands |
+chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI |
+                   JHFinancialIndicatorEMA | JHFinancialIndicatorBollingerBands |
                    JHFinancialIndicatorVWAP | JHFinancialIndicatorSupertrend |
                    JHFinancialIndicatorKDJ | JHFinancialIndicatorATR |
                    JHFinancialIndicatorOBV | JHFinancialIndicatorDMI;
@@ -514,6 +547,8 @@ For long histories, the affected indicators rebuild in the background while the 
 
 ##### Price lines and markers
 
+<img src="docs/previews/kline-annotations.png" width="390" alt="Candlestick chart with a reference price line, buy and sell markers, and an event label">
+
 This example uses the [development version](#development-version). Add a labeled horizontal price line or place a buy, sell or event marker at a candle's opening time and a raw price. In the demo, choose **价格轴 → 显示样例标注**.
 
 ```objc
@@ -532,7 +567,7 @@ Annotations use a separate drawing layer. Marker timestamps stay attached to the
 
 ##### K-line examples
 
-Open **K 线图 → 组合示例** in the Demo. All three examples use simulated candles and support the same live updates, history loader and gestures. Add the shared Objective-C helpers below to a controller’s `.m` file and run one example inside a controller method. The previews use a 390 × 360 pt chart frame.
+Open **K 线图 → 组合示例** in the Demo. All three examples use simulated candles and support the same live updates, history loader and gestures. Add the shared Objective-C helpers below to a controller’s `.m` file and run one example inside a controller method. The previews include the Demo’s period selector and chart controls.
 
 ```objc
 static const NSTimeInterval KlineExampleEpoch = 1788220800;
@@ -858,95 +893,172 @@ column.gridLineCount = 4;
 
 [JHRadarChart parameters](docs/chart-parameters.md#jhradarchart)
 
-### JHLineChart
-**Description: JHLineChart can create a variety of data sources linear charts, including broken lines and curves, can be based on the data source to determine whether the multiple linear table. And, according to the needs of the interval fill color. At the same time the table supports the different needs of different quadrant, here is just set the first quadrant of the sample, the other quadrant of the use of the same method.**
+### Classic chart examples
 
+#### JHLineChart
 
-- first quardrant.
-![折线图1](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/折线图demo-1.png)    
+| First quadrant | First and second quadrants |
+| --- | --- |
+| <img src="docs/previews/line-first.png" width="366" alt="Two curves with a reference line"> | <img src="docs/previews/line-first-second.png" width="366" alt="Two filled curves across negative and positive X values"> |
+| **First and fourth quadrants** | **All four quadrants** |
+| <img src="docs/previews/line-first-fourth.png" width="366" alt="Curves above and below the horizontal axis"> | <img src="docs/previews/line-all-quadrants.png" width="366" alt="Line series across all four quadrants"> |
 
-  [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+```objc
+JHLineChart *chart = [[JHLineChart alloc] initWithFrame:frame];
+chart.xLineDataArr = @[@"Mon", @"Tue", @"Wed", @"Thu", @"Fri"];
+chart.valueArr = @[@[@12, @18, @14, @23, @27], @[@8, @12, @16, @15, @21]];
+chart.showYLevelLine = YES;
+chart.pathCurve = YES;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
 
-- first and second quardrant.
-![折线图2](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/折线图demo2.png)
+For quadrants with negative X values, supply the negative labels and the zero-to-positive labels as two arrays inside `xLineDataArr`. Each value series stays in display order. [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
 
-  [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+#### JHScatterChart
 
-- first and fouth quardrant.
-![折线图2](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/折线图demo3.png)  
+<img src="docs/previews/scatter.png" width="366" alt="Scatter plot with three colors assigned by Y-value thresholds">
 
-  [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+```objc
+JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:frame];
+chart.xLineDataArray = @[@0, @2, @4, @6, @8, @10];
+chart.valueDataArray = @[
+    [NSValue valueWithCGPoint:CGPointMake(1, 3.8)],
+    [NSValue valueWithCGPoint:CGPointMake(3.1, 7.6)],
+    [NSValue valueWithCGPoint:CGPointMake(7.3, 12.7)]
+];
+chart.levelEnable = YES;
+chart.levelValueArray = @[@5, @10];
+chart.levelColorArray = @[
+    [UIColor colorWithRed:0.14 green:0.44 blue:0.76 alpha:0.85],
+    [UIColor colorWithRed:0.07 green:0.56 blue:0.52 alpha:0.85],
+    [UIColor colorWithRed:0.79 green:0.37 blue:0.15 alpha:0.85]
+];
+[self.view addSubview:chart];
+[chart showAnimation];
+```
 
-*** 
-### JHScatterChart
-![折线图1](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/散点图demo1.png) 
+[JHScatterChart parameters](docs/chart-parameters.md#jhscatterchart) · [Bubble chart](#bubble-chart)
 
-[JHScatterChart parameters](docs/chart-parameters.md#jhscatterchart)
+#### JHColumnChart
 
+| Single columns | Grouped columns |
+| --- | --- |
+| <img src="docs/previews/column-single.png" width="366" alt="One column for each month"> | <img src="docs/previews/column-grouped.png" width="366" alt="Two columns side by side for each month"> |
+| **Stacked columns with a line** | **Horizontal bars** |
+| <img src="docs/previews/column-line.png" width="366" alt="Stacked monthly columns with a trend line overlay"> | <img src="docs/previews/horizontal-bars.png" width="366" alt="Horizontal stacked bars extending to both sides of zero"> |
 
+```objc
+JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:frame];
+chart.xShowInfoText = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May"];
+chart.valueArr = @[@[@12, @8], @[@18, @11], @[@14, @10], @[@20, @13], @[@23, @15]];
+chart.columnBGcolorsArr = @[
+    [UIColor colorWithRed:0.16 green:0.40 blue:0.72 alpha:1],
+    [UIColor colorWithRed:0.06 green:0.53 blue:0.54 alpha:1]
+];
+chart.columnWidth = 22;
+chart.typeSpace = 14;
+chart.gridLineCount = 4;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
 
-***
-### JHColumnChart
-**Description: JHColumnChart is a rolling column, you can set the data source you need to draw an array of flexible style, it not only set the column of different color, can also provide you a number of descriptive attributes used to mark different styles**
+Each outer element is a category. Use `@[@12, @8]` for two columns or `@[@[@12, @8]]` for one column with two stacked segments. Set `isShowLineChart` and supply one `lineValueArray` value per category for a trend line. Use `JHColumnChartOrientationHorizontal` for horizontal bars. [JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
 
+#### JHPieChart
 
+<img src="docs/previews/pie.png" width="366" alt="Five traffic sources with a legend and percentage labels">
 
-- ColumnChart for group
-![柱状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/柱状图demo1.png)
-
-  [JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
-
-- Nomal ColumnChart
-![柱状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/柱状图demo2.png)
-
-  [JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
-
-- ColumnChart with lineChart
-![柱状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/柱状图demo3.png)
-
-  [JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
-
-***
-
-## JHPieChart
-**Description: JHPieChart can be based on your data source and view size settings, automatically generate the appropriate size, and there is a hint of animation pie chart. When you click on a piece of pie chart, the animation shows the current cake block information.** 
-
-![饼状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/饼状图demo1.png)
+```objc
+JHPieChart *chart = [[JHPieChart alloc] initWithFrame:frame];
+chart.backgroundColor = UIColor.whiteColor;
+chart.valueArr = @[@36, @24, @18, @13, @9];
+chart.descArr = @[@"Search", @"For you", @"Direct", @"Shares", @"Other"];
+chart.showDescripotion = YES;
+chart.didClickType = JHPieChartDidClickTranslateToBig;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
 
 [JHPieChart parameters](docs/chart-parameters.md#jhpiechart)
 
-***
-## JHRingChart
-**Description: JHRingChart according to your data source, automatically calculate the proportion of relevant data, the animation shows a ring graph, and from each loop to elicit relevant information tips**
+#### JHRingChart
 
+<img src="docs/previews/ring.png" width="366" alt="Region shares in a ring chart with a centered caption and a legend">
 
-![环形图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/环状图demo1.png)
+```objc
+JHRingChart *chart = [[JHRingChart alloc] initWithFrame:frame];
+chart.valueDataArr = @[@0.5, @5, @2, @10, @6, @6];
+chart.segmentTitles = @[@"North", @"Northeast", @"East", @"South", @"Southwest", @"Northwest"];
+chart.centerText = @"Share";
+chart.labelPosition = JHRingChartLabelPositionBelow;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
 
 [JHRingChart parameters](docs/chart-parameters.md#jhringchart)
 
-***
+#### JHTableChart
 
-## JHTableChart
-**Description: JHTableChart for static drawing style changing table view, all the cell display style depends on the data source, do not need a special treatment of a cell, is very flexible and easy to use**
+<img src="docs/previews/table.png" width="366" alt="Inventory table with wrapped text and several values in individual cells">
 
+```objc
+JHTableChart *chart = [[JHTableChart alloc] initWithFrame:frame];
+chart.tableTitleString = @"Inventory";
+chart.colTitleArr = @[@"Model", @"Colors", @"Stock"];
+chart.dataArr = @[
+    @[@"Standard", @[@"White", @"Green"], @4],
+    @[@"Professional", @[@"Black", @"Silver"], @7]
+];
+chart.automaticallySizesRows = YES;
+CGRect tableFrame = chart.frame;
+tableFrame.size.height = [chart heightFromThisDataSource];
+chart.frame = tableFrame;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
 
+Wrap the chart in a vertical scroll view when the content is taller than the available space. The Demo does this for the table example. [JHTableChart parameters](docs/chart-parameters.md#jhtablechart)
 
-![表格图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/表格图demo-1.png)
+#### JHRadarChart
 
-[JHTableChart parameters](docs/chart-parameters.md#jhtablechart)
+<img src="docs/previews/radar.png" width="366" alt="Two shaded data series across six radar dimensions">
 
-***
-### JHRadarChart
-**Description: JHRadarChart can according to your incoming data description and calculation of drawing data, and pruning, the advantages and disadvantages of each attribute can reflect the image of the**
-
-
-![some nice chart](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/雷达图demo1.png) 
+```objc
+JHRadarChart *chart = [[JHRadarChart alloc] initWithFrame:frame];
+chart.valueDescArray = @[@"Attack", @"Support", @"Survival", @"Control", @"Farming", @"Other"];
+chart.valueDataArray = @[@[@80, @40, @100, @76, @75, @50], @[@50, @80, @30, @46, @35, @50]];
+chart.layerCount = 5;
+chart.showsAxisValuesOnTap = YES;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
 
 [JHRadarChart parameters](docs/chart-parameters.md#jhradarchart)
 
-### JHWaveChart
+#### JHWaveChart
 
-[JHWaveChart parameters](docs/chart-parameters.md#jhwavechart)
+| Positive waveform | Signed waveform |
+| --- | --- |
+| <img src="docs/previews/wave-positive.png" width="366" alt="Waveform whose sample amplitudes are all above the baseline"> | <img src="docs/previews/wave-signed.png" width="366" alt="Waveform alternating above and below the zero baseline"> |
+
+```objc
+JHWaveChartType type = JHWaveChartUpAndDownType;
+JHWaveChart *chart = [[JHWaveChart alloc] initWithFrame:frame andType:type];
+NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:41];
+NSMutableArray<NSNumber *> *values = [NSMutableArray arrayWithCapacity:41];
+for (NSUInteger i = 0; i <= 40; i++) {
+    double amplitude = (1 + 0.35 * sin(i * 0.15)) * sin(i * 0.54);
+    [values addObject:@(type == JHWaveChartUpType ? fabs(amplitude) : amplitude)];
+    [labels addObject:i % 8 == 0 ? [NSString stringWithFormat:@"%lu s", (unsigned long)(i / 4)] : @""];
+}
+chart.xLineDataArr = labels;
+chart.valueDataArr = values;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Use `JHWaveChartUpType` for positive amplitudes or `JHWaveChartUpAndDownType` to center zero vertically. The X-axis labels follow sample indices, so use an empty string at each unlabeled sample. [JHWaveChart parameters](docs/chart-parameters.md#jhwavechart)
 
 ### 联系方式
 * 邮箱：JHSilktree@icloud.com
