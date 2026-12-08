@@ -12,6 +12,7 @@
 
 static const NSUInteger JHColumnViewportThreshold = 64;
 static const NSUInteger JHColumnsPerTile = 16;
+static const NSUInteger JHColumnDetachedLayerBudget = 192;
 
 /// 统计分类名的显式换行，普通单行标签无需做文字排版。
 static NSUInteger JHColumnCategoryLineCount(NSString *text) {
@@ -68,9 +69,87 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 @property (nonatomic) CGFloat end;
 @property (nonatomic) NSRange range;
 @property (nonatomic, copy) JHColumnTileRenderer render;
+@property (nonatomic) BOOL renderedWithAnimation;
 @end
 
 @implementation JHColumnTile
+@end
+
+@interface JHColumnOverlayLayer : CALayer
+@property (nonatomic, copy) NSArray<NSValue *> *points;
+@property (nonatomic) BOOL horizontal;
+@property (nonatomic, strong) UIColor *lineColor;
+@property (nonatomic, strong) UIColor *pointColor;
+- (void)updateVisiblePaths;
+@end
+
+@implementation JHColumnOverlayLayer
+
+/// 分组坐标按滚动方向递增，二分查找视口附近的折点。
+- (NSUInteger)indexAtOrAfter:(CGFloat)position {
+    NSUInteger first = 0, end = _points.count;
+    while (first < end) {
+        NSUInteger middle = first + (end - first) / 2;
+        CGPoint point = _points[middle].CGPointValue;
+        if ((_horizontal ? point.y : point.x) < position) first = middle + 1;
+        else end = middle;
+    }
+    return first;
+}
+
+/// 只为可见曲线及相邻线段生成矢量路径，半透明折点仍按原顺序叠加。
+- (void)updateVisiblePaths {
+    CGRect frame = self.frame;
+    CGFloat minimum = _horizontal ? CGRectGetMinY(frame) : CGRectGetMinX(frame);
+    CGFloat maximum = _horizontal ? CGRectGetMaxY(frame) : CGRectGetMaxX(frame);
+    CGAffineTransform offset = CGAffineTransformMakeTranslation(-CGRectGetMinX(frame), -CGRectGetMinY(frame));
+    NSUInteger first = [self indexAtOrAfter:minimum - 13];
+    NSUInteger end = [self indexAtOrAfter:maximum + 13];
+    NSUInteger start = first ? first - 1 : 0;
+    NSMutableArray<CALayer *> *layers = [NSMutableArray array];
+    if (_lineColor && start < _points.count) {
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPoint point = _points[start].CGPointValue;
+        CGPathMoveToPoint(path, &offset, point.x, point.y);
+        for (NSUInteger i = start + 1; i < MIN(_points.count, end + 1); i++) {
+            point = _points[i].CGPointValue;
+            CGPathAddLineToPoint(path, &offset, point.x, point.y);
+        }
+        CAShapeLayer *line = [CAShapeLayer layer];
+        line.path = path;
+        line.fillColor = nil;
+        line.strokeColor = _lineColor.CGColor;
+        line.lineWidth = 2.5;
+        [layers addObject:line];
+        CGPathRelease(path);
+    }
+    CGColorRef pointColor = _pointColor.CGColor;
+    if (pointColor && first < end) {
+        BOOL opaque = CGColorGetAlpha(pointColor) == 1;
+        CGMutablePathRef markers = opaque ? CGPathCreateMutable() : NULL;
+        for (NSUInteger i = first; i < end; i++) {
+            CGPoint point = _points[i].CGPointValue;
+            CGRect dot = CGRectMake(point.x - 4.5, point.y - 4.5, 9, 9);
+            if (opaque) {
+                CGPathAddEllipseInRect(markers, &offset, dot);
+            } else {
+                CAShapeLayer *marker = [CAShapeLayer layer];
+                marker.path = [UIBezierPath bezierPathWithOvalInRect:CGRectApplyAffineTransform(dot, offset)].CGPath;
+                marker.fillColor = pointColor;
+                [layers addObject:marker];
+            }
+        }
+        if (markers) {
+            CAShapeLayer *marker = [CAShapeLayer layer];
+            marker.path = markers;
+            marker.fillColor = pointColor;
+            [layers addObject:marker];
+            CGPathRelease(markers);
+        }
+    }
+    self.sublayers = layers;
+}
+
 @end
 
 @interface JHColumnItem (HorizontalLayout)
@@ -108,6 +187,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 @property (nonatomic) BOOL renderedHorizontally;
 @property (nonatomic, strong) NSMutableArray<JHColumnTile *> *tiles;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, UIView *> *visibleTiles;
+@property (nonatomic, strong) NSCache<NSNumber *, UIView *> *detachedTiles;
+@property (nonatomic, strong) JHColumnOverlayLayer *overlayViewport;
+@property (nonatomic, weak) CAShapeLayer *animatedOverlayLine;
 @property (nonatomic) NSRange mountedRange;
 @end
 
@@ -304,6 +386,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (count >= JHColumnViewportThreshold) {
         _tiles = [NSMutableArray array];
         _visibleTiles = [NSMutableDictionary dictionary];
+        _detachedTiles = [NSCache new];
+        _detachedTiles.countLimit = 48;
+        _detachedTiles.totalCostLimit = JHColumnDetachedLayerBudget;
     }
     if (_renderedHorizontally) {
         [self drawHorizontalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated];
@@ -526,9 +611,21 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
 }
 
-/// 用二分查找找出预绘制区间的第一项，只保留视口附近的柱图视图。
+/// 缓存已经完成布局的离屏分块，按其柱、分段和标签的图层数限制占用。
+- (void)detachTileForKey:(NSNumber *)key {
+    UIView *host = _visibleTiles[key];
+    [host removeFromSuperview];
+    [_visibleTiles removeObjectForKey:key];
+    if (_tiles[key.unsignedIntegerValue].renderedWithAnimation) return;
+    NSUInteger cost = 1 + host.layer.sublayers.count;
+    for (UIView *bar in host.subviews) cost += bar.layer.sublayers.count;
+    if (cost <= JHColumnDetachedLayerBudget) [_detachedTiles setObject:host forKey:key cost:cost];
+}
+
+/// 用二分查找找出预绘制区间，滚回已见分块时复用完整的柱体和标注。
 - (void)updateVisibleTilesAnimated:(BOOL)animated {
     if (!_tiles.count) return;
+    [self updateOverlayViewport];
     CGRect viewport = _BGScrollView.bounds;
     BOOL horizontal = _renderedHorizontally;
     CGFloat length = horizontal ? CGRectGetHeight(viewport) : CGRectGetWidth(viewport);
@@ -549,13 +646,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _mountedRange = visible;
     for (NSNumber *key in _visibleTiles.allKeys) {
         if (!NSLocationInRange(key.unsignedIntegerValue, visible)) {
-            [_visibleTiles[key] removeFromSuperview];
-            [_visibleTiles removeObjectForKey:key];
+            [self detachTileForKey:key];
         }
     }
     for (NSUInteger index = first; index < last; index++) {
         NSNumber *key = @(index);
         if (_visibleTiles[key]) continue;
+        UIView *cached = [_detachedTiles objectForKey:key];
+        if (cached) {
+            [_detachedTiles removeObjectForKey:key];
+            _visibleTiles[key] = cached;
+            [_BGScrollView addSubview:cached];
+            continue;
+        }
         JHColumnTile *tile = _tiles[index];
         CGFloat tileLength = tile.end - tile.start;
         CGRect frame = horizontal ? CGRectMake(0, tile.start, CGRectGetWidth(viewport), tileLength)
@@ -564,8 +667,43 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         host.bounds = frame;
         [_BGScrollView addSubview:host];
         _visibleTiles[key] = host;
+        tile.renderedWithAnimation = animated;
         tile.render(self, host, tile.range, animated);
     }
+    if (_overlayViewport) [self placeOverlayAboveTiles];
+}
+
+/// 同时保持屏幕和图层快照的叠放顺序，滚动挂载的新柱体留在折线之后。
+- (void)placeOverlayAboveTiles {
+    CALayer *parent = _BGScrollView.layer;
+    CALayer *last = parent.sublayers.lastObject;
+    if (last == _overlayViewport) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (_animatedOverlayLine && _animatedOverlayLine != last) {
+        [parent insertSublayer:_animatedOverlayLine above:last];
+        last = _animatedOverlayLine;
+    }
+    [parent insertSublayer:_overlayViewport above:last];
+    [CATransaction commit];
+}
+
+/// 折线和圆点多预留半个视口，轻微滚动直接复用路径。
+- (void)updateOverlayViewport {
+    if (!_overlayViewport) return;
+    CGRect viewport = _BGScrollView.bounds;
+    CGRect content = CGRectMake(0, 0, MAX(viewport.size.width, _BGScrollView.contentSize.width),
+                                  MAX(viewport.size.height, _BGScrollView.contentSize.height));
+    CGRect visible = CGRectIntersection(viewport, content);
+    if (CGRectIsEmpty(visible) || CGRectContainsRect(_overlayViewport.frame, visible)) return;
+    CGRect padded = _renderedHorizontally ? CGRectInset(visible, 0, -viewport.size.height / 2) :
+                                           CGRectInset(visible, -viewport.size.width / 2, 0);
+    CGRect bounds = CGRectIntersection(CGRectIntegral(padded), content);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _overlayViewport.frame = bounds;
+    [_overlayViewport updateVisiblePaths];
+    [CATransaction commit];
 }
 
 /// UIScrollView 每次移动时补齐刚进入视口的内容。
@@ -778,6 +916,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 仅使用当前分组中心的坐标，折线与折点使用同一组值。
 - (void)drawOverlayLineAnimated:(BOOL)animated {
+    if (_tiles) {
+        JHColumnOverlayLayer *viewport = [JHColumnOverlayLayer layer];
+        viewport.zPosition = 2;
+        viewport.points = _drawLineValue;
+        viewport.horizontal = _renderedHorizontally;
+        viewport.lineColor = animated ? nil : _lineChartPathColor;
+        viewport.pointColor = _lineChartValuePointColor;
+        _overlayViewport = viewport;
+        [self.layerArr addObject:viewport];
+        [_BGScrollView.layer addSublayer:viewport];
+        [self updateOverlayViewport];
+        if (!animated) return;
+    }
     UIBezierPath *path = [UIBezierPath bezierPath];
     [path moveToPoint:[_drawLineValue.firstObject CGPointValue]];
     for (NSUInteger i = 1; i < _drawLineValue.count; i++) {
@@ -788,7 +939,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     line.fillColor = UIColor.clearColor.CGColor;
     line.strokeColor = _lineChartPathColor.CGColor;
     line.lineWidth = 2.5;
-    if (_tiles) line.zPosition = 1;
+    if (_tiles) {
+        line.zPosition = 1;
+        _animatedOverlayLine = line;
+    }
     [self.layerArr addObject:line];
     [self.BGScrollView.layer addSublayer:line];
     if (animated) {
@@ -797,6 +951,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         animation.toValue = @1;
         animation.duration = 1;
         [line addAnimation:animation forKey:@"strokeEnd"];
+    }
+    if (_tiles) {
+        [self placeOverlayAboveTiles];
+        return;
     }
     if (_drawLineValue.count >= 64 && _lineChartValuePointColor && CGColorGetAlpha(_lineChartValuePointColor.CGColor) == 1) {
         CGMutablePathRef markersPath = CGPathCreateMutable();
@@ -807,7 +965,6 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         CAShapeLayer *markers = [CAShapeLayer layer];
         markers.path = markersPath;
         markers.fillColor = _lineChartValuePointColor.CGColor;
-        if (_tiles) markers.zPosition = 1;
         CGPathRelease(markersPath);
         [self.layerArr addObject:markers];
         [self.BGScrollView.layer addSublayer:markers];
@@ -818,7 +975,6 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         CAShapeLayer *marker = [CAShapeLayer layer];
         marker.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x - 4.5, p.y - 4.5, 9, 9)].CGPath;
         marker.fillColor = _lineChartValuePointColor.CGColor;
-        if (_tiles) marker.zPosition = 1;
         [self.layerArr addObject:marker];
         [self.BGScrollView.layer addSublayer:marker];
     }
@@ -834,6 +990,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _mountedRange = NSMakeRange(0, 0);
     for (UIView *tile in _visibleTiles.allValues) [tile removeFromSuperview];
     _visibleTiles = nil;
+    _detachedTiles = nil;
+    _overlayViewport = nil;
+    _animatedOverlayLine = nil;
     for (UIView *view in _showViewArr) {
         [view removeFromSuperview];
         [view.layer removeAllAnimations];

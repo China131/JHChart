@@ -19,10 +19,19 @@
 
 @end
 
+typedef struct {
+    CGRect frame;
+    BOOL milestone;
+} JHGanttTaskFrame;
+
 @interface JHGanttChart ()
 @property (nonatomic, copy) NSArray<JHGanttTask *> *renderedTasks;
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSIndexSet *> *renderedPredecessors;
 @property (nonatomic, strong) NSDateFormatter *renderedFormatter;
+@property (nonatomic, strong) NSDateFormatter *defaultFormatter;
+@property (nonatomic, copy) NSArray<NSString *> *renderedTicks;
+@property (nonatomic, strong) NSData *taskFrames;
+@property (nonatomic) CGRect framePlot;
 @property (nonatomic) NSTimeInterval firstTime;
 @property (nonatomic) NSTimeInterval lastTime;
 @end
@@ -64,6 +73,7 @@
 - (void)showAnimation {
     _renderedTasks = [_tasks copy];
     _renderedPredecessors = _predecessorsByTaskIndex ? [[NSDictionary alloc] initWithDictionary:_predecessorsByTaskIndex copyItems:YES] : nil;
+    _taskFrames = nil;
     NSTimeInterval first = INFINITY, last = -INFINITY;
     for (NSUInteger i = 0; i < _renderedTasks.count; i++) {
         JHGanttTask *task = [self taskAtIndex:i];
@@ -80,16 +90,29 @@
         first = fmax(-DBL_MAX, first - pad);
         last = fmin(DBL_MAX, last + pad);
     }
+    NSDateFormatter *formatter = _dateFormatter ? [_dateFormatter copy] : [self defaultFormatterForIntraday:last - first < 86400];
+    if (formatter != _renderedFormatter || first != _firstTime || last != _lastTime) _renderedTicks = nil;
+    _renderedFormatter = formatter;
     _firstTime = first;
     _lastTime = last;
-    _renderedFormatter = [_dateFormatter copy];
-    if (!_renderedFormatter) {
-        _renderedFormatter = [NSDateFormatter new];
-        BOOL intraday = last - first < 86400;
-        _renderedFormatter.dateStyle = intraday ? NSDateFormatterNoStyle : NSDateFormatterShortStyle;
-        _renderedFormatter.timeStyle = intraday ? NSDateFormatterShortStyle : NSDateFormatterNoStyle;
-    }
     [self setNeedsDisplay];
+}
+
+/// 默认日期格式按展示粒度、地区和时区复用，变化时重新建立。
+- (NSDateFormatter *)defaultFormatterForIntraday:(BOOL)intraday {
+    NSDateFormatterStyle dateStyle = intraday ? NSDateFormatterNoStyle : NSDateFormatterShortStyle;
+    NSLocale *locale = NSLocale.currentLocale;
+    NSTimeZone *timeZone = NSTimeZone.defaultTimeZone;
+    if (!_defaultFormatter || _defaultFormatter.dateStyle != dateStyle ||
+        ![_defaultFormatter.locale isEqual:locale] || ![_defaultFormatter.timeZone isEqual:timeZone]) {
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.locale = locale;
+        formatter.timeZone = timeZone;
+        formatter.dateStyle = dateStyle;
+        formatter.timeStyle = intraday ? NSDateFormatterShortStyle : NSDateFormatterNoStyle;
+        _defaultFormatter = formatter;
+    }
+    return _defaultFormatter;
 }
 
 /// 清空显示内容，保留最后传入的配置。
@@ -97,6 +120,8 @@
     _renderedTasks = nil;
     _renderedPredecessors = nil;
     _renderedFormatter = nil;
+    _renderedTicks = nil;
+    _taskFrames = nil;
     [self setNeedsDisplay];
 }
 
@@ -122,16 +147,30 @@
 }
 
 /// 任务条和里程碑使用相同的行中心，依赖线与命中检测复用其矩形。
-- (CGRect)frameForTask:(JHGanttTask *)task index:(NSUInteger)index inPlot:(CGRect)plot {
+- (JHGanttTaskFrame)frameForTask:(JHGanttTask *)task index:(NSUInteger)index inPlot:(CGRect)plot {
+    if (!task) return (JHGanttTaskFrame){CGRectNull, NO};
     CGFloat rowHeight = plot.size.height / _renderedTasks.count;
-    CGFloat x = [self xForDate:task.startDate inPlot:plot], end = [self xForDate:task.endDate inPlot:plot];
+    CGFloat x = [self xForDate:task.startDate inPlot:plot];
     CGFloat y = plot.origin.y + rowHeight * (index + 0.5);
     if ([task.startDate isEqualToDate:task.endDate]) {
         CGFloat side = MIN(12, MIN(rowHeight * 0.60, plot.size.width / 2));
-        return CGRectMake(x - side / 2, y - side / 2, side, side);
+        return (JHGanttTaskFrame){CGRectMake(x - side / 2, y - side / 2, side, side), YES};
     }
+    CGFloat end = [self xForDate:task.endDate inPlot:plot];
     CGFloat height = MIN(20, rowHeight * 0.55);
-    return CGRectMake(x, y - height / 2, MAX(0, end - x), height);
+    return (JHGanttTaskFrame){CGRectMake(x, y - height / 2, MAX(0, end - x), height), NO};
+}
+
+/// 在同一个时间轴投影中，每行任务只计算一次屏幕矩形。
+- (NSData *)taskFramesInPlot:(CGRect)plot {
+    if (_taskFrames && CGRectEqualToRect(_framePlot, plot)) return _taskFrames;
+    NSUInteger count = _renderedTasks.count;
+    NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(JHGanttTaskFrame)];
+    JHGanttTaskFrame *frames = data.mutableBytes;
+    for (NSUInteger i = 0; i < count; i++) frames[i] = [self frameForTask:[self taskAtIndex:i] index:i inPlot:plot];
+    _taskFrames = data;
+    _framePlot = plot;
+    return data;
 }
 
 /// 用真实图形的边界进行点击定位，避免在里程碑外角误选。
@@ -139,11 +178,13 @@
     CGRect plot = [self timelineRect];
     if (!_renderedTasks.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
     NSUInteger index = (NSUInteger)((point.y - plot.origin.y) / plot.size.height * _renderedTasks.count);
-    JHGanttTask *task = [self taskAtIndex:index];
-    if (!task) return NSNotFound;
-    CGRect frame = [self frameForTask:task index:index inPlot:plot];
+    if (index >= _renderedTasks.count) return NSNotFound;
+    const JHGanttTaskFrame *frames = _taskFrames.bytes;
+    JHGanttTaskFrame layout = frames && CGRectEqualToRect(_framePlot, plot) ? frames[index] :
+                              [self frameForTask:[self taskAtIndex:index] index:index inPlot:plot];
+    CGRect frame = layout.frame;
     if (!CGRectContainsPoint(frame, point)) return NSNotFound;
-    if ([task.startDate isEqualToDate:task.endDate]) {
+    if (layout.milestone) {
         CGFloat distance = fabs(point.x - CGRectGetMidX(frame)) + fabs(point.y - CGRectGetMidY(frame));
         if (distance > frame.size.width / 2) return NSNotFound;
     }
@@ -159,37 +200,34 @@
 }
 
 /// 绘制单条完工到开工的依赖线，箭头朝向后置任务的起点。
-- (void)drawDependenciesInPlot:(CGRect)plot context:(CGContextRef)context {
+- (void)drawDependenciesInPlot:(CGRect)plot frames:(const JHGanttTaskFrame *)frames context:(CGContextRef)context {
     CGContextSetLineWidth(context, 1);
     CGContextSetStrokeColorWithColor(context, _dependencyColor.CGColor);
+    NSUInteger taskCount = _renderedTasks.count;
     [_renderedPredecessors enumerateKeysAndObjectsUsingBlock:^(NSNumber *target, NSIndexSet *sources, BOOL *stop) {
         NSUInteger end = target.unsignedIntegerValue;
-        JHGanttTask *successor = [self taskAtIndex:end];
-        if (!successor) return;
-        CGRect destination = [self frameForTask:successor index:end inPlot:plot];
+        if (end >= taskCount || CGRectIsNull(frames[end].frame)) return;
+        CGRect destination = frames[end].frame;
         [sources enumerateIndexesUsingBlock:^(NSUInteger start, BOOL *halt) {
-            JHGanttTask *predecessor = [self taskAtIndex:start];
-            if (!predecessor || start == end) return;
-            CGRect source = [self frameForTask:predecessor index:start inPlot:plot];
+            if (start >= taskCount || start == end || CGRectIsNull(frames[start].frame)) return;
+            CGRect source = frames[start].frame;
             CGFloat fromX = CGRectGetMaxX(source), fromY = CGRectGetMidY(source);
             CGFloat toX = CGRectGetMinX(destination), toY = CGRectGetMidY(destination);
             CGFloat bend = toX >= fromX ? (fromX + toX) / 2 : MIN(CGRectGetMaxX(plot), fromX + 8);
             CGFloat arrowSide = toX >= fromX ? -4 : 4;
-            CGContextMoveToPoint(context, fromX, fromY);
-            CGContextAddLineToPoint(context, bend, fromY);
-            CGContextAddLineToPoint(context, bend, toY);
-            CGContextAddLineToPoint(context, toX, toY);
-            CGContextMoveToPoint(context, toX + arrowSide, toY - 2.5);
-            CGContextAddLineToPoint(context, toX, toY);
-            CGContextAddLineToPoint(context, toX + arrowSide, toY + 2.5);
+            CGPoint elbow[] = {{fromX, fromY}, {bend, fromY}, {bend, toY}, {toX, toY}};
+            CGPoint arrow[] = {{toX + arrowSide, toY - 2.5}, {toX, toY}, {toX + arrowSide, toY + 2.5}};
+            CGContextAddLines(context, elbow, 4);
+            CGContextAddLines(context, arrow, 3);
             CGContextStrokePath(context);
         }];
     }];
 }
 
 /// 排期需要区分进度，例如 40% 进度只占任务条前 40%，里程碑绘制为菱形。
-- (void)drawTask:(JHGanttTask *)task frame:(CGRect)frame context:(CGContextRef)context {
-    if ([task.startDate isEqualToDate:task.endDate]) {
+- (void)drawTask:(JHGanttTask *)task layout:(JHGanttTaskFrame)layout context:(CGContextRef)context {
+    CGRect frame = layout.frame;
+    if (layout.milestone) {
         CGContextSetFillColorWithColor(context, _progressColor.CGColor);
         CGContextMoveToPoint(context, CGRectGetMidX(frame), CGRectGetMinY(frame));
         CGContextAddLineToPoint(context, CGRectGetMaxX(frame), CGRectGetMidY(frame));
@@ -211,12 +249,13 @@
     CGRect plot = [self timelineRect];
     if (!_renderedTasks.count || CGRectIsEmpty(plot)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
+    __attribute__((objc_precise_lifetime)) NSData *layout = [self taskFramesInPlot:plot];
+    const JHGanttTaskFrame *frames = layout.bytes;
     CGContextSaveGState(context);
     CGContextClipToRect(context, plot);
-    [self drawDependenciesInPlot:plot context:context];
+    [self drawDependenciesInPlot:plot frames:frames context:context];
     for (NSUInteger i = 0; i < _renderedTasks.count; i++) {
-        JHGanttTask *task = [self taskAtIndex:i];
-        if (task) [self drawTask:task frame:[self frameForTask:task index:i inPlot:plot] context:context];
+        if (!CGRectIsNull(frames[i].frame)) [self drawTask:_renderedTasks[i] layout:frames[i] context:context];
     }
     CGContextRestoreGState(context);
     UIFont *font = [UIFont systemFontOfSize:self.yDescTextFontSize];
@@ -234,15 +273,23 @@
     self.chartOrigin = CGPointMake(plot.origin.x, CGRectGetMaxY(plot));
     [self drawLineWithContext:context andStarPoint:self.chartOrigin andEndPoint:CGPointMake(CGRectGetMaxX(plot), self.chartOrigin.y)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
-    NSMutableArray<NSString *> *ticks = [NSMutableArray arrayWithCapacity:5];
-    for (NSUInteger i = 0; i <= 4; i++) {
-        double fraction = i / 4.0;
-        NSDate *date = [NSDate dateWithTimeIntervalSinceReferenceDate:_firstTime * (1 - fraction) + _lastTime * fraction];
-        [ticks addObject:[_renderedFormatter stringFromDate:date] ?: @""];
-    }
-    [self drawHorizontalTicks:ticks origin:self.chartOrigin width:plot.size.width labelOffset:5 position:^CGFloat(NSUInteger index) {
+    [self drawHorizontalTicks:[self ganttTimeTicks] origin:self.chartOrigin width:plot.size.width labelOffset:5 position:^CGFloat(NSUInteger index) {
         return [self xForFraction:index / 4.0 inPlot:plot];
     } context:context];
+}
+
+/// 相同时间轴上的刻度可用于进度刷新和旋转，日期样式或范围变化时重新格式化。
+- (NSArray<NSString *> *)ganttTimeTicks {
+    if (!_renderedTicks) {
+        NSMutableArray<NSString *> *ticks = [NSMutableArray arrayWithCapacity:5];
+        for (NSUInteger i = 0; i <= 4; i++) {
+            double fraction = i / 4.0;
+            NSDate *date = [NSDate dateWithTimeIntervalSinceReferenceDate:_firstTime * (1 - fraction) + _lastTime * fraction];
+            [ticks addObject:[_renderedFormatter stringFromDate:date] ?: @""];
+        }
+        _renderedTicks = ticks;
+    }
+    return _renderedTicks;
 }
 
 @end

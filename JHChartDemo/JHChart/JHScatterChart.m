@@ -23,7 +23,7 @@ static const NSUInteger JHScatterMaxDirectRasterPixels = 6000000;
 static const NSUInteger JHScatterStampBudget = 8 * 1024 * 1024;
 static const NSUInteger JHScatterStampCanvasExtent = 132;
 static const CGFloat JHScatterIntegralMaxRadius = 64;
-enum { JHScatterMaxBands = 4, JHScatterWorkBins = 256 };
+enum { JHScatterMaxBands = 6, JHScatterWorkBins = 256 };
 static const CGFloat JHScatterParallelWorkPixels = 4000000;
 
 typedef struct {
@@ -110,6 +110,8 @@ typedef struct { NSUInteger width, height; } JHScatterStampSize;
 @property (nonatomic, strong) id colorSpace;
 @property (nonatomic, strong) NSCache<NSNumber *, NSData *> *images;
 @property (nonatomic, copy) NSData *palette;
+@property (nonatomic, copy) NSData *discPalette;
+@property (nonatomic, strong) id discColorSpace;
 @property (nonatomic) BOOL alphaOnly;
 @property (nonatomic, strong) id stampCanvas;
 @end
@@ -299,11 +301,7 @@ static void JHScatterBlendDisc(uint32_t *pixels, NSUInteger width, NSInteger ban
         NSInteger right = MIN(last, MAX(left, (NSInteger)floor(center.x + strip.inner)));
         uint32_t *destination = pixels + row * width;
         JHScatterBlendDiscEdge(destination, first, left, center.x, strip, other, palette);
-        if (alpha == 255) {
-            for (NSInteger i = left; i < right; i++) destination[i] = solid;
-        } else {
-            for (NSInteger i = left; i < right; i++) destination[i] = JHMarkerBlendPixel(solid, destination[i], alpha);
-        }
+        JHMarkerBlendSolidRow(destination + left, right - left, solid, alpha);
         JHScatterBlendDiscEdge(destination, right, last, center.x, strip, other, palette);
     }
 }
@@ -378,13 +376,16 @@ static JHScatterBands JHScatterChooseBands(const JHScatterDot *dots, NSUInteger 
         bottom = MAX(bottom, CGRectGetMaxY(bounds));
     }
     if (estimatedPixels < JHScatterParallelWorkPixels) return serial;
+    // 只在极密集的宽视口使用额外分段，普通图表保留较小的并行开销。
+    if (estimatedPixels < 3 * JHScatterParallelWorkPixels) workers = MIN(workers, 4u);
     NSUInteger first = (NSUInteger)MAX(0, floor((top - area.origin.y) * scale));
     NSUInteger last = (NSUInteger)MIN(height, ceil((bottom - area.origin.y) * scale));
     if (last <= first || last - first < workers) return serial;
     JHScatterBands bands = {.count = workers};
     NSUInteger rows = last - first;
     for (NSUInteger i = 0; i <= workers; i++) bands.edges[i] = first + rows * i / workers;
-    if (rows * 3 < height * 2) JHScatterBalanceBands(dots, count, visible, area, scale, &bands);
+    // 半径随数据值变化时，即使点已铺满整个视口，各行的混合工作量仍可能相差很大。
+    JHScatterBalanceBands(dots, count, visible, area, scale, &bands);
     return bands;
 }
 
@@ -416,10 +417,14 @@ static void JHScatterDrawDiscBand(const JHScatterDot *dots, NSUInteger count, co
 
 /// 连续坐标也能在同一画布按原数据顺序绘制，不需要为每个圆分配遮罩。
 static CGImageRef JHScatterCreateDiscImage(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
-                                          NSArray *colors, CGColorSpaceRef rgb, CGRect area, CGFloat scale,
+                                          JHScatterStampCache *cache, CGColorSpaceRef rgb, CGRect area, CGFloat scale,
                                           NSUInteger width, NSUInteger height) {
     JHScatterPrepareIntegral();
-    NSData *palette = JHMarkerPalette(colors, rgb, YES);
+    if (!cache.discPalette || !CFEqual((__bridge CFTypeRef)cache.discColorSpace, rgb)) {
+        cache.discPalette = JHMarkerPalette(cache.colors, rgb, YES);
+        cache.discColorSpace = (__bridge id)rgb;
+    }
+    NSData *palette = cache.discPalette;
     if (!palette) return NULL;
     CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4, rgb,
                                                  kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
@@ -432,7 +437,7 @@ static CGImageRef JHScatterCreateDiscImage(const JHScatterDot *dots, NSUInteger 
     JHScatterBands bands = JHScatterChooseBands(dots, count, visible, area, scale, height);
     if (bands.count == 1) {
         JHScatterDrawDiscBand(dots, count, visible, pixels, entries, area, scale, width,
-                              bands.edges[0], bands.edges[1], bitmap, colors);
+                              bands.edges[0], bands.edges[1], bitmap, cache.colors);
     } else {
         dispatch_apply(bands.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t index) {
             JHScatterDrawDiscBand(dots, count, visible, pixels, entries, area, scale, width,
@@ -444,15 +449,25 @@ static CGImageRef JHScatterCreateDiscImage(const JHScatterDot *dots, NSUInteger 
     return image;
 }
 
-/// 窄视口在遮挡剔除后仍有足够多的点时，才为连续坐标创建位图。
-static BOOL JHScatterHasDenseVisibleDots(const uint8_t *visible, NSUInteger count) {
-    if (count < JHScatterUncachedRasterThreshold) return NO;
-    if (!visible) return YES;
-    NSUInteger remaining = JHScatterUncachedRasterThreshold;
-    for (NSUInteger i = 0; i < count; i++) {
-        if (visible[i] && --remaining == 0) return YES;
+/// 连续坐标按剩余点数和投影后的覆盖面积判断。少量大气泡也可能需要位图合成。
+static BOOL JHScatterShouldRasterUncached(const JHScatterDot *dots, NSUInteger count, const uint8_t *visible,
+                                         CGRect clip, CGFloat scale) {
+    if (count >= JHScatterUncachedRasterThreshold) {
+        if (!visible) return YES;
+        NSUInteger remaining = JHScatterUncachedRasterThreshold;
+        for (NSUInteger i = 0; i < count; i++) {
+            if (visible[i] && --remaining == 0) return YES;
+        }
     }
-    return NO;
+    NSUInteger samples = MIN(64, count);
+    CGFloat sampledArea = 0;
+    for (NSUInteger sample = 0; sample < samples; sample++) {
+        NSUInteger i = sample * count / samples;
+        if (visible && !visible[i]) continue;
+        CGRect hit = CGRectIntersection(clip, dots[i].bounds);
+        if (!CGRectIsEmpty(hit)) sampledArea += hit.size.width * hit.size.height * scale * scale;
+    }
+    return sampledArea * count >= samples * JHScatterParallelWorkPixels;
 }
 
 /// 将圆点混合到对齐设备像素的画布，重复位置仍可复用原遮罩。
@@ -478,9 +493,9 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
     BOOL largeCanvas = pixelCount > JHScatterMaxRasterPixels;
     BOOL repeated = !largeCanvas && JHScatterHasRepeatedStamps(dots, count, visible, area, scale);
     if (!repeated) {
-        if (!forContents || (!largeCanvas && !JHScatterHasDenseVisibleDots(visible, count)) ||
+        if (!forContents || (!largeCanvas && !JHScatterShouldRasterUncached(dots, count, visible, area, scale)) ||
             !JHMarkerColorsSupportRaster(cache.colors)) return NULL;
-        CGImageRef image = JHScatterCreateDiscImage(dots, count, visible, cache.colors, rgb, area, scale, width, height);
+        CGImageRef image = JHScatterCreateDiscImage(dots, count, visible, cache, rgb, area, scale, width, height);
         if (image) *drawnArea = area;
         return image;
     }

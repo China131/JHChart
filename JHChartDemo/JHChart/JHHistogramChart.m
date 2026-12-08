@@ -62,15 +62,8 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
 }
 
 /// 没有显式边界时以样本极值分箱，常量样本给出包含该值的非零区间。
-- (NSArray<NSNumber *> *)automaticEdgesForSamples:(NSData *)samples {
-    NSUInteger count = samples.length / sizeof(double);
+- (NSArray<NSNumber *> *)automaticEdgesForSampleCount:(NSUInteger)count minimum:(double)lower maximum:(double)upper {
     if (!count) return @[];
-    const double *values = samples.bytes;
-    double lower = values[0], upper = values[0];
-    for (NSUInteger i = 1; i < count; i++) {
-        lower = fmin(lower, values[i]);
-        upper = fmax(upper, values[i]);
-    }
     if (lower == upper) {
         double pad = fmax(0.5, fabs(lower) * 0.05);
         return @[@(fmax(-DBL_MAX, lower - pad)), @(fmin(DBL_MAX, upper + pad))];
@@ -90,13 +83,22 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
 /// 分箱一次，同时保存可访问的边界、计数和用于显示的高度。
 - (void)showAnimation {
     [self clear];
-    NSMutableData *samples = [NSMutableData dataWithCapacity:_samples.count * sizeof(double)];
+    __attribute__((objc_precise_lifetime)) NSMutableData *samples = [NSMutableData dataWithLength:_samples.count * sizeof(double)];
+    double *values = samples.mutableBytes;
+    NSUInteger sampleCount = 0;
+    double minimum = INFINITY, maximumSample = -INFINITY;
+    BOOL automatic = _binEdges == nil;
     for (NSNumber *sample in _samples) {
         if (![sample isKindOfClass:NSNumber.class]) continue;
         double value = sample.doubleValue;
-        if (isfinite(value)) [samples appendBytes:&value length:sizeof(value)];
+        if (!isfinite(value)) continue;
+        values[sampleCount++] = value;
+        if (automatic) {
+            minimum = fmin(minimum, value);
+            maximumSample = fmax(maximumSample, value);
+        }
     }
-    NSArray<NSNumber *> *edges = _binEdges ?: [self automaticEdgesForSamples:samples];
+    NSArray<NSNumber *> *edges = _binEdges ?: [self automaticEdgesForSampleCount:sampleCount minimum:minimum maximum:maximumSample];
     if (edges.count < 2) return;
 
     NSMutableData *edgeData = [NSMutableData dataWithLength:edges.count * sizeof(double)];
@@ -115,11 +117,18 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     NSUInteger bins = edges.count - 1, included = 0;
     NSMutableData *countData = [NSMutableData dataWithLength:bins * sizeof(NSUInteger)];
     NSUInteger *counts = countData.mutableBytes;
-    const double *values = samples.bytes;
-    for (NSUInteger i = 0; i < samples.length / sizeof(double); i++) {
+    double span = edgeValues[bins] - edgeValues[0];
+    double binsPerUnit = bins / span;
+    BOOL estimateBin = automatic && bins >= 8 && isfinite(binsPerUnit) && binsPerUnit > 0;
+    for (NSUInteger i = 0; i < sampleCount; i++) {
         double value = values[i];
         if (value < edgeValues[0] || value > edgeValues[bins]) continue;
-        counts[JHHistogramBinIndex(edgeValues, bins, value)]++;
+        NSUInteger bin = estimateBin ? MIN(bins - 1, (NSUInteger)((value - edgeValues[0]) * binsPerUnit)) : 0;
+        // 四舍五入或相邻边界合并后，用真实区间校正估算值。
+        if (!estimateBin || value < edgeValues[bin] || (bin + 1 < bins && value >= edgeValues[bin + 1])) {
+            bin = JHHistogramBinIndex(edgeValues, bins, value);
+        }
+        counts[bin]++;
         included++;
     }
 

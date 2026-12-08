@@ -9,6 +9,7 @@
 #import "JHTableChart.h"
 
 static void *JHTableViewportObservation = &JHTableViewportObservation;
+static const NSUInteger JHTableMeasurementWidthLimit = 8;
 
 @interface JHTableBackingLayer : CALayer
 @property (nonatomic) BOOL drawsInViewport;
@@ -60,6 +61,43 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
                 attributes:@{NSFontAttributeName:font} context:nil].size;
 }
 
+/// 普通不可变文本和数字的显示内容不会原地改变。
+static BOOL JHTableHasStableText(id value) {
+    return ([value isKindOfClass:NSString.class] && [value copy] == value) ||
+           [value isKindOfClass:NSNumber.class] || value == NSNull.null;
+}
+
+/// 只有无法原地改变高度的行和子行可以复用完整布局。
+static BOOL JHTableHasStableRows(NSArray<NSArray *> *rows, BOOL measuresText) {
+    for (NSArray *row in rows) {
+        if ([row isKindOfClass:NSMutableArray.class]) return NO;
+        for (id cell in row) {
+            if ([cell isKindOfClass:NSMutableArray.class]) return NO;
+            if (!measuresText) continue;
+            if ([cell isKindOfClass:NSArray.class]) {
+                for (id value in cell) if (!JHTableHasStableText(value)) return NO;
+            } else if (!JHTableHasStableText(cell)) {
+                return NO;
+            }
+        }
+    }
+    return YES;
+}
+
+/// 比较行引用及顺序，遇到替换就重新读取当前数据和可变性。
+static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
+    if (current == previous) return YES;
+    if (current.count != previous.count) return NO;
+    __unsafe_unretained id incoming[128], saved[128];
+    for (NSUInteger offset = 0; offset < current.count; offset += 128) {
+        NSRange range = NSMakeRange(offset, MIN(128, current.count - offset));
+        [current getObjects:incoming range:range];
+        [previous getObjects:saved range:range];
+        if (memcmp(incoming, saved, range.length * sizeof(id))) return NO;
+    }
+    return YES;
+}
+
 @interface JHTableChart () <UIGestureRecognizerDelegate>
 
 @property (nonatomic,assign)CGFloat tableWidth;
@@ -71,9 +109,13 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
 @property (nonatomic,strong)NSMutableArray<UIView *> *contentViews;
 @property (nonatomic, strong) NSMutableData *rowBottoms;
 @property (nonatomic, copy) NSArray *viewportLayoutInputs;
+@property (nonatomic, copy) NSArray *fullHeightInputs;
+@property (nonatomic, copy) NSArray<NSArray *> *fullHeightRows;
+@property (nonatomic) CGFloat fullHeight;
 @property (nonatomic, strong) UITapGestureRecognizer *cellTap;
 @property (nonatomic) BOOL renderingCleared;
 @property (nonatomic, strong) NSCache<NSNumber *, NSCache<NSString *, NSNumber *> *> *bodyHeightCache;
+@property (nonatomic, copy) NSDictionary<NSAttributedStringKey, id> *bodyMeasurementAttributes;
 @property (nonatomic, strong) UIFont *bodyHeightCacheFont;
 @property (nonatomic, weak) UIScrollView *viewportScrollView;
 @property (nonatomic, strong) JHTableViewportView *viewportView;
@@ -252,6 +294,8 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
     _dataArr = dataArr;
     _layoutRows = nil;
     _rowBottoms = nil;
+    _fullHeightRows = nil;
+    _fullHeightInputs = nil;
 }
 
 
@@ -458,17 +502,21 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
                          NSParagraphStyleAttributeName:JHCenteredTableTextStyle()} context:nil];
 }
 
-/// 按字体、实际列宽与当前文字复用换行结果，布局、点击和绘制均使用这份测量。
-- (CGFloat)measuredBodyTextHeight:(NSString *)text width:(CGFloat)width {
-    if (!text.length) return 0;
+/// 同一种字体下保留各个列宽的测量结果。
+- (void)prepareBodyMeasurementCaches {
     if (!_bodyHeightCache) {
         _bodyHeightCache = [NSCache new];
-        _bodyHeightCache.countLimit = 8;
+        _bodyHeightCache.countLimit = JHTableMeasurementWidthLimit;
     }
     if (![_bodyHeightCacheFont isEqual:_bodyTextFont]) {
         _bodyHeightCacheFont = _bodyTextFont;
+        _bodyMeasurementAttributes = @{NSFontAttributeName:_bodyTextFont};
         [_bodyHeightCache removeAllObjects];
     }
+}
+
+/// 为一列取得宽度对应的文字测量缓存。
+- (NSCache<NSString *, NSNumber *> *)bodyMeasurementsForWidth:(CGFloat)width {
     NSNumber *widthKey = @(width);
     NSCache<NSString *, NSNumber *> *measurements = [_bodyHeightCache objectForKey:widthKey];
     if (!measurements) {
@@ -477,22 +525,41 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
         measurements.totalCostLimit = 64 * 1024;
         [_bodyHeightCache setObject:measurements forKey:widthKey];
     }
+    return measurements;
+}
+
+/// 按字体、实际列宽与当前文字复用换行结果，布局、点击和绘制均使用这份测量。
+- (CGFloat)measuredBodyTextHeight:(NSString *)text width:(CGFloat)width {
+    if (!text.length) return 0;
+    [self prepareBodyMeasurementCaches];
+    return [self measuredBodyTextHeight:text width:width measurements:[self bodyMeasurementsForWidth:width]];
+}
+
+/// 批量布局重用当前列的缓存引用，单独绘制时再查找对应列宽。
+- (CGFloat)measuredBodyTextHeight:(NSString *)text width:(CGFloat)width measurements:(NSCache<NSString *, NSNumber *> *)measurements {
+    if (!text.length) return 0;
+    if (!measurements) measurements = [self bodyMeasurementsForWidth:width];
     NSNumber *savedHeight = [measurements objectForKey:text];
     if (savedHeight) return savedHeight.doubleValue;
 
     CGRect bounds = [text boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
                                       options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                                   attributes:@{NSFontAttributeName:_bodyTextFont} context:nil];
+                                   attributes:_bodyMeasurementAttributes context:nil];
     CGFloat height = ceil(bounds.size.height);
     [measurements setObject:@(height) forKey:[text copy] cost:sizeof(CGFloat) + text.length * sizeof(unichar)];
     return height;
 }
 
+/// 采集会改变列宽和行高的布局属性，并保存调用方可能原地更新的列宽。
+- (NSArray *)currentTableLayoutInputs {
+    return @[@(CGRectGetWidth(self.bounds)), @(_beginSpace), @(_colTitleArr.count),
+        @(self.colTitleHeight), @(_tableTitleString.length ? _tableChartTitleItemsHeight : 0),
+        @(_minHeightItems), @(_automaticallySizesRows), _bodyTextFont, [_colWidthArr copy] ?: @[]];
+}
+
 /// 绘制和点击只测量覆盖目标范围的行，计算完整高度时传入无限制的范围。
 - (void)layoutThroughY:(CGFloat)bottom {
-    NSArray *inputs = _viewportView ? @[@(CGRectGetWidth(self.bounds)), @(_beginSpace), @(_colTitleArr.count),
-        @(self.colTitleHeight), @(_tableTitleString.length ? _tableChartTitleItemsHeight : 0),
-        @(_minHeightItems), @(_automaticallySizesRows), _bodyTextFont, [_colWidthArr copy] ?: @[]] : nil;
+    NSArray *inputs = _viewportView ? [self currentTableLayoutInputs] : nil;
     if (!_rowBottoms || !inputs || ![_viewportLayoutInputs isEqualToArray:inputs]) {
         _viewportLayoutInputs = inputs;
         _layoutRows = [_dataArr copy];
@@ -533,7 +600,22 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
 
 /// 从已经测完的行继续累计，滚回前面的行时直接复用已有坐标。
 - (void)measureRowsThroughY:(CGFloat)bottom {
-    for (NSUInteger index = _rowBottoms.length / sizeof(CGFloat);
+    NSUInteger start = _rowBottoms.length / sizeof(CGFloat);
+    if (start >= _layoutRows.count || _beginSpace + _tableHeight > bottom) return;
+    NSCache<NSString *, NSNumber *> *sharedMeasurements = nil;
+    NSMutableArray<NSCache<NSString *, NSNumber *> *> *columnMeasurements = nil;
+    if (_automaticallySizesRows) {
+        [self prepareBodyMeasurementCaches];
+        if (!_resolvedColumnWidths) {
+            sharedMeasurements = [self bodyMeasurementsForWidth:[self widthForColumn:0] - 2];
+        } else if (_columnCount <= JHTableMeasurementWidthLimit) {
+            columnMeasurements = [NSMutableArray arrayWithCapacity:_columnCount];
+            for (NSUInteger column = 0; column < _columnCount; column++) {
+                [columnMeasurements addObject:[self bodyMeasurementsForWidth:[self widthForColumn:column] - 2]];
+            }
+        }
+    }
+    for (NSUInteger index = start;
          index < _layoutRows.count && _beginSpace + _tableHeight <= bottom; index++) {
         NSArray *row = _layoutRows[index];
         CGFloat height = _minHeightItems;
@@ -544,13 +626,14 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
             if (!_automaticallySizesRows) continue;
             CGFloat width = [self widthForColumn:i] - 2;
             if (width <= 0) continue;
+            NSCache<NSString *, NSNumber *> *measurements = sharedMeasurements ?: columnMeasurements[i];
             if (subrows) {
                 for (id cell in subrows) {
-                    CGFloat textHeight = [self measuredBodyTextHeight:[cell description] width:width];
+                    CGFloat textHeight = [self measuredBodyTextHeight:[cell description] width:width measurements:measurements];
                     height = MAX(height, (textHeight + 8) * subrows.count);
                 }
             } else {
-                height = MAX(height, [self measuredBodyTextHeight:[value description] width:width] + 8);
+                height = MAX(height, [self measuredBodyTextHeight:[value description] width:width measurements:measurements] + 8);
             }
         }
         _tableHeight += height;
@@ -660,16 +743,24 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
     [self setNeedsDisplay];
 }
 
-/**
- *  返回该图表所需的高度
- *
- *  @return 高度
- */
-- (CGFloat)heightFromThisDataSource{
+/// 配置和数据均稳定时复用整表高度，原地可变的数据仍按当前内容测量。
+- (CGFloat)heightFromThisDataSource {
+    NSArray *inputs = [self currentTableLayoutInputs];
+    if (_fullHeightRows && [_fullHeightInputs isEqualToArray:inputs] && JHTableHasSameRows(_dataArr, _fullHeightRows)) {
+        return _fullHeight;
+    }
     _rowBottoms = nil;
     [self layoutThroughY:CGFLOAT_MAX];
-    return _tableHeight + _beginSpace * 2;
-    
+    CGFloat height = _tableHeight + _beginSpace * 2;
+    if (JHTableHasStableRows(_layoutRows, _automaticallySizesRows)) {
+        _fullHeightRows = _layoutRows;
+        _fullHeightInputs = inputs;
+        _fullHeight = height;
+    } else {
+        _fullHeightRows = nil;
+        _fullHeightInputs = nil;
+    }
+    return height;
 }
 
 #pragma mark - 数据行高及字体颜色处理

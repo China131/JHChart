@@ -8,6 +8,7 @@
 
 #import "JHLineChart.h"
 #import "JHMarkerPixels.h"
+#import "JHPathSampling.h"
 #define kXandYSpaceForSuperView 20.0
 static const NSUInteger JHDenseLineMarkerCount = 64;
 static const NSUInteger JHLineMarkerCanvasThreshold = 512;
@@ -77,6 +78,24 @@ static CGRect JHLineMarkerRect(CGPoint center) {
 /// 点列以连续的 CGPoint 存储，描边、标记和说明读取同一份坐标。
 static NSUInteger JHLinePointCount(NSData *points) {
     return points.length / sizeof(CGPoint);
+}
+
+/// 先按缺测和堆叠正负分段，再选取实际参与绘制的点。
+static void JHLineKeepPathPoints(NSData *points, NSData *bases, CGFloat scale, NSMutableData *selection) {
+    const CGPoint *coordinates = points.bytes;
+    const JHLineStackedBase *baseline = bases.bytes;
+    NSUInteger count = JHLinePointCount(points);
+    uint8_t *keep = selection.mutableBytes;
+    for (NSUInteger i = 0; i < count;) {
+        if (!isfinite(coordinates[i].y)) {
+            i++;
+            continue;
+        }
+        NSUInteger first = i++;
+        BOOL negative = baseline && baseline[first].amount < 0;
+        while (i < count && isfinite(coordinates[i].y) && (!baseline || (baseline[i].amount < 0) == negative)) i++;
+        JHPathKeepColumnExtrema(coordinates, first, i, scale, keep);
+    }
 }
 
 /// 缓存严格递增的刻度前缀，跳过代表基线的首刻度。
@@ -275,6 +294,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 @property (nonatomic) NSUInteger leftXCount;
 @property (nonatomic) NSUInteger renderGeneration;
 @property (nonatomic) CGRect renderedBounds;
+@property (nonatomic) CGFloat renderedScale;
 @property (nonatomic) BOOL customYScale;
 @property (nonatomic) BOOL drawingAxes;
 @property (assign , nonatomic) BOOL  isEndAnimation ;
@@ -821,19 +841,23 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 /// 首次布局和尺寸变化时重新投影已有数据，避免重复启动动画。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (_pointSeries && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderLineWithDuration:0];
+    if (_pointSeries && (!CGRectEqualToRect(_renderedBounds, self.bounds) || _renderedScale != self.contentScaleFactor)) {
+        [self renderLineWithDuration:0];
+    }
 }
 
 /// 让坐标轴、数据路径和说明使用同一轮布局。
 - (void)renderLineWithDuration:(NSTimeInterval)duration {
     [self removePlottedSeries];
     _renderedBounds = self.bounds;
+    _renderedScale = self.contentScaleFactor;
     [self configChartXAndYLength];
     [self configChartOrigin];
     _xLabels = [self currentXLabels];
     NSArray<NSData *> *stackedValues = [self stackedAreaValuesForLabelCount:_xLabels.count];
     if (!_customYScale) [self updateYScaleWithStack:stackedValues];
     [self configValueDataArrayWithStack:stackedValues];
+    NSData *stackSelection = [self sharedStackedPathSelection];
     NSUInteger generation = _renderGeneration;
     [CATransaction begin];
     if (duration > 0) {
@@ -842,27 +866,49 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
             if (weakSelf.renderGeneration == generation) [weakSelf drawPoint];
         }];
     }
-    for (NSUInteger i = 0; i < _pointSeries.count; i++) [self drawPathWithPoints:_pointSeries[i] andIndex:i duration:duration];
+    for (NSUInteger i = 0; i < _pointSeries.count; i++) {
+        [self drawPathWithPoints:_pointSeries[i] index:i duration:duration stackSelection:stackSelection];
+    }
     [CATransaction commit];
     if (duration <= 0) [self drawPoint];
     [self setNeedsDisplay];
 }
 
+/// 相邻堆叠色带使用同一组 X 坐标，避免独立简化后出现缝隙。
+- (NSData *)sharedStackedPathSelection {
+    CGFloat scale = MAX(1, _renderedScale);
+    if (!_stackedBases || !JHPathShouldSample(_xLabels.count, _perXLen * _xLabels.count, scale)) return nil;
+    NSMutableData *selection = [NSMutableData dataWithLength:_xLabels.count];
+    for (NSUInteger i = 0; i < _pointSeries.count; i++) {
+        JHLineKeepPathPoints(_pointSeries[i], _stackedBases[i], scale, selection);
+    }
+    return selection;
+}
+
 /// 连续有效值形成一段描边和填充，缺测处不会连线或补零。
-- (void)drawPathWithPoints:(NSData *)points andIndex:(NSUInteger)index duration:(NSTimeInterval)duration {
+- (void)drawPathWithPoints:(NSData *)points index:(NSUInteger)index duration:(NSTimeInterval)duration
+           stackSelection:(NSData *)stackSelection {
     UIBezierPath *path = [UIBezierPath bezierPath];
     UIBezierPath *area = _contentFill ? [UIBezierPath bezierPath] : nil;
     NSData *bases = _stackedBases[index];
     if (bases) {
-        [self buildStackedPath:path area:area points:points bases:bases];
+        [self buildStackedPath:path area:area points:points bases:bases selection:stackSelection.bytes];
     } else {
-        [self buildLinePath:path area:area points:points];
+        NSUInteger count = JHLinePointCount(points);
+        const CGPoint *coordinates = points.bytes;
+        CGFloat scale = MAX(1, _renderedScale);
+        NSMutableData *selection = nil;
+        if (count && JHPathShouldSample(count, coordinates[count - 1].x - coordinates[0].x, scale)) {
+            selection = [NSMutableData dataWithLength:count];
+            JHLineKeepPathPoints(points, nil, scale, selection);
+        }
+        [self buildLinePath:path area:area points:points selection:selection.bytes];
     }
     [self addStroke:path area:area series:index duration:duration];
 }
 
 /// 普通折线与面积从原有基线绘制，缺测值分隔各段。
-- (void)buildLinePath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points {
+- (void)buildLinePath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points selection:(const uint8_t *)keep {
     CGFloat baseline = self.chartOrigin.y;
     CGFloat scale = MAX(1, self.contentScaleFactor);
     const CGPoint *coordinates = points.bytes;
@@ -877,6 +923,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         for (; i < count; i++) {
             CGPoint point = coordinates[i];
             if (!isfinite(point.y)) break;
+            if (keep && !keep[i]) continue;
             JHLineAppendSegment(run, previous, point, _pathCurve, scale);
             previous = point;
         }
@@ -891,7 +938,8 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 }
 
 /// 将同侧连续点闭合到各自的累计基底，避免正负色带跨过别的系列。
-- (void)buildStackedPath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points bases:(NSData *)bases {
+- (void)buildStackedPath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points
+                   bases:(NSData *)bases selection:(const uint8_t *)keep {
     const CGPoint *coordinates = points.bytes;
     const JHLineStackedBase *baseline = bases.bytes;
     NSUInteger count = JHLinePointCount(points);
@@ -911,6 +959,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         CGPoint previous = hasLeftCrossing ? JHLineStackedCrossing(coordinates, baseline, start - 1, negative) : coordinates[start];
         [run moveToPoint:previous];
         for (NSUInteger j = hasLeftCrossing ? start : start + 1; j <= end; j++) {
+            if (keep && !keep[j]) continue;
             JHLineAppendSegment(run, previous, coordinates[j], _pathCurve, scale);
             previous = coordinates[j];
         }
@@ -919,6 +968,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         previous = CGPointMake(coordinates[end].x, negative ? baseline[end].negativeY : baseline[end].positiveY);
         [run addLineToPoint:previous];
         for (NSUInteger j = end; j > start; j--) {
+            if (keep && !keep[j - 1]) continue;
             CGPoint point = CGPointMake(coordinates[j - 1].x, negative ? baseline[j - 1].negativeY : baseline[j - 1].positiveY);
             JHLineAppendSegment(run, previous, point, _pathCurve, scale);
             previous = point;

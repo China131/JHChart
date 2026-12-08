@@ -1,6 +1,7 @@
 #import "JHMapChart.h"
 
 NSString *const JHMapChartErrorDomain = @"JHMapChart";
+static const CGFloat JHMapBorderWidth = 0.8;
 
 /// 统一拒绝非有限值和 GeoJSON 中的布尔值。
 static double JHMapNumber(id number) {
@@ -104,10 +105,75 @@ static NSData *JHMapReadRing(id ring) {
 @interface JHMapShape : NSObject
 @property (nonatomic, strong) JHMapRegion *region;
 @property (nonatomic, strong) UIBezierPath *path;
+@property (nonatomic) CGRect bounds;
+@property (nonatomic) CGRect labelRect;
+@property (nonatomic, strong) UIColor *fillColor;
 @property (nonatomic) double value;
+@property (nonatomic) CGRect maskRect;
+@property (nonatomic, readonly) CGImageRef fillMask;
+@property (nonatomic, readonly) CGImageRef borderMask;
+- (void)takeFillMask:(CGImageRef)fillMask borderMask:(CGImageRef)borderMask;
 @end
 @implementation JHMapShape
+
+/// 托管以 Create 规则生成的两个遮罩，尺寸变化时释放上一组。
+- (void)takeFillMask:(CGImageRef)fillMask borderMask:(CGImageRef)borderMask {
+    if (_fillMask) CGImageRelease(_fillMask);
+    if (_borderMask) CGImageRelease(_borderMask);
+    _fillMask = fillMask;
+    _borderMask = borderMask;
+}
+
+/// 删除区域时一并释放其像素覆盖。
+- (void)dealloc {
+    if (_fillMask) CGImageRelease(_fillMask);
+    if (_borderMask) CGImageRelease(_borderMask);
+}
+
 @end
+
+typedef struct {
+    NSUInteger shapeIndex;
+    CGRect frame;
+    CGSize pixels;
+    CGPathRef path;
+    CGImageRef fill;
+    CGImageRef border;
+} JHMapCoverageJob;
+
+/// 对同一条投影路径分别记录奇偶填充和边线覆盖，颜色可独立更新。
+static CGImageRef JHMapCreateCoverage(CGPathRef path, CGRect frame, CGSize pixels, CGFloat scale,
+                                     CGAffineTransform projection, BOOL border) CF_RETURNS_RETAINED {
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)pixels.width, (size_t)pixels.height, 8, 0, NULL, kCGImageAlphaOnly);
+    if (!bitmap) return NULL;
+    CGContextTranslateCTM(bitmap, 0, pixels.height);
+    CGContextScaleCTM(bitmap, scale, -scale);
+    CGContextTranslateCTM(bitmap, -CGRectGetMinX(frame), -CGRectGetMinY(frame));
+    CGContextConcatCTM(bitmap, projection);
+    CGContextAddPath(bitmap, path);
+    if (border) {
+        CGContextSetLineWidth(bitmap, JHMapBorderWidth / projection.a);
+        CGContextStrokePath(bitmap);
+    } else {
+        CGContextEOFillPath(bitmap);
+    }
+    CGImageRef image = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    return image;
+}
+
+/// 遮罩与目标像素对齐，保持区域和边线原有的透明度与叠放顺序。
+static void JHMapDrawCoverage(CGContextRef context, CGRect frame, CGImageRef mask, UIColor *color) {
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, CGRectGetMinX(frame), CGRectGetMaxY(frame));
+    CGContextScaleCTM(context, 1, -1);
+    CGRect local = (CGRect){CGPointZero, frame.size};
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextClipToMask(context, local, mask);
+    [color setFill];
+    CGContextFillRect(context, local);
+    CGContextRestoreGState(context);
+}
 
 /// 纬度向北对应屏幕向上。墨卡托裁剪到不会发散的极区边界。
 static CGPoint JHMapProject(CGPoint degrees, JHMapChartProjection projection) {
@@ -138,6 +204,12 @@ static double JHMapLinearColorComponent(double component) {
 @property (nonatomic) double colorMinimum;
 @property (nonatomic) double colorMaximum;
 @property (nonatomic) BOOL hasValues;
+@property (nonatomic) BOOL hasLabelLayout;
+@property (nonatomic) CGAffineTransform labelTransform;
+@property (nonatomic) CGFloat labelFontSize;
+@property (nonatomic) NSUInteger projectedVertexCount;
+@property (nonatomic) CGFloat maskScale;
+@property (nonatomic) CGAffineTransform maskTransform;
 @end
 
 @implementation JHMapChart
@@ -173,6 +245,9 @@ static double JHMapLinearColorComponent(double component) {
     if (_shapes && _renderedProjection == _projection && _projectedRegions == _regions) return;
     _projectedRegions = _regions;
     _renderedProjection = _projection;
+    _hasLabelLayout = NO;
+    _projectedVertexCount = 0;
+    _maskScale = 0;
     NSMutableArray<JHMapShape *> *shapes = [NSMutableArray arrayWithCapacity:_regions.count];
     CGRect bounds = CGRectNull;
     for (JHMapRegion *region in _regions) {
@@ -183,16 +258,19 @@ static double JHMapLinearColorComponent(double component) {
             for (NSData *ring in polygon) {
                 const CGPoint *points = ring.bytes;
                 NSUInteger count = ring.length / sizeof(CGPoint);
+                _projectedVertexCount += count;
                 [path moveToPoint:JHMapProject(points[0], _projection)];
                 for (NSUInteger i = 1; i < count; i++) [path addLineToPoint:JHMapProject(points[i], _projection)];
                 [path closePath];
             }
         }
-        if (CGRectIsEmpty(path.bounds)) continue;
+        CGRect pathBounds = path.bounds;
+        if (CGRectIsEmpty(pathBounds)) continue;
         JHMapShape *shape = [JHMapShape new];
         shape.region = region;
         shape.path = path;
-        bounds = CGRectUnion(bounds, path.bounds);
+        shape.bounds = pathBounds;
+        bounds = CGRectUnion(bounds, pathBounds);
         [shapes addObject:shape];
     }
     _projectedBounds = bounds;
@@ -229,6 +307,8 @@ static double JHMapLinearColorComponent(double component) {
     _projectedRegions = nil;
     _projectedBounds = CGRectNull;
     _hasValues = NO;
+    _hasLabelLayout = NO;
+    _maskScale = 0;
     [self setNeedsDisplay];
 }
 
@@ -252,8 +332,9 @@ static double JHMapLinearColorComponent(double component) {
     CGRect plot = [self mapRect];
     if (!_shapes.count || plot.size.width <= 0 || plot.size.height <= 0 || !CGRectContainsPoint(plot, point)) return nil;
     CGPoint projected = CGPointApplyAffineTransform(point, CGAffineTransformInvert([self transformForRect:plot]));
+    CGRect location = (CGRect){projected, CGSizeZero};
     for (JHMapShape *shape in _shapes.reverseObjectEnumerator) {
-        if ([shape.path containsPoint:projected]) return shape.region;
+        if (CGRectContainsRect(shape.bounds, location) && [shape.path containsPoint:projected]) return shape.region;
     }
     return nil;
 }
@@ -293,6 +374,99 @@ static double JHMapLinearColorComponent(double component) {
     return luminance < 0.179 ? UIColor.whiteColor : UIColor.blackColor;
 }
 
+/// 标题布局只依赖投影、视口和字号，换色时复用原有落点。
+- (void)layoutLabelsWithTransform:(CGAffineTransform)transform {
+    CGFloat fontSize = self.xDescTextFontSize;
+    if (_hasLabelLayout && _labelFontSize == fontSize && CGAffineTransformEqualToTransform(_labelTransform, transform)) return;
+    _labelTransform = transform;
+    _labelFontSize = fontSize;
+    _hasLabelLayout = YES;
+    CGAffineTransform inverse = CGAffineTransformInvert(transform);
+    for (JHMapShape *shape in _shapes) {
+        shape.labelRect = CGRectNull;
+        CGRect frame = shape.bounds;
+        CGPoint center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+        if (![shape.path containsPoint:center]) continue;
+        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:shape.region.title];
+        if (size.width + 4 > frame.size.width * transform.a || size.height + 4 > frame.size.height * transform.a) continue;
+        CGPoint point = CGPointApplyAffineTransform(center, transform);
+        CGRect label = CGRectMake(point.x - size.width / 2, point.y - size.height / 2, size.width, size.height);
+        CGPoint corners[] = {label.origin, CGPointMake(CGRectGetMaxX(label), CGRectGetMinY(label)),
+                             CGPointMake(CGRectGetMinX(label), CGRectGetMaxY(label)),
+                             CGPointMake(CGRectGetMaxX(label), CGRectGetMaxY(label))};
+        BOOL fits = YES;
+        for (NSUInteger i = 0; i < 4; i++) {
+            if (![shape.path containsPoint:CGPointApplyAffineTransform(corners[i], inverse)]) {
+                fits = NO;
+                break;
+            }
+        }
+        if (fits) shape.labelRect = label;
+    }
+}
+
+/// 只为轮廓复杂的地图保留像素遮罩，所有区域合计最多占用 8 MiB。
+- (BOOL)prepareCoverageForTransform:(CGAffineTransform)transform context:(CGContextRef)context {
+    if (_projectedVertexCount < 8192) return NO;
+    CGAffineTransform device = CGContextGetCTM(context);
+    CGFloat scale = device.a;
+    if (scale <= 0 || device.b != 0 || device.c != 0 || fabs(device.d) != scale ||
+        fabs(device.tx - round(device.tx)) > 0.001 || fabs(device.ty - round(device.ty)) > 0.001) return NO;
+    if (_maskScale == scale && CGAffineTransformEqualToTransform(_maskTransform, transform)) return YES;
+    _maskScale = scale;
+    _maskTransform = transform;
+    NSUInteger remaining = 8 * 1024 * 1024;
+    CGAffineTransform pixelScale = CGAffineTransformMakeScale(scale, scale);
+    CGAffineTransform screenScale = CGAffineTransformInvert(pixelScale);
+    __attribute__((objc_precise_lifetime)) NSMutableData *coverage = [NSMutableData dataWithLength:_shapes.count * sizeof(JHMapCoverageJob)];
+    JHMapCoverageJob *jobs = coverage.mutableBytes;
+    NSUInteger jobCount = 0;
+    for (NSUInteger i = 0; i < _shapes.count; i++) {
+        JHMapShape *shape = _shapes[i];
+        [shape takeFillMask:NULL borderMask:NULL];
+        // 预留默认斜接上限下的描边尖角和抗锯齿边缘。
+        CGRect screen = CGRectInset(CGRectApplyAffineTransform(shape.bounds, transform), -5, -5);
+        CGRect pixels = CGRectIntegral(CGRectApplyAffineTransform(screen, pixelScale));
+        if (CGRectIsEmpty(pixels) || pixels.size.width > 4096 || pixels.size.height > 4096) continue;
+        NSUInteger rowBytes = (((NSUInteger)pixels.size.width + 63) / 64) * 64;
+        NSUInteger bytes = rowBytes * (NSUInteger)pixels.size.height * 2;
+        if (bytes > remaining) continue;
+        CGRect frame = CGRectApplyAffineTransform(pixels, screenScale);
+        jobs[jobCount++] = (JHMapCoverageJob){i, frame, pixels.size, shape.path.CGPath, NULL, NULL};
+        remaining -= bytes;
+    }
+    NSUInteger workers = jobCount >= 16 ? MIN(4, NSProcessInfo.processInfo.activeProcessorCount) : 1;
+    void (^rasterize)(size_t) = ^(size_t worker) {
+        for (NSUInteger i = worker; i < jobCount; i += workers) {
+            JHMapCoverageJob *job = &jobs[i];
+            job->fill = JHMapCreateCoverage(job->path, job->frame, job->pixels, scale, transform, NO);
+            job->border = JHMapCreateCoverage(job->path, job->frame, job->pixels, scale, transform, YES);
+        }
+    };
+    // 仅把独立的 Core Graphics 遮罩分到工作线程，颜色与图层仍按原顺序在主线程合成。
+    if (workers > 1) dispatch_apply(workers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), rasterize);
+    else rasterize(0);
+    for (NSUInteger i = 0; i < jobCount; i++) {
+        const JHMapCoverageJob *job = &jobs[i];
+        JHMapShape *shape = _shapes[job->shapeIndex];
+        [shape takeFillMask:job->fill borderMask:job->border];
+        shape.maskRect = job->frame;
+    }
+    return YES;
+}
+
+/// 普通地图和未缓存的区域直接按原投影填色和描边。
+- (void)drawShape:(JHMapShape *)shape transform:(CGAffineTransform)transform context:(CGContextRef)context {
+    CGContextSaveGState(context);
+    CGContextConcatCTM(context, transform);
+    [self.borderColor setStroke];
+    CGContextSetLineWidth(context, JHMapBorderWidth / transform.a);
+    [shape.fillColor setFill];
+    CGContextAddPath(context, shape.path.CGPath);
+    CGContextDrawPath(context, kCGPathEOFillStroke);
+    CGContextRestoreGState(context);
+}
+
 /// 用地理路径绘制分区和轮廓，文本在屏幕坐标下绘制以保持字体大小。
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self mapRect];
@@ -300,42 +474,26 @@ static double JHMapLinearColorComponent(double component) {
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGAffineTransform transform = [self transformForRect:plot];
     self.chartOrigin = CGPointMake(CGRectGetMidX(plot), CGRectGetMidY(plot));
-    CGContextSaveGState(context);
-    CGContextConcatCTM(context, transform);
+    CGColorRef border = self.borderColor.CGColor;
+    BOOL hasPatternBorder = border && CGColorGetPattern(border) != NULL;
+    BOOL cachedCoverage = !hasPatternBorder && [self prepareCoverageForTransform:transform context:context];
     for (JHMapShape *shape in _shapes) {
-        UIColor *color = [self fillColorForShape:shape];
-        [color setFill];
-        [shape.path fill];
-        [self.borderColor setStroke];
-        shape.path.lineWidth = 0.8 / transform.a;
-        [shape.path stroke];
+        shape.fillColor = [self fillColorForShape:shape];
+        CGColorRef fill = shape.fillColor.CGColor;
+        BOOL hasPatternFill = fill && CGColorGetPattern(fill) != NULL;
+        if (cachedCoverage && shape.fillMask && shape.borderMask && !hasPatternFill) {
+            JHMapDrawCoverage(context, shape.maskRect, shape.fillMask, shape.fillColor);
+            JHMapDrawCoverage(context, shape.maskRect, shape.borderMask, self.borderColor);
+        } else {
+            [self drawShape:shape transform:transform context:context];
+        }
     }
-    CGContextRestoreGState(context);
     if (_showsLabels) {
-        CGAffineTransform inverse = CGAffineTransformInvert(transform);
+        [self layoutLabelsWithTransform:transform];
         for (JHMapShape *shape in _shapes) {
-            CGRect frame = shape.path.bounds;
-            CGPoint center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
-            if (![shape.path containsPoint:center]) continue;
-            NSString *title = shape.region.title;
-            CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:title];
-            if (size.width + 4 > frame.size.width * transform.a || size.height + 4 > frame.size.height * transform.a) continue;
-            CGPoint point = CGPointApplyAffineTransform(center, transform);
-            CGRect label = CGRectMake(point.x - size.width / 2, point.y - size.height / 2, size.width, size.height);
-            CGPoint corners[] = {label.origin, CGPointMake(CGRectGetMaxX(label), CGRectGetMinY(label)),
-                                 CGPointMake(CGRectGetMinX(label), CGRectGetMaxY(label)),
-                                 CGPointMake(CGRectGetMaxX(label), CGRectGetMaxY(label))};
-            BOOL fits = YES;
-            for (NSUInteger i = 0; i < 4; i++) {
-                if (![shape.path containsPoint:CGPointApplyAffineTransform(corners[i], inverse)]) {
-                    fits = NO;
-                    break;
-                }
-            }
-            if (fits) {
-                [self drawText:title andContext:context atPoint:label.origin
-                     WithColor:[self labelColorForFill:[self fillColorForShape:shape]] andFontSize:self.xDescTextFontSize];
-            }
+            if (CGRectIsNull(shape.labelRect)) continue;
+            [self drawText:shape.region.title andContext:context atPoint:shape.labelRect.origin
+                 WithColor:[self labelColorForFill:shape.fillColor] andFontSize:self.xDescTextFontSize];
         }
     }
     if (_showsLegend && _hasValues) [self drawLegendBelow:plot context:context];

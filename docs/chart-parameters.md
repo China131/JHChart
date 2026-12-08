@@ -320,7 +320,7 @@ Live updates, history pagination, moving averages and indicators are available i
 | `priceLines` | `NSArray<JHFinancialPriceLine *> *` | `@[]` | Horizontal annotations drawn at a raw price. Each line shows its numeric price and optional title. |
 | `markers` | `NSArray<JHFinancialMarker *> *` | `@[]` | Buy, sell, or event markers keyed by candle opening time and raw price. Marks outside the visible chart are skipped. |
 | `delegate` | `id<JHFinancialChartDelegate>`, weak | `nil` | Receives sample selections and supplies older pages. |
-| `priceMovingAveragePeriods` | `NSArray<NSNumber *> *` | `@[]` | Simple moving averages of close prices, with positive integer periods in candles. Duplicate and invalid periods are skipped. A line starts once its full window is available. |
+| `priceMovingAveragePeriods` | `NSArray<NSNumber *> *` | `@[]` | Simple moving averages of close prices, with positive integer periods in candles. Duplicate and invalid periods are skipped. A line starts once its full window is available. On long histories, price and volume averages appear after a background rebuild. |
 | `volumeMovingAveragePeriods` | `NSArray<NSNumber *> *` | `@[]` | Same period rules as price averages, applied to candle volumes in the volume panel. |
 | `indicators` | `JHFinancialIndicators` bitmask | `JHFinancialIndicatorNone` | Combine indicator flags with the bitwise OR operator. With long histories, recalculation runs in the background and indicator lines appear when it completes. |
 | `macdFastPeriod`, `macdSlowPeriod`, `macdSignalPeriod` | `NSUInteger`, read-only | `12`, `26`, `9` | Requested periods in candles. Set them together with `setMACDFastPeriod:slowPeriod:signalPeriod:`. |
@@ -351,7 +351,7 @@ Use `initWithDate:open:high:low:close:volume:` to create a `JHFinancialSample`. 
 | --- | --- |
 | `resetWithSamples:` | Commits a new symbol or period, follows its latest 60 candles, clears selection, enables history and invalidates outstanding history callbacks. The development version also restores automatic price scaling. |
 | `upsertSample:` | Replaces the last candle when its open time matches, or appends a newer candle. Returns `NO` for an earlier time or while a replacement snapshot is awaiting commit. An already committed empty chart can receive its first candle. |
-| `prependSamples:` | Inserts a strictly ascending page of older candles and returns the count inserted. An overlapping tail is skipped. The visible candles, selection and configured window size are preserved. For long histories, indicators are temporarily blank while recalculation runs in the background. |
+| `prependSamples:` | Inserts a strictly ascending page of older candles and returns the count inserted. An overlapping tail is skipped. The visible candles, selection and configured window size are preserved. For long histories, moving averages and indicators refresh after the background rebuild. |
 | `scrollToLatest` | Returns to the latest candles and resumes following updates at the current zoom level. |
 | `scrollToDate:` | Selects the first loaded candle at or after the date, or the last loaded candle for a later date. Keeps the current number of visible candles and positions the selection near the center when possible. Returns `NO` for an invalid date or empty chart. |
 | `showDateRangeFrom:through:` | Shows the loaded candles within an inclusive range of opening times. Returns `NO` for an empty or invalid range. |

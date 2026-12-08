@@ -40,6 +40,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 @property (nonatomic, strong) JHPieForeBGView *pieForeView;
 @property (nonatomic, strong) JHShowInfoView *showInfoView;
 @property (nonatomic, strong) NSMutableArray<JHPieItemsView *> *layersArr;
+@property (nonatomic, copy) NSDictionary<NSNumber *, CAShapeLayer *> *staticSlices;
 @property (nonatomic, strong) NSArray<NSNumber *> *endAngles;
 @property (nonatomic, copy) NSArray *displayValues;
 @property (nonatomic, copy) NSArray *displayTitles;
@@ -122,6 +123,8 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 /// 取消上一轮选中和动画，布局变化时仍可使用已提交的数据。
 - (void)removePieViews {
     _staticRenderingInputs = nil;
+    for (CAShapeLayer *slice in _staticSlices.objectEnumerator) [slice removeFromSuperlayer];
+    _staticSlices = nil;
     for (JHPieItemsView *slice in _layersArr) {
         slice.delegate = nil;
         [slice removeFromSuperview];
@@ -225,10 +228,24 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     NSMutableArray *angles = [NSMutableArray array];
     double sum = 0, start = 0;
     BOOL ordered = _animationType == JHPieChartAnimationByOrder && duration > 0;
+    NSMutableDictionary<NSNumber *, CAShapeLayer *> *staticSlices = duration <= 0 && _displayValues.count >= 64 ?
+        [NSMutableDictionary dictionaryWithCapacity:_displayValues.count] : nil;
     for (NSUInteger i = 0; i < _displayValues.count; i++) {
         sum += [_displayValues[i] doubleValue] / _valueUnit;
         double end = sum / _allValueCount * (2 * M_PI);
         [angles addObject:@(end)];
+        if (staticSlices) {
+            if (end > start) {
+                CAShapeLayer *slice = [CAShapeLayer layer];
+                slice.fillColor = UIColor.clearColor.CGColor;
+                slice.strokeColor = [self colorAtIndex:i].CGColor;
+                [self setStaticSlice:slice start:start end:end selected:NO];
+                [self.layer addSublayer:slice];
+                staticSlices[@(i)] = slice;
+            }
+            start = end;
+            continue;
+        }
         JHPieItemsView *slice = [[JHPieItemsView alloc] initWithFrame:CGRectMake(0, 0, _chartArcLength, _chartArcLength)
                 andBeginAngle:start andEndAngle:end andFillColor:[self colorAtIndex:i]];
         slice.tag = i;
@@ -240,6 +257,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
         start = end;
     }
     _endAngles = angles;
+    _staticSlices = staticSlices;
     if (ordered) {
         [self animateSliceAfterIndex:0];
     } else {
@@ -262,6 +280,33 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [self addSubview:_pieForeView];
 }
 
+/// 密集静态饼图直接描边，选中时仍按原扇区中心和半径更新。
+- (void)setStaticSlice:(CAShapeLayer *)slice start:(CGFloat)start end:(CGFloat)end selected:(BOOL)selected {
+    CGPoint center = self.chartOrigin;
+    CGFloat radius = _chartArcLength / 2;
+    if (selected && _didClickType == JHPieChartDidClickTranslateToBig) {
+        radius = MAX(0, radius + self.positionChangeLengthWhenClick);
+    } else if (selected) {
+        CGFloat middle = (start + end) / 2;
+        center.x += cos(middle) * self.positionChangeLengthWhenClick;
+        center.y += sin(middle) * self.positionChangeLengthWhenClick;
+    }
+    slice.path = [UIBezierPath bezierPathWithArcCenter:center radius:radius startAngle:start endAngle:end clockwise:YES].CGPath;
+    slice.lineWidth = radius * 2;
+}
+
+/// 保留原始数据索引，零值扇区没有图层且不会被命中。
+- (void)setStaticSliceAtIndex:(NSUInteger)index selected:(BOOL)selected {
+    if (index == NSNotFound) return;
+    CAShapeLayer *slice = _staticSlices[@(index)];
+    if (!slice) return;
+    CGFloat start = index ? _endAngles[index - 1].doubleValue : 0;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [self setStaticSlice:slice start:start end:_endAngles[index].doubleValue selected:selected];
+    [CATransaction commit];
+}
+
 /// 按累计角度二分定位扇区，重复边界自然跳过零值扇区。
 - (NSUInteger)sliceIndexAtAngle:(CGFloat)angle {
     NSUInteger start = 0, end = _endAngles.count;
@@ -279,7 +324,10 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     if (i == NSNotFound) return;
     if (_animatingSlice && i >= (NSUInteger)_animatingSlice.tag) return;
     BOOL deselect = _saveIndex == i;
-    if (_didClickType == JHPieChartDidClickTranslateToBig) {
+    if (_staticSlices) {
+        [self setStaticSliceAtIndex:_saveIndex selected:NO];
+        if (!deselect) [self setStaticSliceAtIndex:i selected:YES];
+    } else if (_didClickType == JHPieChartDidClickTranslateToBig) {
         if (_saveIndex != NSNotFound) [_layersArr[_saveIndex] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
         if (!deselect) [_layersArr[i] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
     } else {

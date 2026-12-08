@@ -90,6 +90,45 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     [path addLineToPoint:CGPointMake(x2, y2)];
 }
 
+@interface JHIntervalTile : NSObject
+@property (nonatomic) CGRect clip;
+@property (nonatomic, strong) UIBezierPath *fill;
+@property (nonatomic, strong) UIBezierPath *outline;
+@end
+
+@implementation JHIntervalTile
+@end
+
+@interface JHIntervalGeometryLayer : CALayer
+@property (nonatomic, copy) NSArray<JHIntervalTile *> *tiles;
+@property (nonatomic, strong) UIColor *color;
+@property (nonatomic) BOOL drawsOutline;
+@end
+
+@implementation JHIntervalGeometryLayer
+
+/// 相邻块共享边缘附近的几何，但每个像素只在所属块内填充或描边一次。
+- (void)drawInContext:(CGContextRef)context {
+    if (!_color) return;
+    if (_drawsOutline) {
+        CGContextSetStrokeColorWithColor(context, _color.CGColor);
+        CGContextSetLineWidth(context, 1.25);
+    } else {
+        CGContextSetFillColorWithColor(context, _color.CGColor);
+    }
+    CGRect visible = CGContextGetClipBoundingBox(context);
+    for (JHIntervalTile *tile in _tiles) {
+        if (!CGRectIntersectsRect(visible, tile.clip)) continue;
+        CGContextSaveGState(context);
+        CGContextClipToRect(context, tile.clip);
+        CGContextAddPath(context, (_drawsOutline ? tile.outline : tile.fill).CGPath);
+        CGContextDrawPath(context, _drawsOutline ? kCGPathStroke : kCGPathFill);
+        CGContextRestoreGState(context);
+    }
+}
+
+@end
+
 @interface JHIntervalChart ()
 @property (nonatomic, copy) NSArray *renderedSamples;
 @property (nonatomic, copy) NSArray<NSString *> *renderedLabels;
@@ -99,8 +138,8 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 @property (nonatomic) double yMinimum;
 @property (nonatomic) double yMaximum;
 @property (nonatomic) CGRect renderedPlot;
-@property (nonatomic, strong) CAShapeLayer *fillLayer;
-@property (nonatomic, strong) CAShapeLayer *lineLayer;
+@property (nonatomic, strong) CALayer *fillLayer;
+@property (nonatomic, strong) CALayer *lineLayer;
 @end
 
 @implementation JHIntervalChart
@@ -124,12 +163,17 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     _lineColor = [UIColor colorWithRed:0.11 green:0.41 blue:0.69 alpha:1];
 }
 
-/// 仅移除区间图创建的图层，保留调用方配置。
-- (void)clear {
+/// 清除本轮几何及其缓存。
+- (void)removeGeometryLayers {
     [_fillLayer removeFromSuperlayer];
     [_lineLayer removeFromSuperlayer];
     _fillLayer = nil;
     _lineLayer = nil;
+}
+
+/// 清理已提交的数据及图层，保留调用方配置。
+- (void)clear {
+    [self removeGeometryLayers];
     _renderedSamples = nil;
     _renderedLabels = nil;
     [self setNeedsDisplay];
@@ -199,8 +243,9 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 }
 
 /// 每段连续区间由上界正序和下界逆序闭合。可选的中心曲线单独处理缺测。
-- (void)appendAreaToFill:(UIBezierPath *)fill lines:(UIBezierPath *)lines {
-    for (NSUInteger i = 0; i < _renderedSamples.count;) {
+- (void)appendAreaToFill:(UIBezierPath *)fill lines:(UIBezierPath *)lines range:(NSRange)range {
+    NSUInteger limit = NSMaxRange(range);
+    for (NSUInteger i = range.location; i < limit;) {
         JHIntervalSample *sample = [self sampleAtIndex:i];
         if (!sample) {
             i++;
@@ -220,7 +265,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
             }
             connectsEstimate = isfinite(sample.estimate);
             i++;
-            sample = i < _renderedSamples.count ? [self sampleAtIndex:i] : nil;
+            sample = i < limit ? [self sampleAtIndex:i] : nil;
         } while (sample);
         for (NSUInteger j = i; j > start; j--) {
             JHIntervalSample *point = [self sampleAtIndex:j - 1];
@@ -233,9 +278,9 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 }
 
 /// 生成独立类别的浮动柱、误差棒或箱体，以及各自的端点标记。
-- (void)appendMarksToFill:(UIBezierPath *)fill lines:(UIBezierPath *)lines {
+- (void)appendMarksToFill:(UIBezierPath *)fill lines:(UIBezierPath *)lines range:(NSRange)range {
     CGFloat halfWidth = MIN(24, _renderedPlot.size.width / _renderedSamples.count * 0.30);
-    for (NSUInteger i = 0; i < _renderedSamples.count; i++) {
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
         JHIntervalSample *sample = [self sampleAtIndex:i];
         if (!sample) continue;
         CGFloat x = [self xAtIndex:i], lower = [self yForValue:sample.lowerValue], upper = [self yForValue:sample.upperValue];
@@ -278,24 +323,62 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     }
 }
 
+/// 按原始类别范围构建填充与描边，普通尺寸与密集尺寸共用同一套几何。
+- (JHIntervalTile *)geometryForRange:(NSRange)range clip:(CGRect)clip {
+    JHIntervalTile *tile = [JHIntervalTile new];
+    tile.clip = clip;
+    tile.fill = [UIBezierPath bezierPath];
+    tile.outline = [UIBezierPath bezierPath];
+    if (_renderedStyle == JHIntervalChartStyleRangeArea) {
+        [self appendAreaToFill:tile.fill lines:tile.outline range:range];
+    } else {
+        [self appendMarksToFill:tile.fill lines:tile.outline range:range];
+    }
+    return tile;
+}
+
+/// 用物理像素对齐裁剪边界，给描边接合和连续区间填充留出邻域。
+- (NSArray<JHIntervalTile *> *)geometryTilesWithSlotWidth:(CGFloat)slotWidth scale:(CGFloat)scale {
+    CGRect bounds = self.bounds;
+    CGFloat plotStart = CGRectGetMinX(_renderedPlot);
+    BOOL area = _renderedStyle == JHIntervalChartStyleRangeArea;
+    CGFloat tileWidth = ceil(MAX(area ? 16 : 4, CGRectGetWidth(_renderedPlot) / (area ? 128 : 512)) * scale) / scale;
+    CGFloat inset = (area ? 7 : 1) + slotWidth;
+    CGFloat start = MAX(CGRectGetMinX(bounds), plotStart - inset);
+    CGFloat end = MIN(CGRectGetMaxX(bounds), CGRectGetMaxX(_renderedPlot) + inset);
+    NSUInteger count = _renderedSamples.count;
+    NSMutableArray<JHIntervalTile *> *tiles = [NSMutableArray array];
+    CGFloat anchor = CGRectGetMinX(bounds);
+    CGFloat x = anchor + floor((start - anchor) * scale) / scale;
+    while (x < end) {
+        CGFloat right = MIN(CGRectGetMaxX(bounds), x + tileWidth);
+        NSUInteger first = (NSUInteger)MIN(count, MAX(0, floor((x - inset - plotStart) / slotWidth)));
+        NSUInteger last = (NSUInteger)MIN(count, MAX(0, ceil((right + inset - plotStart) / slotWidth)));
+        CGRect clip = CGRectMake(x, CGRectGetMinY(bounds), right - x, CGRectGetHeight(bounds));
+        [tiles addObject:[self geometryForRange:NSMakeRange(first, last - first) clip:clip]];
+        x = right;
+    }
+    return tiles;
+}
+
 /// 两层分别存储区间色带和轮廓，数据刷新不会累积旧图层。
 - (void)renderWithDuration:(NSTimeInterval)duration {
     _renderedPlot = [self plotRect];
     self.chartOrigin = CGPointMake(CGRectGetMinX(_renderedPlot), CGRectGetMaxY(_renderedPlot));
     [self setNeedsDisplay];
     if (CGRectIsEmpty(_renderedPlot)) {
-        [_fillLayer removeFromSuperlayer];
-        [_lineLayer removeFromSuperlayer];
-        _fillLayer = nil;
-        _lineLayer = nil;
+        [self removeGeometryLayers];
         return;
     }
-    UIBezierPath *fill = [UIBezierPath bezierPath], *lines = [UIBezierPath bezierPath];
-    if (_renderedStyle == JHIntervalChartStyleRangeArea) [self appendAreaToFill:fill lines:lines];
-    else [self appendMarksToFill:fill lines:lines];
-    if (!_fillLayer) {
-        _fillLayer = [CAShapeLayer layer];
-        _lineLayer = [CAShapeLayer layer];
+    NSUInteger count = _renderedSamples.count;
+    CGFloat slotWidth = CGRectGetWidth(_renderedPlot) / count;
+    CGFloat scale = MAX(1, self.contentScaleFactor);
+    BOOL tiled = count >= 128 && slotWidth < 3;
+    Class geometryClass = tiled ? JHIntervalGeometryLayer.class : CAShapeLayer.class;
+    if (![_fillLayer isKindOfClass:geometryClass]) {
+        [self removeGeometryLayers];
+        _fillLayer = [geometryClass layer];
+        _lineLayer = [geometryClass layer];
         [self.layer addSublayer:_fillLayer];
         [self.layer addSublayer:_lineLayer];
     }
@@ -303,12 +386,29 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     [CATransaction setDisableActions:YES];
     _fillLayer.frame = _lineLayer.frame = self.bounds;
     _fillLayer.bounds = _lineLayer.bounds = self.bounds;
-    _fillLayer.path = fill.CGPath;
-    _fillLayer.fillColor = (_renderedStyle == JHIntervalChartStyleErrorBar ? _renderedLineColor : _renderedFillColor).CGColor;
-    _lineLayer.path = lines.CGPath;
-    _lineLayer.fillColor = nil;
-    _lineLayer.strokeColor = _renderedLineColor.CGColor;
-    _lineLayer.lineWidth = 1.25;
+    UIColor *fillColor = _renderedStyle == JHIntervalChartStyleErrorBar ? _renderedLineColor : _renderedFillColor;
+    if (tiled) {
+        NSArray<JHIntervalTile *> *tiles = [self geometryTilesWithSlotWidth:slotWidth scale:scale];
+        JHIntervalGeometryLayer *fill = (JHIntervalGeometryLayer *)_fillLayer;
+        JHIntervalGeometryLayer *line = (JHIntervalGeometryLayer *)_lineLayer;
+        fill.contentsScale = line.contentsScale = scale;
+        fill.tiles = line.tiles = tiles;
+        fill.color = fillColor;
+        line.color = _renderedLineColor;
+        line.drawsOutline = YES;
+        [fill setNeedsDisplay];
+        [line setNeedsDisplay];
+    } else {
+        JHIntervalTile *geometry = [self geometryForRange:NSMakeRange(0, count) clip:CGRectNull];
+        CAShapeLayer *fill = (CAShapeLayer *)_fillLayer;
+        CAShapeLayer *line = (CAShapeLayer *)_lineLayer;
+        fill.path = geometry.fill.CGPath;
+        fill.fillColor = fillColor.CGColor;
+        line.path = geometry.outline.CGPath;
+        line.fillColor = nil;
+        line.strokeColor = _renderedLineColor.CGColor;
+        line.lineWidth = 1.25;
+    }
     [_fillLayer removeAllAnimations];
     [_lineLayer removeAllAnimations];
     [CATransaction commit];
@@ -325,7 +425,10 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 /// 宽度变化时重新投影已提交的数据和样式。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (_renderedSamples && !CGRectEqualToRect(_renderedPlot, [self plotRect])) [self renderWithDuration:0];
+    if (_renderedSamples && (!CGRectEqualToRect(_renderedPlot, [self plotRect]) ||
+        ([_fillLayer isKindOfClass:JHIntervalGeometryLayer.class] && _fillLayer.contentsScale != MAX(1, self.contentScaleFactor)))) {
+        [self renderWithDuration:0];
+    }
 }
 
 /// 使用与区间数据同一套坐标绘制刻度。

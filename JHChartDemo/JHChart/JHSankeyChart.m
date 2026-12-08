@@ -38,6 +38,57 @@
 
 @end
 
+typedef struct {
+    CGPathRef path;
+    CGRect bounds;
+    CGColorRef color;
+} JHSankeyRibbonPaint;
+
+typedef struct {
+    CGRect frame;
+    CGImageRef image;
+} JHSankeyRibbonTile;
+
+/// 扩展 sRGB 的常规分量可安全混合，宽色域或超出常规范围的颜色保留矢量绘制。
+static BOOL JHSankeyColorFitsSRGB(CGColorRef color) API_AVAILABLE(ios(10.0)) {
+    CGColorSpaceRef space = CGColorGetColorSpace(color);
+    if (!space || CGColorSpaceGetModel(space) == kCGColorSpaceModelPattern) return NO;
+    if (CGColorSpaceIsWideGamutRGB(space)) {
+        CFStringRef name = CGColorSpaceCopyName(space);
+        BOOL extendedSRGB = name && (CFEqual(name, kCGColorSpaceExtendedSRGB) || CFEqual(name, kCGColorSpaceExtendedLinearSRGB));
+        if (name) CFRelease(name);
+        if (!extendedSRGB) return NO;
+    }
+    const CGFloat *components = CGColorGetComponents(color);
+    for (size_t i = 0; i + 1 < CGColorGetNumberOfComponents(color); i++) {
+        if (components[i] < 0 || components[i] > 1) return NO;
+    }
+    return YES;
+}
+
+/// 用各条连带的原始顺序绘制一个像素对齐的条带。
+static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRef space,
+                                    const JHSankeyRibbonPaint *ribbons, NSUInteger count) CF_RETURNS_RETAINED {
+    size_t width = (size_t)round(frame.size.width * scale);
+    size_t height = (size_t)round(frame.size.height * scale);
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, 0, space, kCGImageAlphaPremultipliedLast);
+    if (!bitmap) return NULL;
+    CGContextTranslateCTM(bitmap, 0, height);
+    CGContextScaleCTM(bitmap, scale, -scale);
+    CGContextTranslateCTM(bitmap, -CGRectGetMinX(frame), -CGRectGetMinY(frame));
+    CGRect padded = CGRectInset(frame, -1 / scale, -1 / scale);
+    for (NSUInteger i = 0; i < count; i++) {
+        const JHSankeyRibbonPaint *ribbon = &ribbons[i];
+        if (!CGRectIntersectsRect(padded, ribbon->bounds)) continue;
+        CGContextSetFillColorWithColor(bitmap, ribbon->color);
+        CGContextAddPath(bitmap, ribbon->path);
+        CGContextFillPath(bitmap);
+    }
+    CGImageRef image = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    return image;
+}
+
 @interface JHSankeyChart ()
 @property (nonatomic, readwrite) JHSankeyLayoutError layoutError;
 @property (nonatomic, copy) NSArray<NSString *> *renderedTitles;
@@ -46,8 +97,10 @@
 @property (nonatomic, copy) NSArray<JHSankeyPlacement *> *placements;
 @property (nonatomic, copy) NSArray<NSArray<NSNumber *> *> *columns;
 @property (nonatomic, copy) NSArray<UIBezierPath *> *ribbons;
+@property (nonatomic, copy) NSData *ribbonBounds;
 @property (nonatomic) double maxFlow;
 @property (nonatomic) CGRect renderedPlot;
+- (BOOL)drawRibbonTilesWithPalette:(NSArray *)palette context:(CGContextRef)context API_AVAILABLE(ios(10.0));
 @end
 
 @implementation JHSankeyChart
@@ -86,11 +139,16 @@
     _placements = nil;
     _columns = nil;
     _ribbons = nil;
+    _ribbonBounds = nil;
     [self setNeedsDisplay];
 }
 
 /// 按输入位置建立边表，统一以最大单笔流量为单位，防止计算总流量时溢出。
 - (void)showAnimation {
+    if (_columns && _nodeTitles.count == _renderedTitles.count && [_renderedLinks isEqualToArray:_links]) {
+        [self updateRenderedAppearance];
+        return;
+    }
     [self clear];
     if (!_links.count) return;
     NSUInteger count = _nodeTitles.count;
@@ -118,11 +176,16 @@
         return;
     }
     _maxFlow = maxFlow;
-    _renderedTitles = [_nodeTitles copy];
     _renderedLinks = [_links copy];
-    _renderedColors = [_nodeColors copy];
     _placements = placements;
     _columns = columns;
+    [self updateRenderedAppearance];
+}
+
+/// 标签或颜色变化时继续使用已经排版的连带路径。
+- (void)updateRenderedAppearance {
+    _renderedTitles = [_nodeTitles copy];
+    _renderedColors = [_nodeColors copy];
     [self setNeedsDisplay];
 }
 
@@ -175,6 +238,7 @@
     if (_ribbons && CGRectEqualToRect(plot, _renderedPlot)) return;
     _renderedPlot = plot;
     _ribbons = @[];
+    _ribbonBounds = nil;
     for (JHSankeyPlacement *node in _placements) node.frame = CGRectNull;
     if (!_columns.count || plot.size.width <= 0 || plot.size.height <= 0) return;
     NSUInteger biggest = 1;
@@ -237,6 +301,8 @@
         }
     }
     NSMutableArray<UIBezierPath *> *paths = [NSMutableArray arrayWithCapacity:count];
+    NSMutableData *bounds = [NSMutableData dataWithLength:count * sizeof(CGRect)];
+    CGRect *frames = bounds.mutableBytes;
     for (NSUInteger i = 0; i < count; i++) {
         JHSankeyLink *link = _renderedLinks[i];
         CGFloat left = CGRectGetMaxX(_placements[link.sourceIndex].frame), right = CGRectGetMinX(_placements[link.targetIndex].frame);
@@ -250,8 +316,10 @@
                  controlPoint2:CGPointMake(mid, y[i].x + thickness)];
         [path closePath];
         [paths addObject:path];
+        frames[i] = path.bounds;
     }
     _ribbons = paths;
+    _ribbonBounds = bounds;
 }
 
 /// 双向邻接表按对应节点中心排序，纵坐标相同时保留原始边顺序。
@@ -274,8 +342,10 @@
 /// 相交处返回最上方的连带，以绘制顺序为准。
 - (NSUInteger)linkIndexAtPoint:(CGPoint)point {
     [self updateLayout];
+    const CGRect *bounds = _ribbonBounds.bytes;
+    CGRect location = (CGRect){point, CGSizeZero};
     for (NSUInteger i = _ribbons.count; i > 0; i--) {
-        if ([_ribbons[i - 1] containsPoint:point]) return i - 1;
+        if (CGRectContainsRect(bounds[i - 1], location) && [_ribbons[i - 1] containsPoint:point]) return i - 1;
     }
     return NSNotFound;
 }
@@ -295,13 +365,87 @@
     }
 }
 
+/// 只在密集连带且设备像素对齐时并行绘制分块，任一分块分配失败时回退到矢量绘制。
+- (BOOL)drawRibbonTilesWithPalette:(NSArray *)palette context:(CGContextRef)context {
+    NSUInteger ribbonCount = _ribbons.count;
+    NSUInteger workers = MIN(4, NSProcessInfo.processInfo.activeProcessorCount);
+    if (ribbonCount < 512 || workers < 2) return NO;
+    CGAffineTransform device = CGContextGetCTM(context);
+    CGFloat scale = device.a;
+    if (scale <= 0 || device.b != 0 || device.c != 0 || fabs(device.d) != scale ||
+        fabs(device.tx - round(device.tx)) > 0.001 || fabs(device.ty - round(device.ty)) > 0.001) return NO;
+    CGRect plot = CGRectIntersection(_renderedPlot, self.bounds);
+    CGRect pixels = CGRectIntegral(CGRectApplyAffineTransform(plot, CGAffineTransformMakeScale(scale, scale)));
+    if (CGRectIsEmpty(pixels) || pixels.size.width < workers || pixels.size.width * pixels.size.height > 2097152) return NO;
+
+    for (id color in palette) {
+        if (!JHSankeyColorFitsSRGB((__bridge CGColorRef)color)) return NO;
+    }
+    CGColorSpaceRef space = CGBitmapContextGetColorSpace(context);
+    if (space) {
+        if (CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB) return NO;
+        CGColorSpaceRetain(space);
+    } else {
+        // UIView 的图层录制上下文不暴露目标色域，标准色沿用 sRGB 混合。
+        space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (!space) return NO;
+    }
+    __attribute__((objc_precise_lifetime)) NSArray *paintColors = palette;
+    __attribute__((objc_precise_lifetime)) NSMutableData *batch = [NSMutableData dataWithLength:ribbonCount * sizeof(JHSankeyRibbonPaint)];
+    JHSankeyRibbonPaint *ribbons = batch.mutableBytes;
+    const CGRect *bounds = _ribbonBounds.bytes;
+    for (NSUInteger i = 0; i < ribbonCount; i++) {
+        NSUInteger index = _renderedLinks[i].sourceIndex % paintColors.count;
+        ribbons[i] = (JHSankeyRibbonPaint){_ribbons[i].CGPath, bounds[i], (__bridge CGColorRef)paintColors[index]};
+    }
+    JHSankeyRibbonTile tiles[4] = {0};
+    JHSankeyRibbonTile *tileData = tiles;
+    dispatch_apply(workers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t tileIndex) {
+        CGFloat left = floor(pixels.size.width * tileIndex / workers);
+        CGFloat right = floor(pixels.size.width * (tileIndex + 1) / workers);
+        CGRect frame = CGRectMake((pixels.origin.x + left) / scale, pixels.origin.y / scale,
+                                  (right - left) / scale, pixels.size.height / scale);
+        tileData[tileIndex].frame = frame;
+        tileData[tileIndex].image = JHSankeyCreateTile(frame, scale, space, ribbons, ribbonCount);
+    });
+    CGColorSpaceRelease(space);
+    BOOL painted = YES;
+    for (NSUInteger i = 0; i < workers; i++) if (!tiles[i].image) painted = NO;
+    for (NSUInteger i = 0; i < workers; i++) {
+        if (!tiles[i].image) continue;
+        if (painted) {
+            CGRect frame = tiles[i].frame;
+            CGContextSaveGState(context);
+            CGContextTranslateCTM(context, CGRectGetMinX(frame), CGRectGetMaxY(frame));
+            CGContextScaleCTM(context, 1, -1);
+            CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+            CGContextDrawImage(context, (CGRect){CGPointZero, frame.size}, tiles[i].image);
+            CGContextRestoreGState(context);
+        }
+        CGImageRelease(tiles[i].image);
+    }
+    return painted;
+}
+
 /// 柔化连带颜色并在连带上方绘制对应节点。
 - (void)drawRect:(CGRect)rect {
     [self updateLayout];
     CGContextRef context = UIGraphicsGetCurrentContext();
-    for (NSUInteger i = 0; i < _ribbons.count; i++) {
-        [[[self colorForNode:_renderedLinks[i].sourceIndex] colorWithAlphaComponent:0.38] setFill];
-        [_ribbons[i] fill];
+    NSUInteger paletteCount = MAX(_renderedColors.count, 1u);
+    NSMutableArray *palette = [NSMutableArray arrayWithCapacity:paletteCount];
+    for (NSUInteger i = 0; i < paletteCount; i++) {
+        UIColor *color = [[self colorForNode:i] colorWithAlphaComponent:0.38];
+        [palette addObject:(__bridge id)color.CGColor];
+    }
+    BOOL usedTiles = NO;
+    if (@available(iOS 10.0, *)) usedTiles = [self drawRibbonTilesWithPalette:palette context:context];
+    if (!usedTiles) {
+        for (NSUInteger i = 0; i < _ribbons.count; i++) {
+            NSUInteger index = _renderedLinks[i].sourceIndex % paletteCount;
+            CGContextSetFillColorWithColor(context, (__bridge CGColorRef)palette[index]);
+            CGContextAddPath(context, _ribbons[i].CGPath);
+            CGContextFillPath(context);
+        }
     }
     for (NSUInteger i = 0; i < _placements.count; i++) {
         CGRect node = _placements[i].frame;

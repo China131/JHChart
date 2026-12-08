@@ -1,6 +1,7 @@
 module JHChart {
     umbrella "."
     exclude header "JHMarkerPixels.h"
+    exclude header "JHPathSampling.h"
     exclude header "JHFinancialIndicatorsInternal.h"
     export *
 }

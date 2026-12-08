@@ -1,11 +1,15 @@
 #import "JHWaterfallChart.h"
 
 typedef struct {
-    double start;
     double end;
     BOOL visible;
     BOOL total;
+    BOOL decreasing;
 } JHWaterfallStep;
+
+@interface JHChart (WaterfallStroke)
+- (CGFloat)chartStrokeWidth;
+@end
 
 @interface JHWaterfallChart ()
 @property (nonatomic, copy, readwrite) NSArray<NSNumber *> *runningTotals;
@@ -58,7 +62,7 @@ typedef struct {
         double delta = [value isKindOfClass:NSNumber.class] ? [value doubleValue] : NAN;
         double next = total ? balance : balance + delta;
         BOOL visible = isfinite(next);
-        steps[i] = (JHWaterfallStep){total ? 0 : balance, visible ? next : balance, visible, total};
+        steps[i] = (JHWaterfallStep){visible ? next : balance, visible, total, visible && next < balance};
         if (visible) {
             balance = next;
             minimum = fmin(minimum, balance);
@@ -107,21 +111,39 @@ typedef struct {
                   andEndPoint:CGPointMake(plot.origin.x, CGRectGetMaxY(plot)) andIsDottedLine:NO andColor:axisColor];
     [self drawLineWithContext:context andStarPoint:self.chartOrigin
                   andEndPoint:CGPointMake(CGRectGetMaxX(plot), zero) andIsDottedLine:NO andColor:axisColor];
+    // 间隔落在虚线的第一段内时，沿用整段可见的形状，避免为每条线重新设定虚线状态。
+    BOOL shortConnectors = _showsConnectors && count >= 128 && slotWidth - barWidth <= 1.5 &&
+                           self.class == JHWaterfallChart.class;
+    if (shortConnectors) {
+        CGContextSaveGState(context);
+        CGContextSetLineDash(context, 0, NULL, 0);
+        CGContextSetLineWidth(context, [self chartStrokeWidth]);
+        [axisColor setStroke];
+    }
+    CGFloat previousEnd = zero;
     for (NSUInteger i = 0; i < count; i++) {
         JHWaterfallStep step = steps[i];
         if (!step.visible) continue;
         CGFloat x = plot.origin.x + (i + 0.5) * slotWidth;
-        CGFloat start = [self yForValue:step.start plot:plot], end = [self yForValue:step.end plot:plot];
+        CGFloat start = step.total ? zero : previousEnd;
+        CGFloat end = [self yForValue:step.end plot:plot];
         if (_showsConnectors && i > 0 && steps[i - 1].visible) {
-            CGFloat y = [self yForValue:steps[i - 1].end plot:plot];
-            CGPoint a = CGPointMake(x - slotWidth + barWidth / 2, y), b = CGPointMake(x - barWidth / 2, y);
-            [self drawLineWithContext:context andStarPoint:a andEndPoint:b andIsDottedLine:YES andColor:axisColor];
+            CGPoint a = CGPointMake(x - slotWidth + barWidth / 2, previousEnd);
+            CGPoint b = CGPointMake(x - barWidth / 2, previousEnd);
+            if (shortConnectors) {
+                CGPoint line[] = {a, b};
+                CGContextStrokeLineSegments(context, line, 2);
+            } else {
+                [self drawLineWithContext:context andStarPoint:a andEndPoint:b andIsDottedLine:YES andColor:axisColor];
+            }
         }
-        UIColor *color = step.total ? _totalColor : (step.end < step.start ? _decreaseColor : _increaseColor);
+        UIColor *color = step.total ? _totalColor : (step.decreasing ? _decreaseColor : _increaseColor);
         CGContextSetFillColorWithColor(context, color.CGColor);
         CGFloat height = MAX(1, fabs(end - start));
         CGContextFillRect(context, CGRectMake(x - barWidth / 2, (start + end - height) / 2, barWidth, height));
+        previousEnd = end;
     }
+    if (shortConnectors) CGContextRestoreGState(context);
     NSUInteger ticks = (NSUInteger)MAX(1, MIN(5, floor(plot.size.height / 15)));
     for (NSUInteger i = 0; i <= ticks; i++) {
         double t = i / (double)ticks;

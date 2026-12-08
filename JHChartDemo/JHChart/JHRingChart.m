@@ -24,6 +24,34 @@ static NSArray<UIColor *> *JHRingPalette(void) {
     return colors;
 }
 
+typedef struct {
+    CGFloat start;
+    CGFloat end;
+} JHRingArc;
+
+@interface JHRingSegmentLayer : CALayer
+@property (nonatomic, copy) NSData *arcs;
+@property (nonatomic, copy) NSArray<UIColor *> *colors;
+@property (nonatomic) CGPoint center;
+@property (nonatomic) CGFloat radius;
+@property (nonatomic) CGFloat ringWidth;
+@end
+
+@implementation JHRingSegmentLayer
+
+/// 静态密集圆环在同一块画布中按原顺序绘制，各段仍保留自己的颜色和间距。
+- (void)drawInContext:(CGContextRef)context {
+    const JHRingArc *arcs = _arcs.bytes;
+    CGContextSetLineWidth(context, _ringWidth);
+    for (NSUInteger i = 0; i < _colors.count; i++) {
+        CGContextSetStrokeColorWithColor(context, _colors[i].CGColor);
+        CGContextAddArc(context, _center.x, _center.y, _radius, arcs[i].start, arcs[i].end, NO);
+        CGContextStrokePath(context);
+    }
+}
+
+@end
+
 @interface JHRingChart ()
 @property (nonatomic) CGFloat itemsSpace;
 @property (nonatomic) double total;
@@ -175,6 +203,11 @@ static NSArray<UIColor *> *JHRingPalette(void) {
 
     _segmentsLayer = [CALayer layer];
     [self.layer addSublayer:_segmentsLayer];
+    CGFloat outerRadius = _radius + _ringWidth / 2;
+    BOOL dense = !animated && _visibleSegmentCount >= 64 && _ringWidth > 0 &&
+                 outerRadius <= MAX(width, height);
+    NSMutableData *arcs = dense ? [NSMutableData dataWithCapacity:_visibleSegmentCount * sizeof(JHRingArc)] : nil;
+    NSMutableArray<UIColor *> *colors = dense ? [NSMutableArray arrayWithCapacity:_visibleSegmentCount] : nil;
     BOOL outside = _renderedLabelPosition == JHRingChartLabelPositionOutside;
     NSMutableArray<NSNumber *> *angles = outside ? [NSMutableArray arrayWithCapacity:_renderedValues.count] : nil;
     NSMutableArray<NSNumber *> *left = outside ? [NSMutableArray array] : nil;
@@ -188,19 +221,13 @@ static NSArray<UIColor *> *JHRingPalette(void) {
             if (angle > 0) [(middle < M_PI ? right : left) addObject:@(i)];
         }
         if (angle > 0) {
-            CAShapeLayer *segment = [CAShapeLayer layer];
-            segment.path = [UIBezierPath bezierPathWithArcCenter:self.chartOrigin radius:_radius
-                                startAngle:start endAngle:start + angle clockwise:YES].CGPath;
-            segment.fillColor = UIColor.clearColor.CGColor;
-            segment.strokeColor = [self colorForSegment:i].CGColor;
-            segment.lineWidth = _ringWidth;
-            [_segmentsLayer addSublayer:segment];
-            if (animated) {
-                CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
-                animation.fromValue = @0;
-                animation.toValue = @1;
-                animation.duration = 0.5;
-                [segment addAnimation:animation forKey:@"strokeEnd"];
+            UIColor *color = [self colorForSegment:i];
+            if (dense) {
+                JHRingArc arc = {start, start + angle};
+                [arcs appendBytes:&arc length:sizeof(arc)];
+                [colors addObject:color];
+            } else {
+                [self addSegmentFrom:start to:start + angle color:color animated:animated];
             }
             start += angle + _itemsSpace;
         }
@@ -208,6 +235,40 @@ static NSArray<UIColor *> *JHRingPalette(void) {
     _outsideAngles = angles;
     _leftLabels = left;
     _rightLabels = right;
+    if (arcs.length) [self addDenseSegments:arcs colors:colors outerRadius:outerRadius];
+}
+
+/// 少量或带动画的扇段沿用独立描边图层。
+- (void)addSegmentFrom:(CGFloat)start to:(CGFloat)end color:(UIColor *)color animated:(BOOL)animated {
+    CAShapeLayer *segment = [CAShapeLayer layer];
+    segment.path = [UIBezierPath bezierPathWithArcCenter:self.chartOrigin radius:_radius
+                            startAngle:start endAngle:end clockwise:YES].CGPath;
+    segment.fillColor = UIColor.clearColor.CGColor;
+    segment.strokeColor = color.CGColor;
+    segment.lineWidth = _ringWidth;
+    [_segmentsLayer addSublayer:segment];
+    if (animated) {
+        CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
+        animation.fromValue = @0;
+        animation.toValue = @1;
+        animation.duration = 0.5;
+        [segment addAnimation:animation forKey:@"strokeEnd"];
+    }
+}
+
+/// 位图只覆盖圆环外沿，圆心仍可由调用方指定。
+- (void)addDenseSegments:(NSData *)arcs colors:(NSArray<UIColor *> *)colors outerRadius:(CGFloat)outerRadius {
+    CGRect frame = CGRectIntegral(CGRectInset((CGRect){self.chartOrigin, CGSizeZero}, -outerRadius - 1, -outerRadius - 1));
+    JHRingSegmentLayer *canvas = [JHRingSegmentLayer layer];
+    canvas.frame = frame;
+    canvas.contentsScale = self.contentScaleFactor;
+    canvas.center = CGPointMake(self.chartOrigin.x - CGRectGetMinX(frame), self.chartOrigin.y - CGRectGetMinY(frame));
+    canvas.radius = _radius;
+    canvas.ringWidth = _ringWidth;
+    canvas.arcs = arcs;
+    canvas.colors = colors;
+    [_segmentsLayer addSublayer:canvas];
+    [canvas setNeedsDisplay];
 }
 
 /// 分两列放置标注。空间不足时均匀选取可显示的标注，扇段仍完整绘制。

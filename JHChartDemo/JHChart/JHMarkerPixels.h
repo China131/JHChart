@@ -2,7 +2,7 @@
 #import <Foundation/Foundation.h>
 
 /// 图案和超出 sRGB 范围的颜色须由矢量绘制保留。
-static BOOL JHMarkerColorsSupportRaster(NSArray *colors) {
+static inline BOOL JHMarkerColorsSupportRaster(NSArray *colors) {
     if (colors.count > 128) return NO;
     for (id entry in colors) {
         CGColorRef color = (__bridge CGColorRef)entry;
@@ -25,7 +25,7 @@ static BOOL JHMarkerColorsSupportRaster(NSArray *colors) {
 }
 
 /// 将遮罩的 256 档覆盖率映射到画布色域中的预乘颜色。
-static NSData *JHMarkerPalette(NSArray *colors, CGColorSpaceRef rgb, BOOL applyColorOpacity) {
+static inline NSData *JHMarkerPalette(NSArray *colors, CGColorSpaceRef rgb, BOOL applyColorOpacity) {
     NSMutableData *palette = [NSMutableData dataWithLength:colors.count * 256 * sizeof(uint32_t)];
     uint32_t *entries = palette.mutableBytes;
     for (NSUInteger i = 0; i < colors.count; i++) {
@@ -54,4 +54,35 @@ static inline uint32_t JHMarkerBlendPixel(uint32_t front, uint32_t back, uint8_t
     lo += (lo >> 8) & 0x00ff00ff;
     hi += (hi >> 8) & 0x00ff00ff;
     return front + ((lo >> 8) & 0x00ff00ff) + (hi & 0xff00ff00);
+}
+
+/// 圆点内部的连续像素共享前景，保留逐像素混合的舍入规则。
+static inline void JHMarkerBlendSolidRow(uint32_t *destination, size_t count, uint32_t front, uint8_t alpha) {
+    if (alpha == 128) {
+        // 每个色道乘以 127/255 并取最近整数，恰好等于向下取整的一半。
+        for (size_t i = 0; i < count; i++) {
+            uint32_t half = (destination[i] & 0xfefefefeu) >> 1;
+            destination[i] = front + half;
+        }
+        return;
+    }
+    if (alpha == 255) {
+        for (size_t i = 0; i < count; i++) destination[i] = front;
+        return;
+    }
+    typedef uint32_t JHMarkerPixels __attribute__((ext_vector_type(4)));
+    const JHMarkerPixels color = (JHMarkerPixels)front;
+    const JHMarkerPixels inverse = (JHMarkerPixels)(255u - alpha);
+    size_t i = 0;
+    for (; count - i >= 4; i += 4) {
+        JHMarkerPixels back;
+        __builtin_memcpy(&back, destination + i, sizeof(back));
+        JHMarkerPixels lo = (back & 0x00ff00ffu) * inverse + 0x00800080u;
+        JHMarkerPixels hi = ((back >> 8) & 0x00ff00ffu) * inverse + 0x00800080u;
+        lo += (lo >> 8) & 0x00ff00ffu;
+        hi += (hi >> 8) & 0x00ff00ffu;
+        JHMarkerPixels blended = color + ((lo >> 8) & 0x00ff00ffu) + (hi & 0xff00ff00u);
+        __builtin_memcpy(destination + i, &blended, sizeof(blended));
+    }
+    for (; i < count; i++) destination[i] = JHMarkerBlendPixel(front, destination[i], alpha);
 }

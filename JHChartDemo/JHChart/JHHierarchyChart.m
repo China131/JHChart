@@ -35,6 +35,7 @@
 @property (nonatomic, strong) JHHierarchyNode *node;
 @property (nonatomic, strong) UIColor *color;
 @property (nonatomic, strong) UIBezierPath *path;
+@property (nonatomic) CGRect bounds;
 @property (nonatomic) CGPoint labelCenter;
 @property (nonatomic) BOOL labelsNode;
 @end
@@ -91,6 +92,9 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 @property (nonatomic, strong) NSMutableArray<JHHierarchyRegion *> *regions;
 @property (nonatomic) CGRect layoutPlot;
 @property (nonatomic) CGFloat centerRadius;
+@property (nonatomic) CGFloat measuredLabelFontSize;
+@property (nonatomic, strong) NSCache<NSString *, NSValue *> *labelSizes;
+@property (nonatomic, copy) NSDictionary *labelMeasurementAttributes;
 @end
 
 @implementation JHHierarchyChart
@@ -140,11 +144,12 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 }
 
 /// 将外观、原始节点和命中形状保存在同一个绘制单元。
-- (void)appendRegionForNode:(JHHierarchyNode *)node path:(UIBezierPath *)path color:(UIColor *)color
+- (void)appendRegionForNode:(JHHierarchyNode *)node path:(UIBezierPath *)path bounds:(CGRect)bounds color:(UIColor *)color
                  labelCenter:(CGPoint)position showsLabel:(BOOL)showsLabel {
     JHHierarchyRegion *region = [JHHierarchyRegion new];
     region.node = node;
     region.path = path;
+    region.bounds = bounds;
     region.color = color;
     region.labelCenter = position;
     region.labelsNode = showsLabel;
@@ -214,7 +219,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
                 UIColor *color = inheritedColor ?: [self colorForGroup:i];
                 BOOL expands = depth > 1 && node.children.count && cell.size.width > 3 && cell.size.height > 3;
                 CGPoint label = CGPointMake(CGRectGetMidX(cell), CGRectGetMidY(cell));
-                [self appendRegionForNode:node path:[UIBezierPath bezierPathWithRect:cell] color:color labelCenter:label showsLabel:!expands];
+                [self appendRegionForNode:node path:nil bounds:cell color:color labelCenter:label showsLabel:!expands];
                 if (expands) {
                     [self arrangeTreemap:JHHierarchyVisibleNodes(node.children) total:node.weight plot:CGRectInset(cell, 1, 1)
                                    depth:depth - 1 inheritedColor:color];
@@ -244,8 +249,8 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
         UIColor *color = inheritedColor ?: [self colorForGroup:i];
         CGFloat midAngle = (angle + next) / 2, labelRadius = inner + width / 2;
         CGPoint label = CGPointMake(center.x + labelRadius * cos(midAngle), center.y + labelRadius * sin(midAngle));
-        [self appendRegionForNode:node path:JHHierarchySector(center, inner, inner + width, angle, next)
-                           color:color labelCenter:label showsLabel:YES];
+        UIBezierPath *sector = JHHierarchySector(center, inner, inner + width, angle, next);
+        [self appendRegionForNode:node path:sector bounds:sector.bounds color:color labelCenter:label showsLabel:YES];
         if (depth > 1 && node.children.count) {
             [self arrangeSunburst:JHHierarchyVisibleNodes(node.children) total:node.weight start:angle end:next
                            inner:inner + width ringWidth:width depth:depth - 1 inheritedColor:color];
@@ -257,8 +262,9 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 /// 从画面最上层向内查找命中的节点。
 - (JHHierarchyNode *)nodeAtPoint:(CGPoint)point {
     [self updateLayout];
+    CGRect location = (CGRect){point, CGSizeZero};
     for (JHHierarchyRegion *region in _regions.reverseObjectEnumerator) {
-        if ([region.path containsPoint:point]) return region.node;
+        if (CGRectContainsRect(region.bounds, location) && (!region.path || [region.path containsPoint:point])) return region.node;
     }
     if (_centerRadius > 0 && hypot(point.x - self.chartOrigin.x, point.y - self.chartOrigin.y) < _centerRadius) return _renderedRoot;
     return nil;
@@ -277,17 +283,23 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 - (void)drawRect:(CGRect)rect {
     [self updateLayout];
     CGContextRef context = UIGraphicsGetCurrentContext();
+    if (_showsLabels) [self prepareLabelMeasurement];
+    [self.backgroundColor setStroke];
+    CGContextSetLineWidth(context, 0.7);
     for (JHHierarchyRegion *region in _regions) {
         [region.color setFill];
-        [region.path fill];
-        [self.backgroundColor setStroke];
-        region.path.lineWidth = 0.7;
-        [region.path stroke];
+        if (region.path) {
+            CGContextAddPath(context, region.path.CGPath);
+            CGContextDrawPath(context, kCGPathEOFillStroke);
+        } else {
+            CGContextFillRect(context, region.bounds);
+            CGContextStrokeRect(context, region.bounds);
+        }
         if (_showsLabels && region.labelsNode) [self drawRegionLabel:region context:context];
     }
     if (_showsLabels && _centerRadius > 0) {
         NSString *title = _renderedRoot.title;
-        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:title];
+        CGSize size = [self sizeForHierarchyLabel:title];
         if (hypot(size.width, size.height) < _centerRadius * 2) {
             CGPoint point = CGPointMake(self.chartOrigin.x - size.width / 2, self.chartOrigin.y - size.height / 2);
             [self drawText:title andContext:context atPoint:point WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
@@ -295,15 +307,41 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     }
 }
 
+/// 标签的测量只在字号或文字变化时重做，树更新和视口尺寸变化继续复用。
+- (void)prepareLabelMeasurement {
+    if (_labelSizes && _measuredLabelFontSize == self.xDescTextFontSize) return;
+    _labelSizes = [NSCache new];
+    _labelSizes.countLimit = 2048;
+    _labelSizes.totalCostLimit = 192 * 1024;
+    _measuredLabelFontSize = self.xDescTextFontSize;
+    _labelMeasurementAttributes = @{NSFontAttributeName:[UIFont systemFontOfSize:_measuredLabelFontSize]};
+}
+
+/// 测量结果与节点所在矩形或扇区无关。
+- (CGSize)sizeForHierarchyLabel:(NSString *)title {
+    title = title ?: @"(null)";
+    NSValue *cached = [_labelSizes objectForKey:title];
+    if (cached) return cached.CGSizeValue;
+    CGSize size = [title boundingRectWithSize:XORYLINEMAXSIZE
+                                      options:NSStringDrawingUsesFontLeading | NSStringDrawingUsesLineFragmentOrigin |
+                                              NSStringDrawingTruncatesLastVisibleLine
+                                   attributes:_labelMeasurementAttributes context:nil].size;
+    [_labelSizes setObject:[NSValue valueWithCGSize:size] forKey:title cost:sizeof(CGSize) + title.length * sizeof(unichar)];
+    return size;
+}
+
 /// 只有文字矩形完整落在节点内时才绘制，避免覆盖相邻的窄扇区。
 - (void)drawRegionLabel:(JHHierarchyRegion *)region context:(CGContextRef)context {
     NSString *title = region.node.title;
     CGFloat fontSize = self.xDescTextFontSize;
-    CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:title];
+    CGSize size = [self sizeForHierarchyLabel:title];
     CGRect label = CGRectMake(region.labelCenter.x - size.width / 2, region.labelCenter.y - size.height / 2, size.width, size.height);
-    CGPoint corners[] = {label.origin, CGPointMake(CGRectGetMaxX(label), label.origin.y),
-                         CGPointMake(label.origin.x, CGRectGetMaxY(label)), CGPointMake(CGRectGetMaxX(label), CGRectGetMaxY(label))};
-    for (NSUInteger i = 0; i < 4; i++) if (![region.path containsPoint:corners[i]]) return;
+    if (!CGRectContainsRect(region.bounds, label)) return;
+    if (region.path) {
+        CGPoint corners[] = {label.origin, CGPointMake(CGRectGetMaxX(label), label.origin.y),
+                             CGPointMake(label.origin.x, CGRectGetMaxY(label)), CGPointMake(CGRectGetMaxX(label), CGRectGetMaxY(label))};
+        for (NSUInteger i = 0; i < 4; i++) if (![region.path containsPoint:corners[i]]) return;
+    }
     [self drawText:title andContext:context atPoint:label.origin WithColor:UIColor.whiteColor andFontSize:fontSize];
 }
 

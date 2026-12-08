@@ -7,6 +7,7 @@
 //
 
 #import "JHWaveChart.h"
+#import "JHPathSampling.h"
 
 static const NSUInteger JHWaveCanvasThreshold = 1024;
 static const CGFloat JHWaveCanvasMaxPixels = 2000000;
@@ -34,6 +35,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 @property (nonatomic, strong) JHWaveCanvas *waveCanvas;
 @property (nonatomic) CGRect drawnBounds;
 @property (nonatomic) CGRect drawnPlot;
+@property (nonatomic) CGFloat drawnScale;
 @end
 
 @implementation JHWaveChart
@@ -87,7 +89,9 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 /// 布局确定尺寸后按新尺寸绘图。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (!CGRectEqualToRect(_drawnBounds, self.bounds)) [self renderWaveWithAnimation:NO];
+    if (!CGRectEqualToRect(_drawnBounds, self.bounds) || _drawnScale != self.contentScaleFactor) {
+        [self renderWaveWithAnimation:NO];
+    }
 }
 
 /// 以边距和模式确定波形画布与零线。
@@ -125,6 +129,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 /// 将相邻采样点连成曲线，缺失数值开始新的线段。
 - (void)renderWaveWithAnimation:(BOOL)animated {
     _drawnBounds = self.bounds;
+    _drawnScale = self.contentScaleFactor;
     CGRect plot = [self plotBounds];
     _drawnPlot = plot;
     [self setNeedsDisplay];
@@ -135,28 +140,55 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     CGFloat baseline = [self baselineForPlot:plot];
     self.chartOrigin = CGPointMake(CGRectGetMinX(plot), baseline);
     BOOL signedWave = _waveChartType == JHWaveChartUpAndDownType;
-    double maximum = 0;
-    for (id value in _valueDataArr) {
-        if (![value respondsToSelector:@selector(doubleValue)]) continue;
-        double number = [value doubleValue];
-        if (isfinite(number)) maximum = MAX(maximum, signedWave ? fabs(number) : number);
-    }
+    NSUInteger count = _valueDataArr.count;
     CGFloat step = [self xStepForPlot:plot];
-    BOOL curveIsVisible = step >= 2 / MAX(1, self.contentScaleFactor);
+    CGFloat scale = MAX(1, _drawnScale);
+    BOOL curveIsVisible = step >= 2 / scale;
+    __attribute__((objc_precise_lifetime)) NSMutableData *samples = [NSMutableData dataWithLength:count * sizeof(double)];
+    double *numbers = samples.mutableBytes;
+    double maximum = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        id value = _valueDataArr[i];
+        double number = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
+        if (isfinite(number)) {
+            if (!signedWave) number = MAX(0, number);
+            maximum = MAX(maximum, fabs(number));
+        }
+        numbers[i] = number;
+    }
+
+    __attribute__((objc_precise_lifetime)) NSMutableData *geometry = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
+    CGPoint *points = geometry.mutableBytes;
     CGFloat height = baseline - CGRectGetMinY(plot);
+    for (NSUInteger i = 0; i < count; i++) {
+        double number = numbers[i];
+        CGFloat y = !isfinite(number) ? NAN : (maximum ? baseline - number / maximum * height : baseline);
+        points[i] = CGPointMake(self.chartOrigin.x + i * step, y);
+    }
+    __attribute__((objc_precise_lifetime)) NSMutableData *selection = nil;
+    if (JHPathShouldSample(count, step * (count - 1), scale)) {
+        selection = [NSMutableData dataWithLength:count];
+        for (NSUInteger i = 0; i < count;) {
+            if (!isfinite(points[i].y)) {
+                i++;
+                continue;
+            }
+            NSUInteger first = i++;
+            while (i < count && isfinite(points[i].y)) i++;
+            JHPathKeepColumnExtrema(points, first, i, scale, selection.mutableBytes);
+        }
+    }
+    const uint8_t *keep = selection.bytes;
     CGMutablePathRef path = CGPathCreateMutable();
     CGPoint previous = CGPointZero;
     BOOL hasPrevious = NO;
-    for (NSUInteger i = 0; i < _valueDataArr.count; i++) {
-        id value = _valueDataArr[i];
-        double number = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
-        if (!isfinite(number)) {
+    for (NSUInteger i = 0; i < count; i++) {
+        CGPoint point = points[i];
+        if (!isfinite(point.y)) {
             hasPrevious = NO;
             continue;
         }
-        if (!signedWave) number = MAX(0, number);
-        CGFloat y = maximum ? baseline - number / maximum * height : baseline;
-        CGPoint point = CGPointMake(self.chartOrigin.x + i * step, y);
+        if (keep && !keep[i]) continue;
         if (hasPrevious && curveIsVisible) {
             CGFloat middleX = (previous.x + point.x) / 2;
             CGPathAddCurveToPoint(path, NULL, middleX, previous.y, middleX, point.y, point.x, point.y);
@@ -240,7 +272,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 /// 开始绘制数据曲线。
 - (void)showAnimation {
     if (!_waveLayer || !CGRectEqualToRect(_drawnBounds, self.bounds) ||
-        !CGRectEqualToRect(_drawnPlot, [self plotBounds])) {
+        !CGRectEqualToRect(_drawnPlot, [self plotBounds]) || _drawnScale != self.contentScaleFactor) {
         [self renderWaveWithAnimation:YES];
         return;
     }

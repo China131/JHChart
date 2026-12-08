@@ -1,6 +1,7 @@
 #import <XCTest/XCTest.h>
 #import "../JHChartDemo/JHChart/JHChartHeader.h"
 #import "../JHChartDemo/JHChart/JHFinancialIndicatorsInternal.h"
+#import "../JHChartDemo/JHChart/JHMarkerPixels.h"
 #import "../JHChartDemo/JHChart/JHColumnItem.h"
 #import "../JHChartDemo/JHChart/JHIndexPath.h"
 #import "../JHChartDemo/JHChart/JHPieForeBGView.h"
@@ -12,6 +13,13 @@ static void DrawChart(JHChart *chart) {
     UIGraphicsBeginImageContextWithOptions(chart.bounds.size, NO, 1);
     @try { [chart drawRect:chart.bounds]; }
     @finally { UIGraphicsEndImageContext(); }
+}
+
+/// 仪表盘的固定表盘与透明读数视图都通过实际图层完成绘制。
+static void DisplayGauge(JHGaugeChart *chart) {
+    [chart layoutIfNeeded];
+    [chart.layer displayIfNeeded];
+    for (UIView *view in chart.subviews) [view.layer displayIfNeeded];
 }
 
 /// 将测试输入的类别索引和数值投影到区间图使用的坐标轴。
@@ -35,6 +43,14 @@ static CGPoint GanttPoint(JHGanttChart *chart, double fraction, double row) {
 static NSArray *MapTestRing(double west, double south, double east, double north) {
     return @[@[@(west), @(south)], @[@(east), @(south)], @[@(east), @(north)],
              @[@(west), @(north)], @[@(west), @(south)]];
+}
+
+/// 在一条直边增加顶点，保持测试区域形状不变。
+static NSArray *MapTestDenseRing(void) {
+    NSMutableArray *ring = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 8200; i++) [ring addObject:@[@(8.0 * i / 8200), @0]];
+    [ring addObjectsFromArray:@[@[@8, @0], @[@8, @8], @[@0, @8], @[@0, @0]]];
+    return ring;
 }
 
 /// 为地图解析与投影测试生成同样的 FeatureCollection 输入。
@@ -162,6 +178,23 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
        WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
     self.drawnTextColors[text] = color;
     [super drawText:text andContext:context atPoint:point WithColor:color andFontSize:fontSize];
+}
+@end
+
+@interface JHSankeyChart (TileTesting)
+- (BOOL)drawRibbonTilesWithPalette:(NSArray *)palette context:(CGContextRef)context;
+@end
+
+@interface JHObservedSankey : JHSankeyChart
+@property (nonatomic) BOOL usesVectorReference;
+@property (nonatomic) BOOL paintedTiles;
+@end
+
+@implementation JHObservedSankey
+/// 在相同数据和绘制条件下对照矢量连带与密集分块。
+- (BOOL)drawRibbonTilesWithPalette:(NSArray *)palette context:(CGContextRef)context {
+    _paintedTiles = !_usesVectorReference && [super drawRibbonTilesWithPalette:palette context:context];
+    return _paintedTiles;
 }
 @end
 
@@ -973,6 +1006,42 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(ring.labelFrames.count, 0u);
 }
 
+/// 密集圆环验证自定义圆心、扇段颜色、中心留空和动画切回。
+- (void)testDenseStaticRingKeepsSegmentColorsAndHole {
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 300)];
+    ring.animationDuration = 0;
+    ring.labelPosition = JHRingChartLabelPositionHidden;
+    ring.chartOrigin = CGPointMake(147, 160);
+    ring.ringWidth = 24;
+    NSMutableArray *values = [NSMutableArray arrayWithObject:@0];
+    NSMutableArray *colors = [NSMutableArray arrayWithObject:UIColor.greenColor];
+    for (NSUInteger i = 1; i < 80; i++) {
+        [values addObject:@1];
+        [colors addObject:i == 1 ? UIColor.blueColor : UIColor.redColor];
+    }
+    ring.valueDataArr = values;
+    ring.fillColorArray = colors;
+    [ring showAnimation];
+    CALayer *segments = [ring valueForKey:@"segmentsLayer"];
+    XCTAssertEqual(segments.sublayers.count, 1u);
+    [segments.sublayers.firstObject displayIfNeeded];
+    CGFloat radius = [[ring valueForKey:@"radius"] doubleValue];
+    CGFloat first = -M_PI_2 + (360 - ring.segmentSpacingDegrees) * M_PI / (360 * 79);
+    CGPoint swatch = CGPointMake(ring.chartOrigin.x + cos(first) * radius, ring.chartOrigin.y + sin(first) * radius);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(ring.layer, swatch));
+    ChartPixel hole = PixelInChartLayer(ring.layer, ring.chartOrigin);
+    XCTAssertEqual(hole.red, hole.green);
+    XCTAssertEqual(hole.green, hole.blue);
+
+    ring.animationDuration = 1;
+    [ring showAnimation];
+    segments = [ring valueForKey:@"segmentsLayer"];
+    XCTAssertEqual(segments.sublayers.count, 79u);
+    XCTAssertNotNil([segments.sublayers.firstObject animationForKey:@"strokeEnd"]);
+    [ring clear];
+    XCTAssertNil(segments.superlayer);
+}
+
 /// #44 仅数值改变时复用一份网格，替换数据图层。
 - (void)testRadarRefreshReusesGridAndReplacesValues {
     JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0,0,320,320)];
@@ -1284,6 +1353,41 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     CGPathApply(stroke.path, &sparse, CountLinePathElement);
     XCTAssertEqual(sparse.lines, 0u);
     XCTAssertEqual(sparse.curves, 1u);
+}
+
+/// 密集描边保留极值、首尾和缺测分段，原始数据坐标仍可供标记使用。
+- (void)testDenseLineSamplesPathWithoutLosingExtremaOrMissingRun {
+    JHObservedLine *line = [self lineChart];
+    line.contentScaleFactor = 2;
+    line.hasPoint = NO;
+    line.yLineDataArr = @[@0, @100];
+    NSMutableArray *ticks = [NSMutableArray array];
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 4096; i++) {
+        [ticks addObject:@(i)];
+        [values addObject:i >= 1900 && i < 2100 ? NSNull.null : @50];
+    }
+    values[233] = @10;
+    values[2982] = @90;
+    line.xLineDataArr = ticks;
+    line.valueArr = @[values];
+    [line showAnimation];
+    CAShapeLayer *stroke = (CAShapeLayer *)line.layer.sublayers.firstObject;
+    NSData *data = [[line valueForKey:@"pointSeries"] firstObject];
+    XCTAssertEqual(data.length, values.count * sizeof(CGPoint));
+    const CGPoint *coordinates = data.bytes;
+    LinePathElements elements = {0};
+    CGPathApply(stroke.path, &elements, CountLinePathElement);
+    XCTAssertLessThan(elements.lines + elements.curves, values.count / 2);
+    CGRect bounds = CGPathGetPathBoundingBox(stroke.path);
+    XCTAssertEqualWithAccuracy(CGRectGetMinY(bounds), coordinates[2982].y, 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxY(bounds), coordinates[233].y, 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMinX(bounds), coordinates[0].x, 0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxX(bounds), coordinates[values.count - 1].x, 0.001);
+    CGPathRef hit = CGPathCreateCopyByStrokingPath(stroke.path, NULL, 1, kCGLineCapButt, kCGLineJoinMiter, 5);
+    XCTAssertTrue(CGPathContainsPoint(hit, NULL, coordinates[100], NO));
+    XCTAssertFalse(CGPathContainsPoint(hit, NULL, CGPointMake(coordinates[2000].x, coordinates[0].y), NO));
+    CGPathRelease(hit);
 }
 
 /// 显式播放描边动画时，密集标记仍在动画结束后出现。
@@ -1756,6 +1860,25 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.count, 0u);
 }
 
+/// 自动分箱在双精度边界两侧的计数与使用同一显式边界时一致。
+- (void)testHistogramAutomaticEstimatePreservesExactBinEdges {
+    JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
+    chart.animationDuration = 0;
+    chart.binCount = 64;
+    NSMutableArray *samples = [NSMutableArray arrayWithArray:@[@-512, @512]];
+    for (NSUInteger i = 1; i < 64; i++) {
+        double boundary = -512 + 16 * (double)i;
+        [samples addObjectsFromArray:@[@(nextafter(boundary, -INFINITY)), @(boundary), @(nextafter(boundary, INFINITY))]];
+    }
+    chart.samples = samples;
+    [chart showAnimation];
+    XCTAssertEqual(chart.resolvedBinEdges.count, 65u);
+    NSArray *expected = chart.binCounts;
+    chart.binEdges = chart.resolvedBinEdges;
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.binCounts, expected);
+}
+
 /// 宽度不同且计数相同的区间密度反比于宽度，布局后复用同一份计数。
 - (void)testHistogramDensityRepresentsAreaAndSurvivesResize {
     JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectZero];
@@ -1826,6 +1949,37 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [chart.layer displayIfNeeded];
     ChartPixel cleared = PixelInChartLayer(chart.layer, CGPointMake(65, 65));
     XCTAssertTrue(cleared.red > 210 && cleared.green > 210 && cleared.blue > 210);
+}
+
+/// 批量填色保留透明度、行末缺测颜色和单元格间距。
+- (void)testDenseHeatmapKeepsCellColorsAndGutters {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 256, 240)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.contentScaleFactor = 2;
+    chart.showsColorScale = NO;
+    chart.minimumColor = [UIColor.redColor colorWithAlphaComponent:0.5];
+    chart.maximumColor = UIColor.blueColor;
+    chart.missingColor = UIColor.greenColor;
+    chart.colorDomain = @[@0, @1];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSUInteger row = 0; row < 60; row++) {
+        NSMutableArray *cells = [NSMutableArray array];
+        for (NSUInteger column = 0; column < (row == 0 ? 63 : 64); column++) {
+            [cells addObject:column % 2 == 0 ? @0 : @1];
+        }
+        [rows addObject:cells];
+    }
+    chart.values = rows;
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    ChartPixel translucent = PixelInChartLayerAtScale(chart.layer, CGPointMake(1.5, 1.5), 2);
+    XCTAssertGreaterThan(translucent.red, 240);
+    XCTAssertEqualWithAccuracy(translucent.green, 128, 2);
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, CGPointMake(5.5, 1.5), 2));
+    ChartPixel missing = PixelInChartLayerAtScale(chart.layer, CGPointMake(253.5, 1.5), 2);
+    XCTAssertTrue(missing.green > 230 && missing.red < 40);
+    ChartPixel gutter = PixelInChartLayerAtScale(chart.layer, CGPointMake(3.5, 1.5), 2);
+    XCTAssertTrue(gutter.red > 240 && gutter.green > 240 && gutter.blue > 240);
 }
 
 /// 日历按本地天数前进。夏令时切换后列仍然连续，同一天使用最新值。
@@ -1962,6 +2116,38 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake((a.x + b.x) / 2, d.y), NO));
     XCTAssertEqual(chart.layer.sublayers.count, 2u);
     DrawChart(chart);
+}
+
+/// 密集区间在分块边界连续，缺测区保持留白，换成少量数据后恢复普通图层。
+- (void)testDenseIntervalAreaPreservesCoverageAndMissingRun {
+    JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
+    chart.style = JHIntervalChartStyleRangeArea;
+    chart.animationDuration = 0;
+    chart.contentScaleFactor = 2;
+    chart.fillColor = UIColor.blueColor;
+    chart.lineColor = UIColor.blueColor;
+    JHIntervalSample *band = [JHIntervalSample rangeFrom:0 to:10];
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 480; i++) {
+        [values addObject:i >= 190 && i < 290 ? NSNull.null : band];
+    }
+    chart.samples = values;
+    [chart showAnimation];
+    XCTAssertEqual(chart.layer.sublayers.count, 2u);
+    XCTAssertFalse([chart.layer.sublayers.firstObject isKindOfClass:CAShapeLayer.class]);
+    for (CALayer *layer in chart.layer.sublayers) [layer displayIfNeeded];
+    CGFloat y = IntervalPoint(chart, 0, 5, 0, 10).y;
+    for (CGFloat x = 51; x < 150; x += 0.5) {
+        XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, CGPointMake(x, y), 2), @"接缝位于 %.1f", x);
+    }
+    CGPoint missing = IntervalPoint(chart, 240, 5, 0, 10);
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer, missing, 2));
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, IntervalPoint(chart, 350, 5, 0, 10), 2));
+
+    chart.samples = @[band, band];
+    [chart showAnimation];
+    XCTAssertEqual(chart.layer.sublayers.count, 2u);
+    XCTAssertTrue([chart.layer.sublayers.firstObject isKindOfClass:CAShapeLayer.class]);
 }
 
 /// 区间柱可位于零轴上下，不从零补齐。重复提交及旋转复用图层。
@@ -2923,17 +3109,20 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 /// 后台重算期间的末根修订和新蜡烛均计入结果。
 - (void)testFinancialBackgroundPrependReplaysLiveUpdates {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
-    NSArray<JHFinancialSample *> *samples = FinancialSamples(4101);
+    NSUInteger originalEnd = 16400, pageSize = 10;
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(originalEnd + 1);
     chart.indicators = AllFinancialIndicators;
-    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(10, 4090)]];
-    [chart selectSampleAtIndex:4080];
+    chart.priceMovingAveragePeriods = @[@7];
+    chart.volumeMovingAveragePeriods = @[@2];
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(pageSize, originalEnd - pageSize)]];
+    [chart selectSampleAtIndex:originalEnd - pageSize - 10];
     XCTestExpectation *ready = [self expectationWithDescription:@"Latest history and feed indicators are ready"];
     chart.didApplyIndicators = ^{ [ready fulfill]; };
-    XCTAssertEqual([chart prependSamples:[samples subarrayWithRange:NSMakeRange(0, 10)]], 10u);
-    XCTAssertEqual(chart.selectedSampleIndex, 4090u);
+    XCTAssertEqual([chart prependSamples:[samples subarrayWithRange:NSMakeRange(0, pageSize)]], pageSize);
+    XCTAssertEqual(chart.selectedSampleIndex, originalEnd - 10);
     XCTAssertNil(FinancialIndicators(chart));
     DrawFinancialLayers(chart);
-    JHFinancialSample *revision = [[JHFinancialSample alloc] initWithDate:samples[4099].date
+    JHFinancialSample *revision = [[JHFinancialSample alloc] initWithDate:samples[originalEnd - 1].date
                                                                    open:20 high:45 low:10 close:30 volume:75];
     XCTAssertTrue([chart upsertSample:revision]);
     XCTAssertTrue([chart upsertSample:samples.lastObject]);
@@ -2941,12 +3130,18 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 
     JHFinancialIndicatorValues *reference = [[JHFinancialIndicatorValues alloc] initWithIndicators:chart.indicators
                                                                                            timeZone:chart.vwapTimeZone];
-    [reference rebuildWithSamples:chart.samples];
+    NSArray<JHFinancialSample *> *final = chart.samples;
+    [reference rebuildWithSamples:final];
     for (JHFinancialLine line = 0; line < JHFinancialLineEMA3; line++) {
         NSData *actual = [FinancialIndicators(chart) seriesForLine:line].values;
         XCTAssertNotNil(actual);
         XCTAssertEqualObjects(actual, [reference seriesForLine:line].values);
     }
+    double closeSum = 0;
+    for (NSUInteger i = originalEnd - 6; i <= originalEnd; i++) closeSum += final[i].close;
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"priceAverages", originalEnd), closeSum / 7, 0.000001);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"volumeAverages", originalEnd),
+                               (revision.volume + final.lastObject.volume) / 2, 0.000001);
 }
 
 /// 切换周期后，旧快照完成时不能覆盖新周期的指标和数据。
@@ -3072,6 +3267,52 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([[chart valueForKey:price] count], 0u);
 }
 
+/// 未启用技术指标时也后台计算均线，分页、改周期和末端更新只发布最新结果。
+- (void)testFinancialBackgroundMovingAveragesKeepLatestPeriodsAndLiveTail {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(4119);
+    chart.priceMovingAveragePeriods = @[@3];
+    chart.volumeMovingAveragePeriods = @[@2];
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(10, 4090)]];
+    XCTAssertEqual([chart prependSamples:[samples subarrayWithRange:NSMakeRange(0, 10)]], 10u);
+    XCTAssertTrue([[chart valueForKey:@"indicatorRebuildRunning"] boolValue]);
+    XCTAssertNil([chart valueForKey:@"priceAverages"]);
+    chart.priceMovingAveragePeriods = @[@7];
+    JHFinancialSample *revision = [[JHFinancialSample alloc] initWithDate:samples[4099].date open:20 high:45
+                                                                      low:10 close:30 volume:75];
+    XCTAssertTrue([chart upsertSample:revision]);
+    for (NSUInteger i = 4100; i < samples.count; i++) XCTAssertTrue([chart upsertSample:samples[i]]);
+    [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
+        return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
+    }] evaluatedWithObject:chart handler:nil];
+    [self waitForExpectationsWithTimeout:3 handler:nil];
+    NSArray<JHFinancialSample *> *result = chart.samples;
+    XCTAssertNil(FinancialIndicators(chart));
+    XCTAssertEqualObjects([[chart valueForKey:@"priceAverages"] valueForKey:@"period"], (@[@7]));
+    XCTAssertTrue(isnan(FinancialAverageValue(chart, @"priceAverages", 5)));
+    for (NSNumber *position in @[@6, @4099, @4100, @(result.count - 1)]) {
+        NSUInteger i = position.unsignedIntegerValue;
+        double close = 0;
+        for (NSUInteger j = i - 6; j <= i; j++) close += result[j].close;
+        XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"priceAverages", i), close / 7, 0.000001);
+        XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"volumeAverages", i),
+                                   (result[i - 1].volume + result[i].volume) / 2, 0.000001);
+    }
+
+    id priceAverage = [[chart valueForKey:@"priceAverages"] firstObject];
+    id volumeAverage = [[chart valueForKey:@"volumeAverages"] firstObject];
+    JHFinancialSample *older = [[JHFinancialSample alloc] initWithDate:[samples.firstObject.date dateByAddingTimeInterval:-86400]
+                                                                 open:10 high:12 low:8 close:9 volume:40];
+    XCTAssertEqual([chart prependSamples:@[older]], 1u);
+    [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
+        return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
+    }] evaluatedWithObject:chart handler:nil];
+    [self waitForExpectationsWithTimeout:3 handler:nil];
+    XCTAssertEqual([[chart valueForKey:@"priceAverages"] firstObject], priceAverage);
+    XCTAssertEqual([[chart valueForKey:@"volumeAverages"] firstObject], volumeAverage);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"volumeAverages", 1), (40 + samples.firstObject.volume) / 2, 0.000001);
+}
+
 /// 缓存只在缺少完整数据时断开，有限极值的均值也保持有限。
 - (void)testFinancialAveragesHandleGapsAndExtremeSamples {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
@@ -3170,6 +3411,60 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawFinancialLayers(chart);
     XCTAssertEqual([[chart valueForKey:@"priceMaximum"] doubleValue], 6000);
     XCTAssertEqual([[chart valueForKey:@"volumeMaximum"] doubleValue], 5000);
+}
+
+/// 长历史的蜡烛摘要与独立逐根扫描一致，缩放、缺测和末根修订均不改变聚合结果。
+- (void)testFinancialLongHistorySummariesPreserveOHLCAtBucketEdges {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 190, 260)];
+    chart.style = JHFinancialChartStyleOHLC;
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(4201);
+    NSMutableArray *input = [[samples subarrayWithRange:NSMakeRange(0, 4200)] mutableCopy];
+    for (NSUInteger i = 29; i < input.count; i += 29) input[i] = NSNull.null;
+    [chart resetWithSamples:input];
+    [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
+        return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
+    }] evaluatedWithObject:chart handler:nil];
+    [self waitForExpectationsWithTimeout:3 handler:nil];
+    XCTAssertNotNil([chart valueForKey:@"barSummaries"]);
+
+    typedef struct { double open, high, low, close, volume; } Bar;
+    NSRange windows[] = {NSMakeRange(7, 2541), NSMakeRange(151, 3587), NSMakeRange(59, 4142)};
+    for (NSUInteger window = 0; window < sizeof(windows) / sizeof(windows[0]); window++) {
+        if (window == 2) {
+            JHFinancialSample *revision = [[JHFinancialSample alloc] initWithDate:samples[4199].date open:45 high:90
+                                                                              low:-12 close:19 volume:99999];
+            XCTAssertTrue([chart upsertSample:revision]);
+            XCTAssertTrue([chart upsertSample:samples.lastObject]);
+        }
+        chart.visibleRange = windows[window];
+        DrawFinancialLayers(chart);
+        NSUInteger stride = [[chart valueForKey:@"denseBarStride"] unsignedIntegerValue];
+        NSData *cache = [chart valueForKey:@"denseBars"];
+        NSUInteger count = JHFinancialBucketCount(chart.visibleRange, stride);
+        XCTAssertEqual(cache.length, count * sizeof(Bar));
+        if (cache.length != count * sizeof(Bar)) return;
+        const Bar *bars = cache.bytes;
+        NSArray *current = chart.samples;
+        for (NSUInteger i = 0; i < count; i++) {
+            NSRange range = JHFinancialBucketRange(chart.visibleRange, stride, i);
+            Bar expected = {NAN, -INFINITY, INFINITY, NAN, 0};
+            for (NSUInteger j = range.location; j < NSMaxRange(range); j++) {
+                id value = current[j];
+                if (![value isKindOfClass:JHFinancialSample.class]) continue;
+                JHFinancialSample *sample = value;
+                if (isnan(expected.open)) expected.open = sample.open;
+                expected.close = sample.close;
+                expected.high = fmax(expected.high, sample.high);
+                expected.low = fmin(expected.low, sample.low);
+                expected.volume = fmax(expected.volume, sample.volume);
+            }
+            XCTAssertEqual(bars[i].open, expected.open);
+            XCTAssertEqual(bars[i].close, expected.close);
+            XCTAssertEqual(bars[i].high, expected.high);
+            XCTAssertEqual(bars[i].low, expected.low);
+            XCTAssertEqual(bars[i].volume, expected.volume);
+        }
+    }
 }
 
 /// 密集视口前后平移和变更步长时，边缘极值与有效样本数和独立计算一致。
@@ -3277,6 +3572,36 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.runningTotals.count, 0u);
 }
 
+/// 密集瀑布图的短虚线与常规绘制一致，缺测仍会截断连线。
+- (void)testDenseWaterfallConnectorsKeepGapAndNormalStroke {
+    JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:CGRectMake(0, 0, 360, 230)];
+    JHObservedWaterfall *reference = [[JHObservedWaterfall alloc] initWithFrame:chart.frame];
+    reference.connectorY = [NSMutableArray array];
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 240; i++) [values addObject:@(i % 2 == 0 ? 3 : -1)];
+    values[111] = NSNull.null;
+    for (JHWaterfallChart *sample in @[chart, reference]) {
+        sample.values = values;
+        sample.contentScaleFactor = 2;
+        sample.xAndYLineColor = [UIColor.blackColor colorWithAlphaComponent:0.7];
+        [sample showAnimation];
+        [sample.layer displayIfNeeded];
+    }
+    XCTAssertEqual(reference.connectorY.count, 237u);
+    XCTAssertEqualObjects(chart.runningTotals, reference.runningTotals);
+    CGRect plot = UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets);
+    CGFloat slot = plot.size.width / values.count;
+    for (NSUInteger i = 99; i <= 121; i++) {
+        CGFloat y = CGRectGetMaxY(plot) - plot.size.height * [chart.runningTotals[i - 1] doubleValue] / chart.runningTotals.lastObject.doubleValue;
+        CGPoint point = CGPointMake(plot.origin.x + i * slot, y);
+        ChartPixel expected = PixelInChartLayerAtScale(reference.layer, point, 2);
+        ChartPixel actual = PixelInChartLayerAtScale(chart.layer, point, 2);
+        XCTAssertEqualWithAccuracy(actual.red, expected.red, 4);
+        XCTAssertEqualWithAccuracy(actual.green, expected.green, 4);
+        XCTAssertEqualWithAccuracy(actual.blue, expected.blue, 4);
+    }
+}
+
 /// 漏斗允许后续阶段扩大，零值保留整行空白而不挤压其他阶段。
 - (void)testFunnelDrawsStageWidthsAndKeepsEmptyStagePositions {
     JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
@@ -3321,6 +3646,26 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.drawnLabels.count, 0u);
 }
 
+/// 提交相同数值时，标签开关或配色变化仍重新绘制。
+- (void)testFunnelRepeatedDataStillUpdatesAppearance {
+    JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
+    chart.values = @[@100, @100];
+    chart.stageColors = @[UIColor.blueColor, UIColor.blueColor];
+    CGPoint rightSide = CGPointMake(285, 45);
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, rightSide));
+    chart.showsLabels = NO;
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, rightSide));
+    chart.stageColors = @[UIColor.redColor, UIColor.redColor];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    ChartPixel red = PixelInChartLayer(chart.layer, rightSide);
+    XCTAssertTrue(red.red > 210 && red.blue < 40);
+}
+
 /// 色段边界与指针都采用真实数值，50 落在表盘正上方。
 - (void)testGaugeDrawsBandsAndNeedleOnTheSameScale {
     JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 340, 260)];
@@ -3332,11 +3677,10 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     chart.bands = @[[[JHGaugeBand alloc] initWithUpperBound:40 color:UIColor.redColor],
                     [[JHGaugeBand alloc] initWithUpperBound:80 color:UIColor.greenColor]];
     [chart showAnimation];
-    DrawChart(chart);
+    DisplayGauge(chart);
     XCTAssertTrue([chart.drawnLabels containsObject:@"0"]);
     XCTAssertTrue([chart.drawnLabels containsObject:@"100"]);
     XCTAssertTrue([chart.drawnLabels containsObject:@"50%"]);
-    [chart.layer displayIfNeeded];
     CGPoint center = chart.chartOrigin;
     CGFloat radius = center.y - chart.contentInsets.top - MAX(11, chart.yDescTextFontSize * 1.6);
     ChartPixel first = PixelInChartLayer(chart.layer, CGPointMake(center.x - radius, center.y));
@@ -3347,7 +3691,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(last.red > 80 && last.red < 180 && abs(last.red - last.green) < 10);
     XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(center.x, center.y - radius * 0.50)));
     chart.bounds = CGRectMake(0, 0, 480, 290);
-    DrawChart(chart);
+    DisplayGauge(chart);
     XCTAssertTrue(chart.chartOrigin.x > center.x);
 }
 
@@ -3361,7 +3705,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     chart.value = -80;
     [chart showAnimation];
     XCTAssertEqualWithAccuracy(chart.displayedValue, -20, 0.001);
-    DrawChart(chart);
+    DisplayGauge(chart);
     XCTAssertTrue([chart.drawnLabels containsObject:@"-20°"]);
     chart.value = 65;
     [chart showAnimation];
@@ -3369,15 +3713,61 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     chart.value = NAN;
     [chart showAnimation];
     [chart.drawnLabels removeAllObjects];
-    DrawChart(chart);
+    DisplayGauge(chart);
     XCTAssertTrue(isnan(chart.displayedValue));
     for (NSString *label in chart.drawnLabels) XCTAssertFalse([label containsString:@"°"]);
     chart.maximumValue = -20;
     [chart showAnimation];
     [chart.drawnLabels removeAllObjects];
-    DrawChart(chart);
+    DisplayGauge(chart);
     XCTAssertEqual(chart.drawnLabels.count, 0u);
     XCTAssertNil([[JHGaugeBand alloc] initWithUpperBound:INFINITY color:UIColor.redColor]);
+}
+
+/// 只更新读数时复用表盘，刻度或范围变化后重绘静态表盘。
+- (void)testGaugeReadingUpdatesReuseDialUntilScaleChanges {
+    JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 360, 270)];
+    chart.drawnLabels = [NSMutableArray array];
+    chart.unit = @"%";
+    chart.needleColor = UIColor.blueColor;
+    chart.value = 50;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"100"]);
+    XCTAssertNil(chart.subviews.firstObject);
+    CGPoint oldNeedlePoint = CGPointMake(chart.chartOrigin.x, chart.chartOrigin.y - 30);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, oldNeedlePoint));
+
+    [chart.drawnLabels removeAllObjects];
+    chart.value = 75;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    UIView *readout = chart.subviews.firstObject;
+    XCTAssertNotNil(readout);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"75%"]);
+    XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, oldNeedlePoint));
+
+    [chart.drawnLabels removeAllObjects];
+    chart.value = 80;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    XCTAssertEqual(chart.subviews.firstObject, readout);
+    XCTAssertEqualObjects(chart.drawnLabels, (@[@"80%"]));
+
+    chart.value = NAN;
+    [chart showAnimation];
+    XCTAssertTrue(readout.hidden);
+    chart.value = 75;
+    [chart showAnimation];
+    XCTAssertFalse(readout.hidden);
+    XCTAssertEqual(chart.subviews.firstObject, readout);
+
+    [chart.drawnLabels removeAllObjects];
+    chart.maximumValue = 120;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"120"]);
+    XCTAssertTrue([chart.drawnLabels containsObject:@"75%"]);
 }
 
 /// 进度按时间宽度绘制，依赖线连接前置任务的实际结束位置与后置任务。
@@ -3433,6 +3823,35 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([chart taskIndexAtPoint:original], NSNotFound);
     [chart clear];
     XCTAssertEqual([chart taskIndexAtPoint:resized], NSNotFound);
+}
+
+/// 任务改变时刷新行与依赖的投影，复用范围未变的日期刻度。
+- (void)testGanttSameDateRangeUpdatesTaskFramesAndReusesTicks {
+    JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:CGRectMake(0, 0, 360, 220)];
+    NSDate *first = [NSDate dateWithTimeIntervalSince1970:0];
+    NSDate *middle = [first dateByAddingTimeInterval:3600];
+    NSDate *last = [first dateByAddingTimeInterval:7200];
+    JHGanttTask *early = [[JHGanttTask alloc] initWithTitle:@"Early" startDate:first endDate:middle progress:0];
+    JHGanttTask *late = [[JHGanttTask alloc] initWithTitle:@"Late" startDate:middle endDate:last progress:0];
+    chart.tasks = @[early, late];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    NSArray *ticks = [chart valueForKey:@"renderedTicks"];
+    CGPoint previous = GanttPoint(chart, 0.25, 0);
+    XCTAssertEqual([chart taskIndexAtPoint:previous], 0u);
+
+    chart.tasks = @[late, early];
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    XCTAssertEqual([chart valueForKey:@"renderedTicks"], ticks);
+    XCTAssertEqual([chart taskIndexAtPoint:previous], NSNotFound);
+    XCTAssertEqual([chart taskIndexAtPoint:GanttPoint(chart, 0.75, 0)], 0u);
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = @"'custom'HH";
+    chart.dateFormatter = formatter;
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    XCTAssertTrue([[[chart valueForKey:@"renderedTicks"] firstObject] hasPrefix:@"custom"]);
 }
 
 /// 起止时间与进度校验使用同一个公开初始化入口。
@@ -3549,6 +3968,48 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(flow.blue > flow.red + 60);
 }
 
+/// 验证分块后的半透明连带顺序、原始点击索引和仅改标签后的几何复用。
+- (void)testDenseSankeyTilesMatchVectorRibbonsAndOriginalIndexes {
+    NSMutableArray *titles = [NSMutableArray array], *links = [NSMutableArray array];
+    NSUInteger columnCount = 25;
+    for (NSUInteger i = 0; i < columnCount * 2; i++) [titles addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
+    for (NSUInteger source = 0; source < columnCount; source++) {
+        for (NSUInteger target = 0; target < columnCount; target++) {
+            [links addObject:[[JHSankeyLink alloc] initWithSourceIndex:source targetIndex:target + columnCount
+                                                               value:1 + (source + target) % 7]];
+        }
+    }
+    NSMutableArray<JHObservedSankey *> *charts = [NSMutableArray array];
+    for (NSNumber *reference in @[@YES, @NO]) {
+        JHObservedSankey *chart = [[JHObservedSankey alloc] initWithFrame:CGRectMake(0, 0, 360, 300)];
+        chart.contentScaleFactor = 2;
+        chart.usesVectorReference = reference.boolValue;
+        chart.nodeTitles = titles;
+        chart.links = links;
+        chart.nodeColors = @[UIColor.redColor, UIColor.blueColor, UIColor.greenColor];
+        [chart showAnimation];
+        [chart.layer displayIfNeeded];
+        [charts addObject:chart];
+    }
+    JHObservedSankey *vector = charts[0], *tiled = charts[1];
+    if (NSProcessInfo.processInfo.activeProcessorCount >= 2) XCTAssertTrue(tiled.paintedTiles);
+    CGPoint points[] = {CGPointMake(120, 85), CGPointMake(120, 150), CGPointMake(180, 150),
+                       CGPointMake(240, 150), CGPointMake(205, 190), CGPointMake(165, 118)};
+    for (NSUInteger i = 0; i < sizeof(points) / sizeof(*points); i++) {
+        ChartPixel expected = PixelInChartLayerAtScale(vector.layer, points[i], 2);
+        ChartPixel actual = PixelInChartLayerAtScale(tiled.layer, points[i], 2);
+        XCTAssertEqualWithAccuracy(actual.red, expected.red, 8);
+        XCTAssertEqualWithAccuracy(actual.green, expected.green, 8);
+        XCTAssertEqualWithAccuracy(actual.blue, expected.blue, 8);
+        XCTAssertEqual([tiled linkIndexAtPoint:points[i]], [vector linkIndexAtPoint:points[i]]);
+    }
+    NSArray *geometry = [tiled valueForKey:@"ribbons"];
+    titles[0] = @"Updated";
+    tiled.nodeTitles = titles;
+    [tiled showAnimation];
+    XCTAssertEqual([tiled valueForKey:@"ribbons"], geometry);
+}
+
 /// 拓扑层次按连接方向确定，节点点击仍对应原始索引。
 - (void)testSankeyTopologicalColumnsAndResizePreserveIndexes {
     JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:CGRectZero];
@@ -3635,6 +4096,54 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart regionAtPoint:CGPointMake(75, 175)] == regions[0]);
     [chart clear];
     XCTAssertNil([chart regionAtPoint:CGPointMake(75, 175)]);
+}
+
+/// 密集地图遮罩与同形状矢量地图的孔洞、边线、透明叠加和缩放结果一致。
+- (void)testDenseMapCoverageMatchesVectorPainting {
+    NSMutableArray<JHMapChart *> *maps = [NSMutableArray array];
+    for (NSArray *ring in @[MapTestRing(0, 0, 8, 8), MapTestDenseRing()]) {
+        NSDictionary *base = MapTestFeature(@"A", @"Polygon", @[ring, MapTestRing(2, 2, 5, 5)]);
+        NSDictionary *overlap = MapTestFeature(@"B", @"Polygon", @[MapTestRing(4, 1, 7, 3)]);
+        JHMapChart *map = [[JHMapChart alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
+        map.contentScaleFactor = 2;
+        map.contentInsets = UIEdgeInsetsZero;
+        map.projection = JHMapChartProjectionEquirectangular;
+        map.showsLegend = NO;
+        map.showsLabels = NO;
+        map.minimumColor = [UIColor.blueColor colorWithAlphaComponent:0.5];
+        map.maximumColor = [UIColor.redColor colorWithAlphaComponent:0.5];
+        map.borderColor = [UIColor.greenColor colorWithAlphaComponent:0.5];
+        map.valuesByRegion = @{@"A": @0, @"B": @1};
+        map.regions = [JHMapRegion regionsFromGeoJSONData:MapTestData(@[base, overlap]) identifierProperty:nil error:NULL];
+        [map showAnimation];
+        [map.layer displayIfNeeded];
+        [maps addObject:map];
+    }
+    JHMapChart *vector = maps[0], *cached = maps[1];
+    XCTAssertEqualWithAccuracy([[cached valueForKey:@"maskScale"] doubleValue], 2, 0.001);
+    for (NSUInteger stage = 0; stage < 2; stage++) {
+        CGFloat offset = stage * 20;
+        CGPoint positions[] = {CGPointMake(25 + offset, 175), CGPointMake(75 + offset, 125),
+                               CGPointMake(150 + offset, 150), CGPointMake(50 + offset, 125),
+                               CGPointMake(145 + offset, 80)};
+        for (NSUInteger i = 0; i < sizeof(positions) / sizeof(*positions); i++) {
+            ChartPixel expected = PixelInChartLayerAtScale(vector.layer, positions[i], 2);
+            ChartPixel actual = PixelInChartLayerAtScale(cached.layer, positions[i], 2);
+            XCTAssertEqualWithAccuracy(actual.red, expected.red, 4);
+            XCTAssertEqualWithAccuracy(actual.green, expected.green, 4);
+            XCTAssertEqualWithAccuracy(actual.blue, expected.blue, 4);
+        }
+        XCTAssertNil([cached regionAtPoint:positions[1]]);
+        XCTAssertEqualObjects([cached regionAtPoint:positions[2]].identifier, @"B");
+        if (stage == 0) {
+            for (JHMapChart *map in maps) {
+                map.bounds = CGRectMake(0, 0, 240, 200);
+                map.valuesByRegion = @{@"A": @1, @"B": @0};
+                [map showAnimation];
+                [map.layer displayIfNeeded];
+            }
+        }
+    }
 }
 
 /// 明确报告错误的 GeoJSON 结构、标识冲突和无效坐标。
@@ -3855,6 +4364,23 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(canvas.superlayer);
 }
 
+/// 圆点内部的分组混色与逐像素计算一致，覆盖未对齐的起点和不足一组的结尾。
+- (void)testScatterSolidBandMatchesIndividualPixelBlending {
+    uint32_t actual[14], expected[14];
+    for (NSUInteger a = 0; a <= 255; a += 17) {
+        uint8_t channels[] = {a, a / 2, a / 3, a};
+        uint32_t front;
+        memcpy(&front, channels, sizeof(front));
+        for (NSUInteger i = 0; i < 14; i++) {
+            const uint8_t base[] = {13 * i, 3 * i, 9 * i, 17 * i};
+            memcpy(&actual[i], base, sizeof(actual[i]));
+            expected[i] = i > 0 && i < 12 ? JHMarkerBlendPixel(front, actual[i], (uint8_t)a) : actual[i];
+        }
+        JHMarkerBlendSolidRow(actual + 1, 11, front, (uint8_t)a);
+        for (NSUInteger i = 0; i < 14; i++) XCTAssertEqual(actual[i], expected[i]);
+    }
+}
+
 /// 跨分段的连续散点保留半透明覆盖顺序、圆边缘和画布裁剪。
 - (void)testWideContinuousScatterKeepsOrderAndClipsEdges {
     CGRect frame = CGRectMake(0, 0, 1180, 820);
@@ -4002,6 +4528,46 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [pie showAnimation];
     JHPieItemsView *animated = SubviewsOfClass(pie, JHPieItemsView.class).firstObject;
     XCTAssertNotNil([animated.layer.sublayers.firstObject animationForKey:@"strokeEnd"]);
+}
+
+/// 密集静态饼图保留零值之后的原始索引、扇区颜色及两种选中方式。
+- (void)testDenseStaticPieKeepsSelectionAndArcColors {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 280, 240)];
+    pie.animationDuration = 0;
+    pie.showDescripotion = NO;
+    pie.positionChangeLengthWhenClick = 10;
+    NSMutableArray *values = [NSMutableArray arrayWithObject:@0];
+    NSMutableArray *colors = [NSMutableArray arrayWithObject:UIColor.greenColor];
+    for (NSUInteger i = 1; i < 80; i++) {
+        [values addObject:@1];
+        [colors addObject:i == 1 ? UIColor.redColor : UIColor.blueColor];
+    }
+    pie.valueArr = values;
+    pie.colorArr = colors;
+    pie.descArr = @[@"Zero", @"First visible"];
+    [pie showAnimation];
+    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).count, 0u);
+    JHPieForeBGView *front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
+    JHShowInfoView *tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
+    CGFloat middle = M_PI / 79;
+    CGPoint outer = CGPointMake(pie.chartOrigin.x + cos(middle) * 117, pie.chartOrigin.y + sin(middle) * 117);
+    ChartPixel neutral = PixelInChartLayer(pie.layer, outer);
+    XCTAssertLessThanOrEqual(neutral.red, neutral.green + 25);
+    for (NSNumber *selection in @[@(JHPieChartDidClickNormalType), @(JHPieChartDidClickTranslateToBig)]) {
+        pie.didClickType = selection.integerValue;
+        front.select(middle, CGPointMake(5, 30));
+        XCTAssertFalse(tip.hidden);
+        XCTAssertTrue([tip.showContentString hasPrefix:@"First visible"]);
+        ChartPixel selected = PixelInChartLayer(pie.layer, outer);
+        XCTAssertGreaterThan(selected.red, selected.green + 100);
+        front.select(middle, CGPointMake(5, 30));
+        XCTAssertTrue(tip.hidden);
+        ChartPixel restored = PixelInChartLayer(pie.layer, outer);
+        XCTAssertEqual(restored.red, neutral.red);
+        XCTAssertEqual(restored.green, neutral.green);
+    }
+    [pie clear];
+    XCTAssertEqual(SubviewsOfClass(pie, JHPieForeBGView.class).count, 0u);
 }
 
 /// 只赋值时重绘仍应与旧扇区一致，调用 showAnimation 后一起更新。
@@ -4220,6 +4786,9 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     CAShapeLayer *stroke = (CAShapeLayer *)wave.layer.sublayers.firstObject;
     XCTAssertTrue([stroke isKindOfClass:CAShapeLayer.class]);
     XCTAssertEqualWithAccuracy(CGPathGetCurrentPoint(stroke.path).x, 330, 0.001);
+    LinePathElements elements = {0};
+    CGPathApply(stroke.path, &elements, CountLinePathElement);
+    XCTAssertLessThan(elements.lines + elements.curves, 3000u);
 }
 
 /// 密集波形的静态画布保留正负峰和缺测，并可切回原描边动画。
@@ -4501,11 +5070,52 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         scroll.contentOffset = CGPointZero;
         JHColumnItem *firstBar = MountedBarInGroup(scroll, 0);
         XCTAssertNotNil(firstBar);
+        XCTAssertEqual(firstBar.superview, firstTile);
         CGPoint firstPixel = [firstBar convertPoint:firstBar.subviews.lastObject.center toView:chart];
         XCTAssertTrue(CGRectContainsPoint(chart.bounds, firstPixel));
         XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, firstPixel));
         [chart clear];
         for (UIView *tile in scroll.subviews) XCTAssertEqual(SubviewsOfClass(tile, JHColumnItem.class).count, 0u);
+        [chart showAnimation];
+        XCTAssertNotEqual(MountedBarInGroup(scroll, 0).superview, firstTile);
+    }
+}
+
+/// 横竖柱图的组合折点随视口移动，滚远后仍按原始颜色和坐标绘制。
+- (void)testDenseColumnOverlayFollowsTheScrollViewport {
+    for (NSNumber *orientation in @[@(JHColumnChartOrientationVertical), @(JHColumnChartOrientationHorizontal)]) {
+        JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+        chart.orientation = orientation.integerValue;
+        chart.animationDuration = 0;
+        chart.isShowLineChart = YES;
+        chart.lineChartPathColor = UIColor.redColor;
+        chart.lineChartValuePointColor = UIColor.blueColor;
+        NSMutableArray *groups = [NSMutableArray array];
+        NSMutableArray *points = [NSMutableArray array];
+        for (NSUInteger i = 0; i < 100; i++) {
+            [groups addObject:@[@10]];
+            [points addObject:@6];
+        }
+        chart.valueArr = groups;
+        chart.lineValueArray = points;
+        [chart showAnimation];
+        UIScrollView *scroll = SubviewsOfClass(chart, UIScrollView.class).firstObject;
+        CALayer *overlay = [chart valueForKey:@"overlayViewport"];
+        XCTAssertNotNil(overlay);
+        CGRect first = overlay.frame;
+        CGPoint target = [[[overlay valueForKey:@"points"] objectAtIndex:75] CGPointValue];
+        BOOL horizontal = chart.orientation == JHColumnChartOrientationHorizontal;
+        scroll.contentOffset = horizontal ? CGPointMake(0, target.y - scroll.bounds.size.height / 2) :
+                                            CGPointMake(target.x - scroll.bounds.size.width / 2, 0);
+        [overlay displayIfNeeded];
+        XCTAssertFalse(CGRectEqualToRect(overlay.frame, first));
+        XCTAssertTrue(CGRectContainsPoint(overlay.frame, target));
+        CGPoint chartPoint = [scroll convertPoint:target toView:chart];
+        CGPoint overlayPoint = [overlay convertPoint:target fromLayer:scroll.layer];
+        XCTAssertTrue(LayerDrawsBlueAtPoint(overlay, overlayPoint));
+        XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, chartPoint));
+        [chart clear];
+        XCTAssertNil(overlay.superlayer);
     }
 }
 
@@ -4709,6 +5319,25 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy([table heightFromThisDataSource], shortHeight, 0.001);
 }
 
+/// 高度命中缓存后替换数据行，仍按新行中的可变文字与子行重新测量。
+- (void)testTableHeightRevalidatesReplacedRowsAfterCaching {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 160, 180)];
+    table.automaticallySizesRows = YES;
+    table.minHeightItems = 20;
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:@[@"Name"]];
+    table.dataArr = rows;
+    CGFloat height = [table heightFromThisDataSource];
+    XCTAssertNotNil([table valueForKey:@"fullHeightRows"]);
+    XCTAssertEqualWithAccuracy([table heightFromThisDataSource], height, 0.001);
+
+    NSMutableString *mutableName = [@"Name" mutableCopy];
+    rows[0] = @[mutableName];
+    XCTAssertEqualWithAccuracy([table heightFromThisDataSource], height, 0.001);
+    XCTAssertNil([table valueForKey:@"fullHeightRows"]);
+    [mutableName appendString:@" with a long description that needs to wrap in this narrow table"];
+    XCTAssertGreaterThan([table heightFromThisDataSource], height);
+}
+
 /// 原地添加表格行和子行，刷新后的高度和点击索引都能更新。
 - (void)testTableRefreshUsesInPlaceRowAndSubrowChanges {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 200)];
@@ -4862,6 +5491,38 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         XCTAssertTrue(label.bounds.size.height >= label.font.lineHeight);
         XCTAssertTrue(CGRectContainsRect(chart.bounds, label.frame));
     }
+}
+
+/// 密集雷达图保留每个轴的可访问名称，调整尺寸和启用点击时重建正确布局。
+- (void)testDenseRadarAxisLabelsKeepAccessibilityAndTapIndexes {
+    JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 330, 300)];
+    NSMutableArray *titles = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 72; i++) {
+        [titles addObject:[NSString stringWithFormat:@"轴 %lu", (unsigned long)i]];
+        [values addObject:@(i)];
+    }
+    radar.valueDescArray = titles;
+    radar.valueDataArray = @[values];
+    [radar showAnimation];
+    XCTAssertEqual(radar.subviews.count, 1u);
+    UIView *canvas = radar.subviews.firstObject;
+    [canvas.layer displayIfNeeded];
+    XCTAssertNotNil(canvas.layer.contents);
+    NSArray<UIAccessibilityElement *> *elements = canvas.accessibilityElements;
+    XCTAssertEqual(elements.count, titles.count);
+    XCTAssertEqualObjects(elements[61].accessibilityLabel, titles[61]);
+    XCTAssertTrue(CGRectContainsRect(canvas.bounds, elements[61].accessibilityFrameInContainerSpace));
+
+    radar.bounds = CGRectMake(0, 0, 270, 300);
+    [radar layoutIfNeeded];
+    XCTAssertNil(canvas.superview);
+    XCTAssertEqual(radar.subviews.firstObject.accessibilityElements.count, titles.count);
+    radar.showsAxisValuesOnTap = YES;
+    [radar showAnimation];
+    NSArray<UILabel *> *interactive = SubviewsOfClass(radar, UILabel.class);
+    XCTAssertEqual(interactive.count, titles.count);
+    [radar handleAxisTap:(UITapGestureRecognizer *)interactive[61].gestureRecognizers.firstObject];
+    XCTAssertEqualObjects([(UILabel *)radar.subviews.lastObject text], @"轴 61  61");
 }
 
 /// 无数据的维度和从旧布局移除的标签都不能保留或恢复旧提示。

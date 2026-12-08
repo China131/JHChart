@@ -36,12 +36,31 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     CGContextStrokePath(context);
 }
 
+@interface JHGaugeChart (Readout)
+- (void)drawGaugeReadout;
+@end
+
+@interface JHGaugeReadout : UIView
+@property (nonatomic, weak) JHGaugeChart *gauge;
+@end
+
+@implementation JHGaugeReadout
+
+/// 指针和读数独立绘制，频繁改变数值时不重画表盘。
+- (void)drawRect:(CGRect)rect {
+    [_gauge drawGaugeReadout];
+}
+
+@end
+
 @interface JHGaugeChart ()
 @property (nonatomic, readwrite) double displayedValue;
 @property (nonatomic) double renderedMinimum;
 @property (nonatomic) double renderedMaximum;
 @property (nonatomic) BOOL hasScale;
 @property (nonatomic, copy) NSArray<JHGaugeBand *> *renderedBands;
+@property (nonatomic, copy) NSArray *dialAppearance;
+@property (nonatomic, strong) JHGaugeReadout *readoutView;
 @end
 
 @implementation JHGaugeChart
@@ -81,28 +100,86 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     }
     _renderedMinimum = _minimumValue;
     _renderedMaximum = _maximumValue;
+    double previousValue = _displayedValue;
     _displayedValue = isfinite(_value) ? fmin(_maximumValue, fmax(_minimumValue, _value)) : NAN;
     _renderedBands = [_bands copy];
     _hasScale = YES;
-    [self setNeedsDisplay];
+    BOOL sameDial = [_dialAppearance isEqualToArray:[self currentDialAppearance]];
+    // 首绘把指针画进表盘；读数开始变化时再拆成两层并清掉原来的指针。
+    BOOL separateReadout = sameDial && isfinite(_displayedValue) && previousValue != _displayedValue;
+    if (!sameDial || !_readoutView) [super setNeedsDisplay];
+    if (_readoutView || separateReadout) [self updateReadoutView];
+}
+
+/// 只有轴域、色段、刻度或窗口在变化时，原有表盘才需要重绘。
+- (NSArray *)currentDialAppearance {
+    return @[@(_renderedMinimum), @(_renderedMaximum), _renderedBands ?: @[],
+             [NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
+             @(self.contentScaleFactor), self.traitCollection, @(_tickCount), @(self.yDescTextFontSize),
+             _trackColor ?: NSNull.null, self.xAndYLineColor ?: NSNull.null];
+}
+
+/// 更新透明读数视图的位置和倍率，读数暂时无效时保留图层以供恢复。
+- (void)updateReadoutView {
+    if (!_hasScale) {
+        [_readoutView removeFromSuperview];
+        _readoutView = nil;
+        return;
+    }
+    if (!_readoutView) {
+        if (!isfinite(_displayedValue)) return;
+        JHGaugeReadout *view = [[JHGaugeReadout alloc] initWithFrame:self.bounds];
+        view.gauge = self;
+        view.backgroundColor = UIColor.clearColor;
+        view.opaque = NO;
+        view.userInteractionEnabled = NO;
+        _readoutView = view;
+        [self insertSubview:view atIndex:0];
+    }
+    _readoutView.hidden = !isfinite(_displayedValue);
+    if (!CGRectEqualToRect(_readoutView.frame, self.bounds)) _readoutView.frame = self.bounds;
+    if (!CGRectEqualToRect(_readoutView.bounds, self.bounds)) _readoutView.bounds = self.bounds;
+    _readoutView.contentScaleFactor = self.contentScaleFactor;
+    [_readoutView setNeedsDisplay];
+}
+
+/// Auto Layout 调整尺寸时，表盘与指针使用同一个新坐标系。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_readoutView && !CGRectEqualToRect(_readoutView.frame, self.bounds)) [self updateReadoutView];
+}
+
+/// 调用方主动要求重绘时，读数也用最新样式更新。
+- (void)setNeedsDisplay {
+    [super setNeedsDisplay];
+    [_readoutView setNeedsDisplay];
 }
 
 /// 清除表盘与读数。
 - (void)clear {
     _hasScale = NO;
     _renderedBands = nil;
+    _dialAppearance = nil;
     _displayedValue = NAN;
+    [self updateReadoutView];
     [self setNeedsDisplay];
 }
 
-/// 绘制轨道、色段、刻度和指针，确保狭小容器也不会生成无效路径。
+/// 为表盘和读数使用相同的圆心和半径，保证缩放后一致对齐。
+- (CGFloat)gaugeRadiusInPlot:(CGRect)plot center:(CGPoint *)center {
+    CGFloat labelMargin = MAX(11, self.yDescTextFontSize * 1.6);
+    CGFloat radius = MIN(plot.size.width / 2 - labelMargin, (plot.size.height - 2 * labelMargin) / (1 + M_SQRT1_2));
+    *center = CGPointMake(CGRectGetMidX(plot), plot.origin.y + labelMargin + radius);
+    return radius;
+}
+
+/// 绘制轨道、色段和刻度，读数仍在表盘层时一并绘制。
 - (void)drawRect:(CGRect)rect {
     if (!_hasScale) return;
     CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
-    CGFloat labelMargin = MAX(11, self.yDescTextFontSize * 1.6);
-    CGFloat radius = MIN(plot.size.width / 2 - labelMargin, (plot.size.height - 2 * labelMargin) / (1 + M_SQRT1_2));
+    CGPoint center;
+    CGFloat radius = [self gaugeRadiusInPlot:plot center:&center];
     if (radius <= 0) return;
-    CGPoint center = CGPointMake(CGRectGetMidX(plot), plot.origin.y + labelMargin + radius);
     self.chartOrigin = center;
     CGFloat bandWidth = MIN(14, radius * 0.13);
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -118,7 +195,16 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
         previous = end;
     }
     [self drawTicksAtCenter:center radius:radius bandWidth:bandWidth plot:plot context:context];
-    if (isfinite(_displayedValue)) [self drawNeedleAtCenter:center radius:radius context:context];
+    if (!_readoutView && isfinite(_displayedValue)) [self drawNeedleAtCenter:center radius:radius context:context];
+    _dialAppearance = [self currentDialAppearance];
+}
+
+/// 独立更新指针和读数，静态表盘继续使用原有图层内容。
+- (void)drawGaugeReadout {
+    if (!_hasScale || !isfinite(_displayedValue)) return;
+    CGPoint center;
+    CGFloat radius = [self gaugeRadiusInPlot:UIEdgeInsetsInsetRect(self.bounds, self.contentInsets) center:&center];
+    if (radius > 0) [self drawNeedleAtCenter:center radius:radius context:UIGraphicsGetCurrentContext()];
 }
 
 /// 刻度与颜色区间共用线性数值轴。过密时减少刻线，并避免相邻文字叠加。

@@ -1,8 +1,9 @@
 #import "JHFinancialChart.h"
 #import "JHFinancialIndicatorsInternal.h"
 
-// 小批量同步更新，长历史的递推计算交给后台。
-static const NSUInteger JHFinancialBackgroundIndicatorThreshold = 4096;
+// 小批量同步更新，长历史的递推计算与行情摘要交给后台。
+static const NSUInteger JHFinancialBackgroundThreshold = 4096;
+static const NSUInteger JHFinancialBarSummarySize = 16;
 
 @implementation JHFinancialSample
 
@@ -170,10 +171,29 @@ typedef struct {
     double open, high, low, close, volume;
 } JHFinancialBar;
 
+/// 合并有序摘要，保留最早的开盘和最后的收盘。
+static inline void JHFinancialMergeBar(JHFinancialBar *bar, JHFinancialBar later) {
+    if (!isfinite(later.open)) return;
+    if (!isfinite(bar->open)) bar->open = later.open;
+    bar->high = fmax(bar->high, later.high);
+    bar->low = fmin(bar->low, later.low);
+    bar->close = later.close;
+    bar->volume = fmax(bar->volume, later.volume);
+}
+
 /// 蜡烛窄到无法分辨时按显示宽度合并。保留首开末收、最高最低和单根成交量峰值。
-static JHFinancialBar JHFinancialBarInRange(NSArray *samples, NSRange range) {
+static JHFinancialBar JHFinancialBarInRange(NSArray *samples, NSRange range, const JHFinancialBar *summaries) {
     JHFinancialBar bar = {NAN, -INFINITY, INFINITY, NAN, 0};
-    for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+    NSUInteger i = range.location, end = NSMaxRange(range);
+    NSUInteger prefix = (JHFinancialBarSummarySize - i % JHFinancialBarSummarySize) % JHFinancialBarSummarySize;
+    NSUInteger firstBlock = summaries ? MIN(end, i + prefix) : end;
+    for (; i < end; i++) {
+        if (i == firstBlock) {
+            for (; end - i >= JHFinancialBarSummarySize; i += JHFinancialBarSummarySize) {
+                JHFinancialMergeBar(&bar, summaries[i / JHFinancialBarSummarySize]);
+            }
+            if (i == end) break;
+        }
         JHFinancialSample *sample = JHFinancialSampleAt(samples, i);
         if (!sample) continue;
         if (!isfinite(bar.open)) bar.open = sample.open;
@@ -184,6 +204,24 @@ static JHFinancialBar JHFinancialBarInRange(NSArray *samples, NSRange range) {
     }
     return bar;
 }
+
+/// 全量构建摘要，或者只更新发生替换和追加的末端分块。
+static void JHFinancialRefreshBarSummaries(NSMutableData *data, NSArray *samples, NSUInteger firstChanged) {
+    NSUInteger count = samples.count;
+    NSUInteger blocks = (count + JHFinancialBarSummarySize - 1) / JHFinancialBarSummarySize;
+    data.length = blocks * sizeof(JHFinancialBar);
+    JHFinancialBar *summaries = data.mutableBytes;
+    for (NSUInteger block = firstChanged / JHFinancialBarSummarySize; block < blocks; block++) {
+        NSUInteger start = block * JHFinancialBarSummarySize;
+        NSUInteger length = MIN(JHFinancialBarSummarySize, count - start);
+        summaries[block] = JHFinancialBarInRange(samples, NSMakeRange(start, length), NULL);
+    }
+}
+
+typedef NS_OPTIONS(NSUInteger, JHFinancialAverageChanges) {
+    JHFinancialAverageChangePrice = 1 << 0,
+    JHFinancialAverageChangeVolume = 1 << 1
+};
 
 typedef struct {
     double sum;
@@ -224,7 +262,7 @@ static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NS
 @property (nonatomic, readonly) NSMutableData *values;
 @property (nonatomic) JHFinancialAverageWindow tail;
 - (void)rebuildPrefix:(NSUInteger)end inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count;
-- (void)updateTailWithSamples:(NSArray *)samples replacing:(nullable JHFinancialSample *)previous;
+- (void)updateAtIndex:(NSUInteger)index samples:(NSArray *)samples replacing:(nullable JHFinancialSample *)previous;
 - (void)prependCount:(NSUInteger)added inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count;
 @end
 
@@ -257,8 +295,7 @@ static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NS
 }
 
 /// 同周期替换末根，或移走过期值后把新样本计入滚动窗口。
-- (void)updateTailWithSamples:(NSArray *)samples replacing:(JHFinancialSample *)previous {
-    NSUInteger index = samples.count - 1;
+- (void)updateAtIndex:(NSUInteger)index samples:(NSArray *)samples replacing:(JHFinancialSample *)previous {
     JHFinancialSample *outgoing = previous ?: (index >= _period ? JHFinancialSampleAt(samples, index - _period) : nil);
     JHFinancialSample *incoming = JHFinancialSampleAt(samples, index);
     double scale = 0.5 / _period;
@@ -277,6 +314,27 @@ static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NS
 }
 
 @end
+
+/// 保留有效周期的顺序，同一周期只创建一条均线。
+static NSArray<JHFinancialAverage *> *JHFinancialAveragesForPeriods(NSArray<NSNumber *> *periods, BOOL volume) {
+    NSMutableArray<JHFinancialAverage *> *averages = [NSMutableArray array];
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    for (id entry in periods) {
+        if (![entry isKindOfClass:NSNumber.class]) continue;
+        double value = [entry doubleValue];
+        if (value < 1 || value >= (double)NSUIntegerMax || value != floor(value)) continue;
+        NSUInteger period = (NSUInteger)value;
+        NSNumber *key = @(period);
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        JHFinancialAverage *average = [JHFinancialAverage new];
+        average.period = period;
+        average.volume = volume;
+        average.series = [JHFinancialIndicatorSeries new];
+        [averages addObject:average];
+    }
+    return averages;
+}
 
 /// 对象行情只读取一遍，价格和成交量均线共用连续输入。
 static void JHFinancialRebuildAverages(NSArray<JHFinancialAverage *> *averages, NSArray *samples, NSUInteger added) {
@@ -367,6 +425,11 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @property (nonatomic, strong) JHFinancialIndicatorValues *indicatorValues;
 @property (nonatomic) JHFinancialIndicatorParameters indicatorParameters;
 @property (nonatomic) JHFinancialIndicators pendingIndicatorChanges;
+@property (nonatomic) JHFinancialAverageChanges pendingAverageChanges;
+@property (nonatomic, copy) NSArray<JHFinancialAverage *> *prependedPriceAverages;
+@property (nonatomic, copy) NSArray<JHFinancialAverage *> *prependedVolumeAverages;
+@property (nonatomic) NSUInteger prependedAverageCount;
+@property (nonatomic) BOOL pendingBarSummaries;
 @property (nonatomic, strong) NSObject *indicatorRebuildRequest;
 @property (nonatomic) BOOL indicatorRebuildRunning;
 @property (nonatomic, strong) JHFinancialReadoutView *readout;
@@ -399,6 +462,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @property (nonatomic) double gestureAxisAnchor;
 @property (nonatomic) BOOL gestureAxisIsLogarithmic;
 @property (nonatomic) double volumeMaximum;
+@property (nonatomic, strong) NSMutableData *barSummaries;
 @property (nonatomic, strong) NSMutableData *denseBars;
 @property (nonatomic) NSRange denseBarRange;
 @property (nonatomic) NSUInteger denseBarStride;
@@ -609,10 +673,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 /// 原行情未变化时只为受参数影响的指标生成新序列。
 - (void)rebuildIndicatorParameters:(JHFinancialIndicators)changes {
     changes &= _indicators;
-    if (changes && _renderedSamples.count >= JHFinancialBackgroundIndicatorThreshold) {
-        _pendingIndicatorChanges |= _indicatorValues ? changes : _indicators;
-        _indicatorRebuildRequest = [NSObject new];
-        [self startPendingIndicatorRebuild];
+    if (_renderedSamples.count >= JHFinancialBackgroundThreshold) {
+        if (changes) _pendingIndicatorChanges |= _indicatorValues ? changes : _indicators;
+        if (_pendingIndicatorChanges || _pendingAverageChanges || _pendingBarSummaries) {
+            _indicatorRebuildRequest = [NSObject new];
+            [self startPendingIndicatorRebuild];
+        }
     } else if (changes) {
         JHFinancialIndicatorValues *values = [[JHFinancialIndicatorValues alloc]
             initWithIndicators:_indicatorValues ? changes : _indicators timeZone:_vwapTimeZone parameters:_indicatorParameters];
@@ -624,7 +690,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 用不可变快照重建指标。同一图表只运行一个后台任务，后续请求只保留最新配置。
+/// 一个后台任务共用行情快照，重建当前缺少的均线、指标和蜡烛摘要。
 - (void)startPendingIndicatorRebuild {
     NSObject *request = _indicatorRebuildRequest;
     if (!request || _indicatorRebuildRunning) return;
@@ -633,11 +699,40 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     JHFinancialIndicators indicators = _pendingIndicatorChanges;
     JHFinancialIndicatorParameters parameters = _indicatorParameters;
     NSTimeZone *timeZone = _vwapTimeZone;
+    NSArray<NSNumber *> *pricePeriods = _pendingAverageChanges & JHFinancialAverageChangePrice ? _priceMovingAveragePeriods : nil;
+    NSArray<NSNumber *> *volumePeriods = _pendingAverageChanges & JHFinancialAverageChangeVolume ? _volumeMovingAveragePeriods : nil;
+    NSArray<JHFinancialAverage *> *oldPrice = _prependedPriceAverages;
+    NSArray<JHFinancialAverage *> *oldVolume = _prependedVolumeAverages;
+    NSUInteger prepended = _prependedAverageCount;
+    _prependedPriceAverages = nil;
+    _prependedVolumeAverages = nil;
+    _prependedAverageCount = 0;
+    BOOL rebuildBarSummaries = _pendingBarSummaries;
     __weak JHFinancialChart *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        JHFinancialIndicatorValues *values = [[JHFinancialIndicatorValues alloc]
-            initWithIndicators:indicators timeZone:timeZone parameters:parameters];
-        [values rebuildWithSamples:snapshot];
+        if (!weakSelf) return;
+        NSArray *newPrice = !oldPrice && pricePeriods ? JHFinancialAveragesForPeriods(pricePeriods, NO) : nil;
+        NSArray *newVolume = !oldVolume && volumePeriods ? JHFinancialAveragesForPeriods(volumePeriods, YES) : nil;
+        NSMutableData *summaries = rebuildBarSummaries ? [NSMutableData data] : nil;
+        JHFinancialIndicatorValues *values = indicators ? [[JHFinancialIndicatorValues alloc]
+            initWithIndicators:indicators timeZone:timeZone parameters:parameters] : nil;
+        NSMutableArray<dispatch_block_t> *work = [NSMutableArray arrayWithCapacity:3];
+        if (oldPrice.count || oldVolume.count || newPrice.count || newVolume.count) {
+            [work addObject:[^{
+                JHFinancialRebuildAverages([(oldPrice ?: @[]) arrayByAddingObjectsFromArray:oldVolume ?: @[]], snapshot, prepended);
+                JHFinancialRebuildAverages([(newPrice ?: @[]) arrayByAddingObjectsFromArray:newVolume ?: @[]], snapshot, 0);
+            } copy]];
+        }
+        if (summaries) [work addObject:[^{ JHFinancialRefreshBarSummaries(summaries, snapshot, 0); } copy]];
+        if (values) [work addObject:[^{ [values rebuildWithSamples:snapshot]; } copy]];
+        // 三组作业只共享只读的行情，完成后一起交回主线程处理续写。
+        if (snapshot.count >= 16384 && work.count > 1) {
+            dispatch_apply(work.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t index) {
+                work[index]();
+            });
+        } else {
+            for (dispatch_block_t build in work) build();
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             JHFinancialChart *chart = weakSelf;
             if (!chart) return;
@@ -648,9 +743,37 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
             }
             chart.indicatorRebuildRequest = nil;
             chart.pendingIndicatorChanges = 0;
-            [chart applyRebuiltIndicatorValues:values snapshot:snapshot];
+            chart.pendingAverageChanges = 0;
+            chart.pendingBarSummaries = NO;
+            [chart applyRebuiltPriceAverages:oldPrice ?: newPrice volumeAverages:oldVolume ?: newVolume
+                               barSummaries:summaries snapshot:snapshot];
+            if (values) [chart applyRebuiltIndicatorValues:values snapshot:snapshot];
         });
     });
+}
+
+/// 接续计算期间的末根修订和追加，再发布均线和对应的蜡烛摘要。
+- (void)applyRebuiltPriceAverages:(NSArray<JHFinancialAverage *> *)price
+                  volumeAverages:(NSArray<JHFinancialAverage *> *)volume
+                    barSummaries:(NSMutableData *)summaries
+                        snapshot:(NSArray<JHFinancialSample *> *)snapshot {
+    if (!price && !volume && !summaries) return;
+    NSUInteger count = snapshot.count;
+    JHFinancialSample *replacement = count && snapshot.lastObject != _renderedSamples[count - 1] ? snapshot.lastObject : nil;
+    NSUInteger first = replacement ? count - 1 : count;
+    for (JHFinancialAverage *average in [(price ?: @[]) arrayByAddingObjectsFromArray:volume ?: @[]]) {
+        for (NSUInteger i = first; i < _renderedSamples.count; i++) {
+            [average updateAtIndex:i samples:_renderedSamples replacing:i == first ? replacement : nil];
+        }
+    }
+    if (price) _priceAverages = price;
+    if (volume) _volumeAverages = volume;
+    if (summaries) {
+        if (first < _renderedSamples.count) JHFinancialRefreshBarSummaries(summaries, _renderedSamples, first);
+        _barSummaries = summaries;
+    }
+    _needsScale = YES;
+    [self setNeedsDisplay];
 }
 
 /// 发布前补上后台计算期间的末根修订和新蜡烛，保留递推状态的连续性。
@@ -819,44 +942,65 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [_annotationView setNeedsDisplay];
 }
 
-/// 过滤无效周期，保持配置顺序并复用每条均线的滚动状态。
-- (NSArray<JHFinancialAverage *> *)averagesForPeriods:(NSArray<NSNumber *> *)periods volume:(BOOL)volume {
-    NSMutableArray<JHFinancialAverage *> *averages = [NSMutableArray array];
-    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
-    for (id entry in periods) {
-        if (![entry isKindOfClass:NSNumber.class]) continue;
-        double value = [entry doubleValue];
-        if (value < 1 || value >= (double)NSUIntegerMax || value != floor(value)) continue;
-        NSUInteger period = (NSUInteger)value;
-        NSNumber *key = @(period);
-        if ([seen containsObject:key]) continue;
-        [seen addObject:key];
-        JHFinancialAverage *average = [JHFinancialAverage new];
-        average.period = period;
-        average.volume = volume;
-        average.series = [JHFinancialIndicatorSeries new];
-        [averages addObject:average];
-    }
-    JHFinancialRebuildAverages(averages, _renderedSamples, 0);
-    return averages;
-}
-
 /// 只在主图均线配置实际变化时重建对应缓存。
 - (void)setPriceMovingAveragePeriods:(NSArray<NSNumber *> *)periods {
     if ([_priceMovingAveragePeriods isEqualToArray:periods]) return;
     _priceMovingAveragePeriods = [periods copy] ?: @[];
-    _priceAverages = [self averagesForPeriods:_priceMovingAveragePeriods volume:NO];
-    _needsScale = YES;
-    [self setNeedsDisplay];
+    [self rebuildMovingAveragesForVolume:NO];
 }
 
 /// 成交量均线可独立于价格均线配置。
 - (void)setVolumeMovingAveragePeriods:(NSArray<NSNumber *> *)periods {
     if ([_volumeMovingAveragePeriods isEqualToArray:periods]) return;
     _volumeMovingAveragePeriods = [periods copy] ?: @[];
-    _volumeAverages = [self averagesForPeriods:_volumeMovingAveragePeriods volume:YES];
-    _needsScale = YES;
-    [self setNeedsDisplay];
+    [self rebuildMovingAveragesForVolume:YES];
+}
+
+/// 长历史的周期切换与其他计算共用任务，未修改的均线保留。
+- (void)rebuildMovingAveragesForVolume:(BOOL)volume {
+    NSArray<NSNumber *> *periods = volume ? _volumeMovingAveragePeriods : _priceMovingAveragePeriods;
+    NSArray<JHFinancialAverage *> *averages = nil;
+    if (_renderedSamples.count >= JHFinancialBackgroundThreshold) {
+        if (volume) _prependedVolumeAverages = nil;
+        else _prependedPriceAverages = nil;
+        _pendingAverageChanges |= volume ? JHFinancialAverageChangeVolume : JHFinancialAverageChangePrice;
+    } else {
+        averages = JHFinancialAveragesForPeriods(periods, volume);
+        JHFinancialRebuildAverages(averages, _renderedSamples, 0);
+    }
+    if (volume) _volumeAverages = averages;
+    else _priceAverages = averages;
+    [self rebuildIndicatorParameters:0];
+}
+
+/// 全量切换或前插历史时更新行情派生数据。短历史保留均线前缀的增量更新。
+- (void)rebuildDatasetsAfterPrepending:(NSUInteger)count {
+    _denseBars = nil;
+    _barSummaries = nil;
+    _pendingAverageChanges = 0;
+    _prependedPriceAverages = nil;
+    _prependedVolumeAverages = nil;
+    _prependedAverageCount = 0;
+    _pendingBarSummaries = _renderedSamples.count >= JHFinancialBackgroundThreshold;
+    if (_pendingBarSummaries) {
+        if (_priceMovingAveragePeriods.count) _pendingAverageChanges |= JHFinancialAverageChangePrice;
+        if (_volumeMovingAveragePeriods.count) _pendingAverageChanges |= JHFinancialAverageChangeVolume;
+        // 把旧序列交给后台一次性续算，主线程在发布前不再读取或修改它们。
+        if (count) {
+            _prependedPriceAverages = _priceAverages;
+            _prependedVolumeAverages = _volumeAverages;
+            _prependedAverageCount = count;
+        }
+        _priceAverages = nil;
+        _volumeAverages = nil;
+    } else {
+        if (!count) {
+            _priceAverages = JHFinancialAveragesForPeriods(_priceMovingAveragePeriods, NO);
+            _volumeAverages = JHFinancialAveragesForPeriods(_volumeMovingAveragePeriods, YES);
+        }
+        JHFinancialRebuildAverages([_priceAverages arrayByAddingObjectsFromArray:_volumeAverages], _renderedSamples, count);
+    }
+    [self rebuildIndicators];
 }
 
 /// 关闭内置手势时仍可通过 visibleRange 和 selectSampleAtIndex: 控制图表。
@@ -884,10 +1028,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         _pendingSamples = nil;
         _hasPendingSamples = NO;
         _historyRequest = nil;
-        _denseBars = nil;
-        NSArray *averages = [(_priceAverages ?: @[]) arrayByAddingObjectsFromArray:_volumeAverages ?: @[]];
-        JHFinancialRebuildAverages(averages, _renderedSamples, 0);
-        [self rebuildIndicators];
+        [self rebuildDatasetsAfterPrepending:0];
         NSDate *currentDate = [self sampleAtIndex:_selectedSampleIndex].date;
         if (!currentDate || ![currentDate isEqualToDate:selectionDate]) _selectedSampleIndex = NSNotFound;
     }
@@ -921,9 +1062,11 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     JHFinancialSample *previous = order == NSOrderedSame ? last : nil;
     if (previous) _renderedSamples[count - 1] = sample;
     else [_renderedSamples addObject:sample];
-    _denseBarDirtyFrom = MIN(_denseBarDirtyFrom, _renderedSamples.count - 1);
-    for (JHFinancialAverage *average in _priceAverages) [average updateTailWithSamples:_renderedSamples replacing:previous];
-    for (JHFinancialAverage *average in _volumeAverages) [average updateTailWithSamples:_renderedSamples replacing:previous];
+    NSUInteger tail = _renderedSamples.count - 1;
+    _denseBarDirtyFrom = MIN(_denseBarDirtyFrom, tail);
+    if (_barSummaries) JHFinancialRefreshBarSummaries(_barSummaries, _renderedSamples, tail);
+    for (JHFinancialAverage *average in _priceAverages) [average updateAtIndex:tail samples:_renderedSamples replacing:previous];
+    for (JHFinancialAverage *average in _volumeAverages) [average updateAtIndex:tail samples:_renderedSamples replacing:previous];
     [_indicatorValues updateTail:sample replacing:previous != nil];
     NSRange next = previous ? _visibleRange : JHFinancialWindow(_requestedRange, _renderedSamples.count);
     if (!NSEqualRanges(next, _visibleRange) || NSMaxRange(next) == _renderedSamples.count) {
@@ -956,10 +1099,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
     [_renderedSamples insertObjects:[samples subarrayWithRange:NSMakeRange(0, count)]
                          atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, count)]];
-    _denseBars = nil;
-    NSArray *averages = [(_priceAverages ?: @[]) arrayByAddingObjectsFromArray:_volumeAverages ?: @[]];
-    JHFinancialRebuildAverages(averages, _renderedSamples, count);
-    [self rebuildIndicators];
+    [self rebuildDatasetsAfterPrepending:count];
     if (_selectedSampleIndex != NSNotFound) _selectedSampleIndex += count;
     if (_panning) _panOrigin = _visibleRange.location + count + _panShift;
     _pinchAnchor += count;
@@ -1033,10 +1173,11 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _denseBarDirtyFrom = NSNotFound;
     NSUInteger count = JHFinancialBucketCount(_visibleRange, stride);
     JHFinancialBar *bars = _denseBars.mutableBytes;
+    const JHFinancialBar *summaries = _barSummaries.bytes;
     for (NSUInteger i = 0; i < count; i++) {
         if (i == reusable.location) i = NSMaxRange(reusable);
         if (i == count) break;
-        bars[i] = JHFinancialBarInRange(_renderedSamples, JHFinancialBucketRange(_visibleRange, stride, i));
+        bars[i] = JHFinancialBarInRange(_renderedSamples, JHFinancialBucketRange(_visibleRange, stride, i), summaries);
     }
     return bars;
 }
@@ -1493,7 +1634,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     NSUInteger bucketCount = JHFinancialBucketCount(_visibleRange, stride);
     for (NSUInteger i = 0; i < bucketCount; i++) {
         NSRange group = JHFinancialBucketRange(_visibleRange, stride, i);
-        JHFinancialBar bar = bars ? bars[i] : JHFinancialBarInRange(_renderedSamples, group);
+        JHFinancialBar bar = bars ? bars[i] : JHFinancialBarInRange(_renderedSamples, group, NULL);
         if (!isfinite(bar.open)) continue;
         CGFloat x = plot.origin.x + (group.location - _visibleRange.location + group.length * 0.5) * slotWidth;
         [self drawBar:bar atX:x halfWidth:MIN(10, group.length * slotWidth * 0.33)

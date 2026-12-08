@@ -2,6 +2,8 @@
 
 typedef struct { CGFloat components[4]; } JHHeatmapColor;
 
+enum { JHHeatmapColorSteps = 1024, JHHeatmapMissingBucket = JHHeatmapColorSteps + 1 };
+
 /// UIKit 颜色转换到渐变共用的 RGB 分量。
 static JHHeatmapColor JHHeatmapColorComponents(UIColor *color, JHHeatmapColor fallback) {
     JHHeatmapColor result;
@@ -33,6 +35,11 @@ static double JHHeatmapColorFraction(double value, double lower, double upper) {
     return isfinite(width) ? (value - lower) / width : (value / 2 - lower / 2) / (upper / 2 - lower / 2);
 }
 
+/// 按行列计算同一单元格的边缘和间隙。
+static CGRect JHHeatmapCell(CGRect plot, CGFloat width, CGFloat height, CGFloat gutter, NSUInteger row, NSUInteger column) {
+    return CGRectMake(plot.origin.x + width * column, plot.origin.y + height * row, width - gutter, height - gutter);
+}
+
 /// 只提取民用日期，不携带本地时钟或时区偏移。
 static NSDateComponents *JHHeatmapDayComponents(NSCalendar *calendar, NSDate *date) {
     return [calendar components:NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay
@@ -61,6 +68,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 @property (nonatomic, copy) NSArray<NSString *> *renderedYLabels;
 @property (nonatomic) NSUInteger rowCount;
 @property (nonatomic) NSUInteger columnCount;
+@property (nonatomic) NSUInteger renderedCellCount;
 @property (nonatomic) double colorMinimum;
 @property (nonatomic) double colorMaximum;
 @property (nonatomic) BOOL renderedCalendar;
@@ -155,18 +163,22 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
     for (NSUInteger column = 0; column < weeks; column++) [labels addObject:@""];
 
-    NSMutableDictionary<NSDate *, NSDate *> *latest = [NSMutableDictionary dictionary];
+    // 把实际时间加上当时的时区偏移，就能直接与 UTC 民用周起点比较。
+    NSTimeZone *timeZone = calendar.timeZone;
+    NSTimeInterval civilOrigin = firstWeek.timeIntervalSinceReferenceDate;
+    NSMutableDictionary<NSNumber *, NSDate *> *latest = [NSMutableDictionary dictionary];
     for (NSDate *date in values) {
-        if (!isfinite(date.timeIntervalSinceReferenceDate) || !isfinite(JHHeatmapValue(values[date]))) continue;
-        NSDate *day = [calendar startOfDayForDate:date];
-        if ([day compare:start] == NSOrderedAscending || [day compare:end] == NSOrderedDescending) continue;
-        if (!latest[day] || [latest[day] compare:date] == NSOrderedAscending) latest[day] = date;
-    }
-    for (NSDate *day in latest) {
-        NSDate *civilDay = [civilCalendar dateFromComponents:JHHeatmapDayComponents(calendar, day)];
-        if (!civilDay) continue;
-        NSInteger index = [civilCalendar components:NSCalendarUnitDay fromDate:firstWeek toDate:civilDay options:0].day;
-        if (index >= (NSInteger)offset && index <= days) grid[index % 7][index / 7] = values[latest[day]];
+        NSTimeInterval instant = date.timeIntervalSinceReferenceDate;
+        NSNumber *value = values[date];
+        if (!isfinite(instant) || !isfinite(JHHeatmapValue(value))) continue;
+        double day = floor((instant - civilOrigin + [timeZone secondsFromGMTForDate:date]) / (24 * 60 * 60));
+        if (day < offset || day > days) continue;
+        NSUInteger index = (NSUInteger)day;
+        NSNumber *key = @(index);
+        NSDate *previous = latest[key];
+        if (previous && [previous compare:date] != NSOrderedAscending) continue;
+        latest[key] = date;
+        grid[index % 7][index / 7] = value;
     }
     // 稀疏日历仅转换有值的日期和月份边界，不逐日往返两个时区。
     formatter.dateFormat = @"MMM";
@@ -218,9 +230,11 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
     NSMutableArray<NSData *> *rows = [NSMutableArray arrayWithCapacity:_values.count];
     _hasMissingTails = _values.count < _rowCount;
+    _renderedCellCount = 0;
     double lower = INFINITY, upper = -INFINITY;
     for (NSArray *values in _values) {
         NSUInteger count = values.count;
+        _renderedCellCount += count;
         _hasMissingTails |= count < _columnCount;
         NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(double)];
         double *row = data.mutableBytes;
@@ -257,6 +271,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _renderedXLabels = nil;
     _renderedYLabels = nil;
     _rowCount = _columnCount = 0;
+    _renderedCellCount = 0;
     [self setNeedsDisplay];
 }
 
@@ -296,6 +311,59 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     CGContextRestoreGState(context);
 }
 
+/// 密集网格按色阶批量填充。分段限制临时矩形数组，同一颜色保持完整的透明度。
+- (void)drawDenseCellsInPlot:(CGRect)plot width:(CGFloat)width height:(CGFloat)height gutter:(CGFloat)gutter
+                       from:(JHHeatmapColor)lower to:(JHHeatmapColor)upper context:(CGContextRef)context {
+    for (NSUInteger first = 0; first < _renderedRows.count; first += 16) {
+        NSUInteger end = MIN(first + 16, _renderedRows.count);
+        NSUInteger count = 0;
+        for (NSUInteger row = first; row < end; row++) count += _renderedRows[row].length / sizeof(double);
+        if (!count) continue;
+        NSMutableData *bucketData = [NSMutableData dataWithLength:count * sizeof(uint16_t)];
+        uint16_t *buckets = bucketData.mutableBytes;
+        NSUInteger sizes[JHHeatmapMissingBucket + 1] = {0};
+        NSUInteger index = 0;
+        for (NSUInteger row = first; row < end; row++) {
+            NSData *data = _renderedRows[row];
+            const double *values = data.bytes;
+            for (NSUInteger column = 0; column < data.length / sizeof(double); column++) {
+                double value = values[column];
+                NSUInteger bucket = isfinite(value) ?
+                    (NSUInteger)round(JHHeatmapColorFraction(value, _colorMinimum, _colorMaximum) * JHHeatmapColorSteps) :
+                    JHHeatmapMissingBucket;
+                buckets[index++] = (uint16_t)bucket;
+                sizes[bucket]++;
+            }
+        }
+
+        NSUInteger ends[JHHeatmapMissingBucket + 1];
+        NSUInteger offset = 0;
+        for (NSUInteger bucket = 0; bucket <= JHHeatmapMissingBucket; bucket++) {
+            ends[bucket] = offset;
+            offset += sizes[bucket];
+        }
+        NSMutableData *geometry = [NSMutableData dataWithLength:count * sizeof(CGRect)];
+        CGRect *rects = geometry.mutableBytes;
+        index = 0;
+        for (NSUInteger row = first; row < end; row++) {
+            NSUInteger columns = _renderedRows[row].length / sizeof(double);
+            for (NSUInteger column = 0; column < columns; column++) {
+                rects[ends[buckets[index++]]++] = JHHeatmapCell(plot, width, height, gutter, row, column);
+            }
+        }
+        for (NSUInteger bucket = 0; bucket <= JHHeatmapMissingBucket; bucket++) {
+            if (!sizes[bucket]) continue;
+            if (bucket == JHHeatmapMissingBucket) {
+                CGContextSetFillColorWithColor(context, _missingColor.CGColor);
+            } else {
+                JHHeatmapColor color = JHHeatmapInterpolate(lower, upper, bucket / (double)JHHeatmapColorSteps);
+                CGContextSetRGBFillColor(context, color.components[0], color.components[1], color.components[2], color.components[3]);
+            }
+            CGContextFillRects(context, rects + ends[bucket] - sizes[bucket], sizes[bucket]);
+        }
+    }
+}
+
 /// 按色阶绘制网格。同一行的相邻边缘使用相同表达式计算，防止累积舍入误差。
 - (void)drawRect:(CGRect)rect {
     if (!_renderedRows) return;
@@ -309,6 +377,18 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     if (_hasMissingTails) {
         [self drawMissingTailsInPlot:plot cellWidth:cellWidth cellHeight:cellHeight gutter:gutter context:context];
     }
+    if (_renderedCellCount >= 2048) {
+        [self drawDenseCellsInPlot:plot width:cellWidth height:cellHeight gutter:gutter from:lower to:upper context:context];
+    } else {
+        [self drawCellsInPlot:plot width:cellWidth height:cellHeight gutter:gutter from:lower to:upper context:context];
+    }
+    [self drawLabelsInPlot:plot cellWidth:cellWidth cellHeight:cellHeight context:context];
+    if (_showsColorScale) [self drawScaleBelowPlot:plot from:lower to:upper context:context];
+}
+
+/// 普通网格直接绘制每个单元格。
+- (void)drawCellsInPlot:(CGRect)plot width:(CGFloat)width height:(CGFloat)height gutter:(CGFloat)gutter
+                  from:(JHHeatmapColor)lower to:(JHHeatmapColor)upper context:(CGContextRef)context {
     for (NSUInteger row = 0; row < _renderedRows.count; row++) {
         NSData *data = _renderedRows[row];
         const double *values = data.bytes;
@@ -321,12 +401,9 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
             } else {
                 CGContextSetFillColorWithColor(context, _missingColor.CGColor);
             }
-            CGContextFillRect(context, CGRectMake(plot.origin.x + cellWidth * column, plot.origin.y + cellHeight * row,
-                                                  cellWidth - gutter, cellHeight - gutter));
+            CGContextFillRect(context, JHHeatmapCell(plot, width, height, gutter, row, column));
         }
     }
-    [self drawLabelsInPlot:plot cellWidth:cellWidth cellHeight:cellHeight context:context];
-    if (_showsColorScale) [self drawScaleBelowPlot:plot from:lower to:upper context:context];
 }
 
 /// 为行列标题保留足够的字符空间，遇到密集日期时跳过重叠的月份标题。

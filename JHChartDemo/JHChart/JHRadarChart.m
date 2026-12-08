@@ -13,6 +13,62 @@ static double JHRadarValue(id value) {
     return [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
 }
 
+@interface JHRadarLabelCanvas : UIView
+@property (nonatomic, copy) NSArray<NSString *> *titles;
+@property (nonatomic, copy) NSData *positions;
+@property (nonatomic, strong) UIFont *font;
+@property (nonatomic, strong) UIColor *textColor;
+@property (nonatomic, copy) NSArray<UIAccessibilityElement *> *axisAccessibilityElements;
+@end
+
+@implementation JHRadarLabelCanvas
+
+/// 密集且无轴点击时一次绘制所有名称，按原轴顺序保留叠放和截断。
+- (void)drawRect:(CGRect)rect {
+    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+    paragraph.alignment = NSTextAlignmentNatural;
+    paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *attributes = @{NSFontAttributeName:_font, NSForegroundColorAttributeName:_textColor ?: UIColor.blackColor,
+                                 NSParagraphStyleAttributeName:paragraph};
+    const CGRect *positions = _positions.bytes;
+    for (NSUInteger i = 0; i < _titles.count; i++) {
+        CGRect frame = positions[i];
+        if (CGRectIsEmpty(frame)) continue;
+        frame = CGRectInset(frame, 0, MAX(0, (frame.size.height - _font.lineHeight) / 2));
+        [_titles[i] drawInRect:frame withAttributes:attributes];
+    }
+}
+
+/// 保留每一个独立的轴名称供 VoiceOver 读取，只在辅助功能请求时创建元素。
+- (NSArray *)accessibilityElements {
+    if (!_axisAccessibilityElements) {
+        NSMutableArray *elements = [NSMutableArray arrayWithCapacity:_titles.count];
+        const CGRect *positions = _positions.bytes;
+        for (NSUInteger i = 0; i < _titles.count; i++) {
+            if (!_titles[i].length || CGRectIsEmpty(positions[i])) continue;
+            UIAccessibilityElement *element = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:self];
+            element.accessibilityLabel = _titles[i];
+            element.accessibilityTraits = UIAccessibilityTraitStaticText;
+            if (@available(iOS 10.0, *)) {
+                element.accessibilityFrameInContainerSpace = positions[i];
+            } else {
+                element.accessibilityFrame = UIAccessibilityConvertFrameToScreenCoordinates(positions[i], self);
+            }
+            [elements addObject:element];
+        }
+        _axisAccessibilityElements = elements;
+    }
+    return _axisAccessibilityElements;
+}
+
+/// 颜色由 UIKit 特征动态解析，外观切换后刷新文字画布。
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self setNeedsDisplay];
+}
+
+@end
+
 @interface JHRadarChart ()
 
 @property (nonatomic,assign)CGFloat chartRadius;
@@ -21,6 +77,7 @@ static double JHRadarValue(id value) {
 @property (nonatomic, copy) NSArray *gridConfiguration;
 @property (nonatomic, strong) NSData *axisDirections;
 @property (nonatomic,strong)NSMutableArray *axisLabels;
+@property (nonatomic, strong) JHRadarLabelCanvas *axisLabelCanvas;
 @property (nonatomic, copy) NSArray<NSArray *> *displayedValues;
 @property (nonatomic, strong) UILabel *axisValueLabel;
 @property (nonatomic) BOOL customOrigin;
@@ -86,7 +143,7 @@ static double JHRadarValue(id value) {
 /// 尺寸变化时重建当前图形和标签，避免继续点击旧位置。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (_axisLabels.count && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self showAnimation];
+    if (_axisDirections.length && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self showAnimation];
 }
 
 /// 将会改变网格或标签的配置和纯数据刷新区分开。
@@ -103,11 +160,20 @@ static double JHRadarValue(id value) {
     NSUInteger count = _valueDescArray.count;
     NSMutableData *directions = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
     CGPoint *axes = directions.mutableBytes;
+    BOOL denseLabels = count >= 48 && !_showsAxisValuesOnTap;
+    NSMutableData *positions = denseLabels ? [NSMutableData dataWithLength:count * sizeof(CGRect)] : nil;
+    CGRect *frames = positions.mutableBytes;
+    UIFont *font = self.descTextFont ?: [UIFont systemFontOfSize:14];
+    NSDictionary *attributes = @{NSFontAttributeName:font};
     CGFloat angle = 2 * M_PI / count;
     for (NSUInteger i = 0; i < count; i++) {
         axes[i] = CGPointMake(sin(i * angle), -cos(i * angle));
-        [self addLabelForAxis:i direction:axes[i]];
+        CGSize size = [_valueDescArray[i] sizeWithAttributes:attributes];
+        CGRect frame = [self axisLabelFrameForSize:size font:font direction:axes[i]];
+        if (denseLabels) frames[i] = frame;
+        else [self addLabelForAxis:i frame:frame font:font];
     }
+    if (denseLabels) [self drawDenseAxisLabels:positions font:font];
 
     _axisDirections = directions;
     CGPoint origin = self.chartOrigin;
@@ -174,22 +240,23 @@ static double JHRadarValue(id value) {
     return layer;
 }
 
-/// 依据共享方向放置可点击的轴标签。
-- (void)addLabelForAxis:(NSUInteger)index direction:(CGPoint)direction {
-    NSString *text = _valueDescArray[index];
+/// 普通标签和密集画布共用相同的定位、边界和字号。
+- (CGRect)axisLabelFrameForSize:(CGSize)textSize font:(UIFont *)font direction:(CGPoint)direction {
     CGFloat widthLimit = MIN(100, CGRectGetWidth(self.bounds));
-    UIFont *font = self.descTextFont ?: [UIFont systemFontOfSize:14];
-    CGSize textSize = [text sizeWithAttributes:@{NSFontAttributeName:font}];
     CGFloat width = MIN(widthLimit, ceil(textSize.width));
     CGFloat height = MIN(MAX(20, ceil(font.lineHeight)), CGRectGetHeight(self.bounds));
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)];
-    label.font = font;
     CGFloat x = self.chartOrigin.x + (_chartRadius + width / 2 + 5) * direction.x;
     CGFloat y = self.chartOrigin.y + (_chartRadius + height / 2 + 5) * direction.y;
     x = MIN(CGRectGetMaxX(self.bounds) - width / 2, MAX(CGRectGetMinX(self.bounds) + width / 2, x));
     y = MIN(CGRectGetMaxY(self.bounds) - height / 2, MAX(CGRectGetMinY(self.bounds) + height / 2, y));
-    label.center = CGPointMake(x, y);
-    label.text = text;
+    return CGRectMake(x - width / 2, y - height / 2, width, height);
+}
+
+/// 可点击的轴保留独立命中区域和原始索引。
+- (void)addLabelForAxis:(NSUInteger)index frame:(CGRect)frame font:(UIFont *)font {
+    UILabel *label = [[UILabel alloc] initWithFrame:frame];
+    label.font = font;
+    label.text = _valueDescArray[index];
     label.textColor = self.descTextColor;
     label.tag = index;
     if (_showsAxisValuesOnTap) {
@@ -200,12 +267,30 @@ static double JHRadarValue(id value) {
     [self addSubview:label];
 }
 
+/// 只为密集标签建立一个透明画布，随后添加的网格与系列仍保持原来的层级。
+- (void)drawDenseAxisLabels:(NSData *)positions font:(UIFont *)font {
+    JHRadarLabelCanvas *canvas = [[JHRadarLabelCanvas alloc] initWithFrame:self.bounds];
+    canvas.bounds = self.bounds;
+    canvas.opaque = NO;
+    canvas.backgroundColor = UIColor.clearColor;
+    canvas.userInteractionEnabled = NO;
+    canvas.positions = positions;
+    canvas.font = font;
+    canvas.textColor = _descTextColor;
+    canvas.titles = [[NSArray alloc] initWithArray:_valueDescArray copyItems:YES];
+    _axisLabelCanvas = canvas;
+    [self addSubview:canvas];
+    [canvas setNeedsDisplay];
+}
+
 /// 清理网格与标签，保留调用方添加的其他视图。
 - (void)clearRadarGrid {
     for (CALayer *layer in _gridLayers) [layer removeFromSuperlayer];
     for (UIView *label in _axisLabels) [label removeFromSuperview];
     [_gridLayers removeAllObjects];
     [_axisLabels removeAllObjects];
+    [_axisLabelCanvas removeFromSuperview];
+    _axisLabelCanvas = nil;
     _axisDirections = nil;
     _gridConfiguration = nil;
 }

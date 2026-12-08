@@ -17,6 +17,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 @interface JHFunnelChart ()
 @property (nonatomic, copy) NSData *renderedValues;
 @property (nonatomic, copy) NSArray<NSString *> *renderedLabels;
+@property (nonatomic, copy) NSArray *renderedAppearance;
 @property (nonatomic) double maximum;
 @end
 
@@ -47,25 +48,36 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 /// 仅替换显示快照。缺测和负数不会影响其他阶段的宽度。
 - (void)showAnimation {
     NSMutableData *prepared = [NSMutableData dataWithLength:_values.count * sizeof(double)];
-    NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:_values.count];
     double *values = prepared.mutableBytes;
-    _maximum = 0;
+    double maximum = 0;
     for (NSUInteger i = 0; i < _values.count; i++) {
         id item = _values[i];
         double value = [item isKindOfClass:NSNumber.class] ? [item doubleValue] : NAN;
         values[i] = isfinite(value) && value >= 0 ? value : NAN;
-        if (isfinite(values[i])) _maximum = fmax(_maximum, values[i]);
-        [labels addObject:i < _stageLabels.count ? _stageLabels[i] : [@(i + 1) stringValue]];
+        if (isfinite(values[i])) maximum = fmax(maximum, values[i]);
     }
+    NSArray *labels = _stageLabels ? [[NSArray alloc] initWithArray:_stageLabels copyItems:YES] : @[];
+    NSArray *appearance = [self currentFunnelAppearance];
+    if (self.class == JHFunnelChart.class && [_renderedValues isEqualToData:prepared] &&
+        [_renderedLabels isEqualToArray:labels] && [_renderedAppearance isEqualToArray:appearance]) return;
     _renderedValues = prepared;
     _renderedLabels = labels;
+    _maximum = maximum;
     [self setNeedsDisplay];
+}
+
+/// 只有阶段和影响显示的属性都相同时才复用现有画面。
+- (NSArray *)currentFunnelAppearance {
+    return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
+             @(self.contentScaleFactor), self.traitCollection, @(_showsLabels), @(_showsConversion),
+             @(self.xDescTextFontSize), self.xAndYLineColor ?: NSNull.null, _stageColors ?: @[]];
 }
 
 /// 清除已显示的图形和阶段说明。
 - (void)clear {
     _renderedValues = nil;
     _renderedLabels = nil;
+    _renderedAppearance = nil;
     _maximum = 0;
     [self setNeedsDisplay];
 }
@@ -78,6 +90,9 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat stageHeight = plot.size.height / count;
     CGFloat funnelWidth = _showsLabels ? plot.size.width * 0.63 : plot.size.width;
+    CGFloat labelWidth = MAX(0, plot.size.width - funnelWidth - 7);
+    UIFont *font = _showsLabels && labelWidth > 0 ? [UIFont systemFontOfSize:self.xDescTextFontSize] : nil;
+    BOOL drawLabels = font && stageHeight >= font.lineHeight;
     CGFloat center = plot.origin.x + funnelWidth / 2;
     self.chartOrigin = CGPointMake(center, plot.origin.y);
     const double *values = _renderedValues.bytes;
@@ -99,18 +114,18 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
             CGContextClosePath(context);
             CGContextFillPath(context);
         }
-        if (_showsLabels) {
-            CGRect label = CGRectMake(plot.origin.x + funnelWidth + 7, top, MAX(0, plot.size.width - funnelWidth - 7), stageHeight);
-            [self drawStage:i value:value firstValue:values[0] inRect:label context:context];
+        if (drawLabels) {
+            CGRect label = CGRectMake(plot.origin.x + funnelWidth + 7, top, labelWidth, stageHeight);
+            [self drawStage:i value:value firstValue:values[0] inRect:label font:font context:context];
         }
     }
+    _renderedAppearance = [self currentFunnelAppearance];
 }
 
 /// 按阶段显示原始值，第一阶段没有有效分母时省略百分比。
-- (void)drawStage:(NSUInteger)index value:(double)value firstValue:(double)first inRect:(CGRect)rect context:(CGContextRef)context {
-    UIFont *font = [UIFont systemFontOfSize:self.xDescTextFontSize];
-    if (rect.size.height < font.lineHeight || rect.size.width <= 0) return;
-    NSString *label = _renderedLabels[index];
+- (void)drawStage:(NSUInteger)index value:(double)value firstValue:(double)first inRect:(CGRect)rect
+             font:(UIFont *)font context:(CGContextRef)context {
+    NSString *label = index < _renderedLabels.count ? _renderedLabels[index] : [@(index + 1) stringValue];
     NSString *number = isfinite(value) ? [NSString stringWithFormat:@"%.5g", value] : @"—";
     double percent = first > 0 ? value / first * 100 : NAN;
     if (_showsConversion && isfinite(percent)) number = [number stringByAppendingFormat:@" · %.3g%%", percent];
