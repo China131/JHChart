@@ -10,8 +10,12 @@
 #import "JHChartHeader.h"
 #define k_MainBoundsWidth [UIScreen mainScreen].bounds.size.width
 #define k_MainBoundsHeight [UIScreen mainScreen].bounds.size.height
-@interface JHShowController ()<JHColumnChartDelegate,JHTableChartDelegate>
-
+@interface JHShowController ()<JHColumnChartDelegate,JHTableChartDelegate,JHFinancialChartDelegate>
+@property (nonatomic, strong) JHFinancialChart *financialChart;
+@property (nonatomic, strong) JHFinancialSample *financialLastSample;
+@property (nonatomic, strong) NSTimer *financialTimer;
+@property (nonatomic) NSTimeInterval financialInterval;
+@property (nonatomic) NSUInteger financialTick;
 @end
 
 @implementation JHShowController
@@ -614,32 +618,123 @@
     [chart showAnimation];
 }
 
-/// 生成可缩放的日线样本，价格和成交量随窗口一起移动。
+static const NSTimeInterval JHFinancialDemoEpoch = 1788220800;
+
+/// 用相同的时间索引生成初始、历史分页和新增样本。
+static JHFinancialSample *JHFinancialDemoSample(NSTimeInterval interval, NSUInteger index) {
+    double open = 75 + index * 0.08 + sin(index * 0.24) * 4;
+    double close = open + cos(index * 1.6) * 2.8;
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:JHFinancialDemoEpoch + index * interval];
+    return [[JHFinancialSample alloc] initWithDate:date open:open high:MAX(open, close) + 1
+                                             low:MIN(open, close) - 1 close:close volume:80 + (index * 37) % 280];
+}
+
+/// 按请求范围生成一个升序页面，不保留重复的全量历史副本。
+static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval, NSUInteger start, NSUInteger end) {
+    NSMutableArray<JHFinancialSample *> *page = [NSMutableArray arrayWithCapacity:end - start];
+    for (NSUInteger index = start; index < end; index++) {
+        [page addObject:JHFinancialDemoSample(interval, index)];
+    }
+    return page;
+}
+
+/// 展示周期切换、回到最新、主图及成交量均线。
 - (void)showFinancialChart:(JHFinancialChartStyle)style {
-    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(10, 72, k_MainBoundsWidth - 20, 330)];
+    CGFloat width = self.view.bounds.size.width;
+    UISegmentedControl *periods = [[UISegmentedControl alloc] initWithItems:@[@"1m", @"15m", @"1H", @"1D"]];
+    periods.frame = CGRectMake(10, 72, width - 104, 30);
+    periods.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    periods.selectedSegmentIndex = 3;
+    [periods addTarget:self action:@selector(changeFinancialInterval:) forControlEvents:UIControlEventValueChanged];
+    [self.view addSubview:periods];
+
+    UIButton *latest = [UIButton buttonWithType:UIButtonTypeSystem];
+    latest.frame = CGRectMake(width - 90, 72, 80, 30);
+    latest.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [latest setTitle:@"回到最新" forState:UIControlStateNormal];
+    [latest addTarget:self action:@selector(scrollFinancialToLatest) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:latest];
+
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(10, 112, width - 20, 330)];
     chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     chart.style = style;
     chart.risingColor = [UIColor colorWithRed:0.74 green:0.20 blue:0.19 alpha:1];
     chart.fallingColor = [UIColor colorWithRed:0.08 green:0.54 blue:0.32 alpha:1];
-    NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.dateFormat = @"MM-dd";
-    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
-    chart.dateFormatter = formatter;
-    NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800]; // 2026-09-01 UTC
-    NSMutableArray *samples = [NSMutableArray array];
-    for (NSUInteger i = 0; i < 90; i++) {
-        double open = 75 + i * 0.22 + sin(i * 0.41) * 4;
-        double close = open + cos(i * 1.6) * 2.8;
-        double low = MIN(open, close) - 0.8 - i % 4 * 0.3;
-        double high = MAX(open, close) + 0.9 + i % 5 * 0.2;
-        NSDate *day = [start dateByAddingTimeInterval:i * 86400];
-        [samples addObject:[[JHFinancialSample alloc] initWithDate:day open:open high:high low:low
-                                                          close:close volume:80 + (i * 37) % 280]];
-    }
-    chart.visibleRange = NSMakeRange(NSNotFound, 38);
-    chart.samples = samples;
+    chart.showsLatestPrice = YES;
+    chart.priceMovingAveragePeriods = @[@7, @25, @99];
+    chart.volumeMovingAveragePeriods = @[@5, @10];
+    chart.delegate = self;
+    self.financialChart = chart;
     [self.view addSubview:chart];
-    [chart showAnimation];
+    [self changeFinancialInterval:periods];
+
+    UILabel *sourceLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 442, width - 20, 24)];
+    sourceLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    sourceLabel.text = @"模拟行情 · 左端可加载更早数据";
+    sourceLabel.font = [UIFont systemFontOfSize:12];
+    sourceLabel.textColor = UIColor.darkGrayColor;
+    [self.view addSubview:sourceLabel];
+}
+
+/// 切换时间周期时替换初始页面，重置上一周期的手势及历史请求。
+- (void)changeFinancialInterval:(UISegmentedControl *)control {
+    const NSTimeInterval intervals[] = {60, 900, 3600, 86400};
+    self.financialInterval = intervals[control.selectedSegmentIndex];
+    self.financialTick = 0;
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = self.financialInterval < 86400 ? @"MM-dd HH:mm" : @"MM-dd";
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    self.financialChart.dateFormatter = formatter;
+    NSArray<JHFinancialSample *> *samples = JHFinancialDemoPage(self.financialInterval, 480, 720);
+    self.financialLastSample = samples.lastObject;
+    [self.financialChart resetWithSamples:samples];
+}
+
+/// 用公共接口返回到正在更新的末端。
+- (void)scrollFinancialToLatest {
+    [self.financialChart scrollToLatest];
+}
+
+/// 只在行情演示可见时运行模拟行情。
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.financialChart && !self.financialTimer) {
+        self.financialTimer = [NSTimer scheduledTimerWithTimeInterval:0.8 target:self
+                                                            selector:@selector(advanceFinancialDemo:) userInfo:nil repeats:YES];
+    }
+}
+
+/// 退出演示后释放计时器，避免后台绘制及循环持有。
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.financialTimer invalidate];
+    self.financialTimer = nil;
+}
+
+/// 模拟同周期内的报价更新，每五次更新追加一根新 K 线。
+- (void)advanceFinancialDemo:(NSTimer *)timer {
+    JHFinancialSample *last = self.financialLastSample;
+    NSTimeInterval interval = self.financialInterval;
+    NSUInteger index = (NSUInteger)llround((last.date.timeIntervalSince1970 - JHFinancialDemoEpoch) / interval);
+    self.financialTick++;
+    JHFinancialSample *next;
+    if (self.financialTick % 5 == 0) {
+        next = JHFinancialDemoSample(interval, index + 1);
+    } else {
+        double close = last.close + 0.35 * sin(self.financialTick * 1.8);
+        next = [[JHFinancialSample alloc] initWithDate:last.date open:last.open high:MAX(last.high, close)
+                                                  low:MIN(last.low, close) close:close volume:last.volume + 12];
+    }
+    if ([self.financialChart upsertSample:next]) self.financialLastSample = next;
+}
+
+/// 模拟加载上一页，只返回早于图上第一根的时间段。
+- (void)financialChart:(JHFinancialChart *)chart loadHistoryBeforeDate:(NSDate *)date
+             completion:(JHFinancialHistoryCompletion)completion {
+    NSTimeInterval interval = self.financialInterval;
+    NSUInteger end = (NSUInteger)llround((date.timeIntervalSince1970 - JHFinancialDemoEpoch) / interval);
+    NSUInteger start = end > 120 ? end - 120 : 0;
+    completion(JHFinancialDemoPage(interval, start, end), start > 0);
 }
 
 /// 展示分组区间、带估计值的置信区间或样本分布。

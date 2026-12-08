@@ -223,6 +223,39 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 }
 @end
 
+@interface JHFinancialHistoryProbe : NSObject <JHFinancialChartDelegate>
+@property (nonatomic) NSUInteger requests;
+@property (nonatomic, strong) NSDate *beforeDate;
+@property (nonatomic, copy) JHFinancialHistoryCompletion completion;
+@end
+
+@implementation JHFinancialHistoryProbe
+/// 暂存分页回调，测试拖动中返回、失败重试和晚到的旧周期数据。
+- (void)financialChart:(JHFinancialChart *)chart loadHistoryBeforeDate:(NSDate *)date
+             completion:(JHFinancialHistoryCompletion)completion {
+    self.requests++;
+    self.beforeDate = date;
+    self.completion = completion;
+}
+@end
+
+/// 读取一条滚动均线的缓存，核对实际绘制使用的索引和数值。
+static double FinancialAverageValue(JHFinancialChart *chart, NSString *key, NSUInteger index) {
+    NSArray *series = [chart valueForKey:key];
+    NSData *data = [series.firstObject valueForKey:@"values"];
+    if (index >= data.length / sizeof(double)) return NAN;
+    return ((const double *)data.bytes)[index];
+}
+
+/// 以足够大的右拖距离触发历史边界分支。
+static void StartFinancialHistoryPan(JHFinancialChart *chart, JHFinancialTestPan *pan) {
+    pan.reportedState = UIGestureRecognizerStateBegan;
+    [chart handlePan:pan];
+    pan.reportedState = UIGestureRecognizerStateChanged;
+    pan.translation = CGPointMake(chart.bounds.size.width * 2, 0);
+    [chart handlePan:pan];
+}
+
 typedef struct { NSUInteger lines, curves; } LinePathElements;
 
 /// 区分描边中的直线和三次曲线段。
@@ -2019,6 +2052,184 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(chart.crosshairTop.x > x);
     chart.visibleRange = NSMakeRange(0, 4);
     XCTAssertEqual(chart.selectedSampleIndex, NSNotFound);
+}
+
+/// 实时替换同周期，追加下一周期，浏览历史时保持原来的窗口。
+- (void)testFinancialUpsertPreservesHistoricalWindowAndPublishedSnapshots {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(84);
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(0, 80)]];
+    NSArray<JHFinancialSample *> *snapshot = chart.samples;
+    JHFinancialSample *last = samples[79];
+    JHFinancialSample *replacement = [[JHFinancialSample alloc] initWithDate:last.date open:80 high:120 low:75 close:100 volume:300];
+    XCTAssertTrue([chart upsertSample:replacement]);
+    XCTAssertEqual(chart.samples.count, 80u);
+    XCTAssertTrue(chart.samples.lastObject == replacement);
+    XCTAssertTrue(snapshot.lastObject == last);
+    XCTAssertFalse([chart upsertSample:samples[78]]);
+    XCTAssertTrue([chart upsertSample:samples[80]]);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(21, 60)));
+    chart.visibleRange = NSMakeRange(4, 20);
+    [chart selectSampleAtIndex:8];
+    XCTAssertTrue([chart upsertSample:samples[81]]);
+    XCTAssertEqual(chart.selectedSampleIndex, 8u);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(4, 20)));
+    [chart scrollToLatest];
+    XCTAssertTrue([chart upsertSample:samples[82]]);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(63, 20)));
+    [chart resetWithSamples:nil];
+    XCTAssertTrue([chart upsertSample:samples[83]]);
+    XCTAssertEqual(chart.samples.count, 1u);
+}
+
+/// 分页只插入真正更早的部分并保持正在进行的拖动和选中下标。
+- (void)testFinancialHistoryPrependsWithoutJumpWhileFingerStaysDown {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    JHFinancialHistoryProbe *probe = [JHFinancialHistoryProbe new];
+    chart.delegate = probe;
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(30);
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(10, 20)]];
+    chart.visibleRange = NSMakeRange(4, 5);
+    JHFinancialTestPan *pan = [JHFinancialTestPan new];
+    StartFinancialHistoryPan(chart, pan);
+    XCTAssertEqual(probe.requests, 1u);
+    XCTAssertEqualObjects(probe.beforeDate, samples[10].date);
+    [chart selectSampleAtIndex:2];
+    [chart handlePan:pan];
+    XCTAssertEqual(probe.requests, 1u);
+    probe.completion([samples subarrayWithRange:NSMakeRange(3, 9)], YES);
+    XCTAssertEqual(chart.samples.count, 27u);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(7, 5)));
+    XCTAssertEqual(chart.selectedSampleIndex, 9u);
+    XCTAssertTrue(chart.samples[9] == samples[12]);
+    [chart handlePan:pan];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(7, 5)));
+    XCTAssertEqual(probe.requests, 1u);
+    pan.translation = CGPointMake(pan.translation.x + (390 - 46 - 12) / 5.0, 0);
+    [chart handlePan:pan];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(6, 5)));
+    NSArray *outOfOrder = @[samples[2], samples[1]];
+    XCTAssertEqual([chart prependSamples:outOfOrder], 0u);
+    XCTAssertEqual(chart.samples.count, 27u);
+}
+
+/// 失败可在下一次拖动重试，周期切换让旧请求失效，末页停止加载。
+- (void)testFinancialHistoryRetriesAndDiscardsOldIntervalCompletion {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    JHFinancialHistoryProbe *probe = [JHFinancialHistoryProbe new];
+    chart.delegate = probe;
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(30);
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(8, 22)]];
+    JHFinancialTestPan *pan = [JHFinancialTestPan new];
+    StartFinancialHistoryPan(chart, pan);
+    XCTAssertEqual(probe.requests, 1u);
+    probe.completion(nil, YES);
+    StartFinancialHistoryPan(chart, pan);
+    XCTAssertEqual(probe.requests, 2u);
+    JHFinancialHistoryCompletion oldRequest = probe.completion;
+    NSArray<JHFinancialSample *> *next = [samples subarrayWithRange:NSMakeRange(15, 15)];
+    [chart resetWithSamples:next];
+    StartFinancialHistoryPan(chart, pan);
+    XCTAssertEqual(probe.requests, 3u);
+    oldRequest([samples subarrayWithRange:NSMakeRange(0, 8)], NO);
+    XCTAssertEqualObjects(chart.samples, next);
+    XCTAssertTrue(chart.hasMoreHistory);
+    probe.completion(@[], NO);
+    XCTAssertFalse(chart.hasMoreHistory);
+    StartFinancialHistoryPan(chart, pan);
+    XCTAssertEqual(probe.requests, 3u);
+}
+
+/// 价格和成交量的滚动计算对齐各自窗口，历史前插只改变受影响的点。
+- (void)testFinancialMovingAverageAcrossPrependReplaceAndAppend {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    chart.priceMovingAveragePeriods = @[@3, @3, @0];
+    chart.volumeMovingAveragePeriods = @[@2];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(9);
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(2, 5)]];
+    NSString *price = @"priceAverages", *volume = @"volumeAverages";
+    XCTAssertEqual([[chart valueForKey:price] count], 1u);
+    XCTAssertTrue(isnan(FinancialAverageValue(chart, price, 1)));
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, price, 2), 15, 0.000001);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, volume, 4), 55.5, 0.000001);
+    XCTAssertEqual([chart prependSamples:[samples subarrayWithRange:NSMakeRange(0, 2)]], 2u);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, price, 2), 13, 0.000001);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, price, 4), 15, 0.000001);
+    JHFinancialSample *replacement = [[JHFinancialSample alloc] initWithDate:samples[6].date open:18 high:28 low:12 close:26 volume:66];
+    XCTAssertTrue([chart upsertSample:replacement]);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, price, 6), 59.0 / 3, 0.000001);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, volume, 6), 60.5, 0.000001);
+    XCTAssertTrue([chart upsertSample:samples[7]]);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, price, 7), 62.0 / 3, 0.000001);
+    XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, volume, 7), 61.5, 0.000001);
+    chart.priceMovingAveragePeriods = @[];
+    XCTAssertEqual([[chart valueForKey:price] count], 0u);
+}
+
+/// 缓存只在缺少完整数据时断开，有限极值的均值也保持有限。
+- (void)testFinancialAveragesHandleGapsAndExtremeSamples {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    chart.priceMovingAveragePeriods = @[@2];
+    chart.volumeMovingAveragePeriods = @[@2];
+    NSMutableArray *samples = [NSMutableArray arrayWithObject:NSNull.null];
+    for (NSUInteger i = 1; i <= 3; i++) {
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:i];
+        [samples addObject:[[JHFinancialSample alloc] initWithDate:date open:DBL_MAX high:DBL_MAX low:DBL_MAX
+                                                           close:DBL_MAX volume:DBL_MAX]];
+    }
+    chart.samples = samples;
+    [chart showAnimation];
+    XCTAssertTrue(isnan(FinancialAverageValue(chart, @"priceAverages", 1)));
+    XCTAssertTrue(isfinite(FinancialAverageValue(chart, @"priceAverages", 2)));
+    XCTAssertTrue(FinancialAverageValue(chart, @"volumeAverages", 3) >= DBL_MAX * 0.999999);
+}
+
+/// 后台历史回调在主线程合并，仍保留请求时正在浏览的 K 线。
+- (void)testFinancialHistoryAcceptsBackgroundCompletion {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
+    JHFinancialHistoryProbe *probe = [JHFinancialHistoryProbe new];
+    chart.delegate = probe;
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(20);
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(10, 10)]];
+    chart.visibleRange = NSMakeRange(0, 5);
+    StartFinancialHistoryPan(chart, [JHFinancialTestPan new]);
+    XCTAssertEqual(probe.requests, 1u);
+    JHFinancialHistoryCompletion completion = probe.completion;
+    XCTestExpectation *merged = [self expectationWithDescription:@"History reply was applied on the main queue"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        completion([samples subarrayWithRange:NSMakeRange(0, 10)], NO);
+        dispatch_async(dispatch_get_main_queue(), ^{ [merged fulfill]; });
+    });
+    [self waitForExpectationsWithTimeout:2 handler:nil];
+    XCTAssertEqualObjects(chart.samples, samples);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(10, 5)));
+}
+
+/// 全量缩小后仍画出同一组内不同蜡烛的最高、最低与成交量峰值。
+- (void)testFinancialDenseViewKeepsCandleAndVolumeExtrema {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320, 260)];
+    chart.flatColor = UIColor.blueColor;
+    const NSUInteger count = 1000;
+    NSMutableArray *samples = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:i];
+        [samples addObject:[[JHFinancialSample alloc] initWithDate:date open:10 high:i == 101 ? 20 : 11
+                                                          low:i == 102 ? 0 : 9 close:10 volume:i == 103 ? 100 : 2]];
+    }
+    chart.samples = samples;
+    chart.visibleRange = NSMakeRange(0, 0);
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    UIEdgeInsets insets = chart.contentInsets;
+    CGFloat slot = (chart.bounds.size.width - insets.left - insets.right) / count;
+    CGFloat x = insets.left + 102.5 * slot;
+    CGFloat height = chart.bounds.size.height - insets.top - insets.bottom;
+    CGFloat priceBottom = insets.top + height * 0.76 - 10;
+    CGFloat volumeBottom = chart.bounds.size.height - insets.bottom;
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(x, insets.top + 10)));
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(x, priceBottom - 10)));
+    ChartPixel peak = PixelInChartLayer(chart.layer, CGPointMake(x, volumeBottom - height * 0.12));
+    XCTAssertTrue(peak.blue > peak.red + 20);
 }
 
 /// 瀑布图的合计覆盖当时的累计值，后续增减继续从该值出发。

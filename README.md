@@ -278,6 +278,27 @@ chart.showsVolume = YES;
 
 Supply samples in chronological order. By default the visible range follows the last 60 samples. Drag to browse, pinch to zoom, and tap either panel for a crosshair and OHLCV values. Set `visibleRange` to control the window programmatically.
 
+##### Live updates, history and moving averages
+
+```objc
+chart.showsLatestPrice = YES;
+chart.priceMovingAveragePeriods = @[@7, @25, @99];  // Closing price
+chart.volumeMovingAveragePeriods = @[@5, @10];     // Volume per candle
+
+// After loading the first page for the selected symbol and interval.
+[chart resetWithSamples:samples];
+
+// In the active feed callback, on the main thread.
+[chart upsertSample:sample];  // Replace the same open time or append a newer candle.
+
+// For a “Back to latest” button.
+[chart scrollToLatest];
+```
+
+Set `chart.delegate` and implement `financialChart:loadHistoryBeforeDate:completion:` to load more when a drag reaches the left edge. Pass the older page in ascending order to `completion(page, hasMore)`. A `nil` page allows a retry on the next drag, and an empty page ends pagination. You can also call `prependSamples:` on the main thread for an app-initiated load. Prepending preserves the visible candles and selected candle.
+
+Use `resetWithSamples:` when the interval or symbol changes. It returns to the latest 60 candles and invalidates pending history callbacks from the chart. Keep the feed subscription tied to the active symbol and interval in the calling app. Moving averages use only full windows in the loaded data. At very wide zoom levels, neighboring candles are drawn together with their high, low and peak per-candle volume preserved. The crosshair still selects an original sample. The Demo uses simulated updates and provides a period selector and a button to return to the latest candle.
+
 #### Waterfall chart
 
 <img src="docs/previews/waterfall.png" width="366" alt="Waterfall showing revenue, costs, subtotals and net balance">
