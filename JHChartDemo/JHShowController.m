@@ -665,17 +665,30 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [self.view addSubview:latest];
 
     UIButton *examples = [UIButton buttonWithType:UIButtonTypeSystem];
-    examples.frame = CGRectMake(10, 110, 112, 28);
     [examples setTitle:@"组合示例" forState:UIControlStateNormal];
     [examples addTarget:self action:@selector(showFinancialExampleOptions:) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:examples];
 
     UIButton *indicators = [UIButton buttonWithType:UIButtonTypeSystem];
-    indicators.frame = CGRectMake(width - 90, 110, 80, 28);
-    indicators.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [indicators setTitle:@"指标设置" forState:UIControlStateNormal];
     [indicators addTarget:self action:@selector(showFinancialIndicatorOptions:) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:indicators];
+
+    UIButton *scale = [UIButton buttonWithType:UIButtonTypeSystem];
+    [scale setTitle:@"价格轴" forState:UIControlStateNormal];
+    [scale addTarget:self action:@selector(showFinancialPriceAxisOptions:) forControlEvents:UIControlEventTouchUpInside];
+
+    UIButton *dates = [UIButton buttonWithType:UIButtonTypeSystem];
+    [dates setTitle:@"定位时间" forState:UIControlStateNormal];
+    [dates addTarget:self action:@selector(showFinancialDateOptions:) forControlEvents:UIControlEventTouchUpInside];
+
+    for (UIButton *button in @[examples, indicators, scale, dates]) {
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:button];
+    }
+    NSDictionary *buttons = NSDictionaryOfVariableBindings(examples, indicators, scale, dates);
+    [self.view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-10-[examples]-2-[indicators(==examples)]-2-[scale(==examples)]-2-[dates(==examples)]-10-|"
+        options:NSLayoutFormatAlignAllTop | NSLayoutFormatAlignAllBottom metrics:nil views:buttons]];
+    [self.view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-110-[examples(28)]"
+        options:0 metrics:nil views:buttons]];
 
     CGFloat height = MIN(430, MAX(280, self.view.bounds.size.height - 178));
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(10, 148, width - 20, height)];
@@ -696,11 +709,116 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
 
     UILabel *sourceLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, CGRectGetMaxY(chart.frame), width - 20, 24)];
     sourceLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    sourceLabel.text = @"模拟行情 · 长按查值 · 拖到左端加载历史";
+    sourceLabel.text = @"模拟行情 · 拖动左侧价格轴缩放 · 双击复位";
     sourceLabel.font = [UIFont systemFontOfSize:12];
     sourceLabel.textColor = UIColor.darkGrayColor;
     [self.view addSubview:sourceLabel];
     self.financialHint = sourceLabel;
+}
+
+/// 从演示菜单切换坐标轴类型、恢复自动缩放或调整右侧留白。
+- (void)showFinancialPriceAxisOptions:(UIButton *)button {
+    JHFinancialChart *chart = self.financialChart;
+    NSArray<NSString *> *names = @[@"线性", @"对数", @"百分比"];
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"价格轴"
+        message:@"上下拖动左侧价格轴可缩放，双击恢复自动。" preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSUInteger index = 0; index < names.count; index++) {
+        NSString *title = chart.priceScaleMode == (NSInteger)index ? [names[index] stringByAppendingString:@" ✓"] : names[index];
+        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            chart.priceScaleMode = (JHFinancialPriceScaleMode)index;
+        }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"恢复自动缩放" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [chart resetPriceRange];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:chart.rightMargin > 0 ? @"取消右侧留白" : @"增加右侧留白"
+                                            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        chart.rightMargin = chart.rightMargin > 0 ? 0 : 30;
+    }]];
+    __weak typeof(self) weakSelf = self;
+    [menu addAction:[UIAlertAction actionWithTitle:chart.markers.count ? @"清除样例标注" : @"显示样例标注"
+                                            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [weakSelf toggleFinancialAnnotations];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = button;
+    menu.popoverPresentationController.sourceRect = button.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+/// 使用当前可见样本演示水平线、买卖点与事件标记。
+- (void)toggleFinancialAnnotations {
+    JHFinancialChart *chart = self.financialChart;
+    if (chart.markers.count || chart.priceLines.count) {
+        chart.markers = @[];
+        chart.priceLines = @[];
+        return;
+    }
+    NSRange window = chart.visibleRange;
+    if (window.length < 4) return;
+    NSArray<JHFinancialSample *> *samples = chart.samples;
+    JHFinancialSample *entry = samples[window.location + window.length / 4];
+    JHFinancialSample *event = samples[window.location + window.length / 2];
+    JHFinancialSample *exit = samples[window.location + window.length * 3 / 4];
+    chart.priceLines = @[[[JHFinancialPriceLine alloc] initWithPrice:event.close title:@"参考价" color:UIColor.darkGrayColor]];
+    chart.markers = @[
+        [[JHFinancialMarker alloc] initWithCandleDate:entry.date price:entry.close style:JHFinancialMarkerStyleBuy
+            title:@"买入" color:UIColor.blueColor],
+        [[JHFinancialMarker alloc] initWithCandleDate:event.date price:event.close style:JHFinancialMarkerStyleEvent
+            title:@"事件" color:UIColor.purpleColor],
+        [[JHFinancialMarker alloc] initWithCandleDate:exit.date price:exit.close style:JHFinancialMarkerStyleSell
+            title:@"卖出" color:UIColor.redColor]
+    ];
+}
+
+/// 在已加载的行情中查看快捷时间范围，或输入日期定位。
+- (void)showFinancialDateOptions:(UIButton *)button {
+    const struct { NSString * __unsafe_unretained title; NSTimeInterval duration; } ranges[] = {
+        {@"最近 24 小时", 86400}, {@"最近 7 天", 7 * 86400}, {@"最近 30 天", 30 * 86400}
+    };
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"定位时间"
+        message:@"使用已加载的 K 线。" preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    for (NSUInteger index = 0; index < sizeof(ranges) / sizeof(ranges[0]); index++) {
+        NSTimeInterval duration = ranges[index].duration;
+        [menu addAction:[UIAlertAction actionWithTitle:ranges[index].title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSDate *end = weakSelf.financialLastSample.date;
+            [weakSelf.financialChart showDateRangeFrom:[end dateByAddingTimeInterval:-duration] through:end];
+        }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"跳到指定时间" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [weakSelf promptForFinancialDate];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = button;
+    menu.popoverPresentationController.sourceRect = button.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+/// 使用演示行情的时区解析日期，定位后保留之前的缩放级别。
+- (void)promptForFinancialDate {
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.timeZone = self.financialChart.dateFormatter.timeZone;
+    formatter.dateFormat = @"yyyy-MM-dd HH:mm";
+    UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"跳到指定时间"
+        message:@"输入 UTC 时间，格式为 yyyy-MM-dd HH:mm。" preferredStyle:UIAlertControllerStyleAlert];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = [formatter stringFromDate:self.financialLastSample.date];
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakPrompt = prompt;
+    [prompt addAction:[UIAlertAction actionWithTitle:@"定位" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSDate *date = [formatter dateFromString:weakPrompt.textFields.firstObject.text ?: @""];
+        if (!date || ![weakSelf.financialChart scrollToDate:date]) {
+            weakSelf.financialHint.text = @"无法定位，请检查输入的 UTC 日期和时间";
+            return;
+        }
+        weakSelf.financialHint.text = @"已定位 · 点击“回到最新”可恢复跟随";
+    }]];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:prompt animated:YES completion:nil];
 }
 
 /// 使用同一个模拟行情和图表实例切换示例，个人指标设置仍可单独调整。
@@ -790,10 +908,89 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [sheet addAction:[UIAlertAction actionWithTitle:@"全部关闭" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         chart.indicators = JHFinancialIndicatorNone;
     }]];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"编辑指标参数" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [weakSelf editFinancialIndicatorParameters];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"恢复副图高度" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [chart resetIndicatorPanelHeights];
+    }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = button;
     sheet.popoverPresentationController.sourceRect = button.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
+}
+
+/// 读取演示输入里的数值列表，允许中英文逗号和字段两侧的空白。
+static NSArray<NSNumber *> *JHFinancialDemoNumbers(NSString *text) {
+    NSString *normalized = [text stringByReplacingOccurrencesOfString:@"，" withString:@","];
+    NSMutableArray<NSNumber *> *values = [NSMutableArray array];
+    for (NSString *field in [normalized componentsSeparatedByString:@","]) {
+        NSScanner *scanner = [NSScanner scannerWithString:[field stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+        scanner.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        double value = 0;
+        if (![scanner scanDouble:&value] || !scanner.isAtEnd || !isfinite(value) || value <= 0) return nil;
+        [values addObject:@(value)];
+    }
+    return values;
+}
+
+/// 检查演示中所有以 K 线根数为单位的设置。
+static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
+    for (NSNumber *value in values) {
+        double period = value.doubleValue;
+        if (period < 1 || period >= (double)NSUIntegerMax || period != floor(period)) return NO;
+    }
+    return YES;
+}
+
+/// 用同一个表单配置四组指标，保存前验证整组输入。
+- (void)editFinancialIndicatorParameters {
+    JHFinancialChart *chart = self.financialChart;
+    NSMutableArray<NSString *> *ema = [NSMutableArray array];
+    for (NSNumber *period in chart.emaPeriods) [ema addObject:period.stringValue];
+    NSArray<NSString *> *labels = @[@"MACD 快线, 慢线, 信号", @"RSI 周期", @"EMA 周期，以逗号分隔", @"BOLL 周期, 倍数"];
+    NSArray<NSString *> *defaults = @[
+        [NSString stringWithFormat:@"%lu,%lu,%lu", (unsigned long)chart.macdFastPeriod,
+            (unsigned long)chart.macdSlowPeriod, (unsigned long)chart.macdSignalPeriod],
+        [NSString stringWithFormat:@"%lu", (unsigned long)chart.rsiPeriod],
+        [ema componentsJoinedByString:@","],
+        [NSString stringWithFormat:@"%lu,%g", (unsigned long)chart.bollingerPeriod, chart.bollingerDeviationMultiplier]
+    ];
+    UIAlertController *form = [UIAlertController alertControllerWithTitle:@"指标参数"
+        message:@"依次填写 MACD、RSI、EMA 和布林带。EMA 最多六条。" preferredStyle:UIAlertControllerStyleAlert];
+    for (NSUInteger i = 0; i < labels.count; i++) {
+        [form addTextFieldWithConfigurationHandler:^(UITextField *field) {
+            field.accessibilityLabel = labels[i];
+            field.placeholder = labels[i];
+            field.text = defaults[i];
+        }];
+    }
+    __weak UIAlertController *weakForm = form;
+    __weak typeof(self) weakSelf = self;
+    [form addAction:[UIAlertAction actionWithTitle:@"应用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSArray<UITextField *> *fields = weakForm.textFields;
+        NSArray<NSNumber *> *macd = JHFinancialDemoNumbers(fields[0].text);
+        NSArray<NSNumber *> *rsi = JHFinancialDemoNumbers(fields[1].text);
+        NSString *emaInput = [fields[2].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSArray<NSNumber *> *emaPeriods = emaInput.length ? JHFinancialDemoNumbers(emaInput) : @[];
+        NSArray<NSNumber *> *boll = JHFinancialDemoNumbers(fields[3].text);
+        BOOL valid = macd.count == 3 && rsi.count == 1 && emaPeriods && emaPeriods.count <= 6 && boll.count == 2 &&
+            JHFinancialDemoPeriodsAreValid(macd) && JHFinancialDemoPeriodsAreValid(rsi) &&
+            JHFinancialDemoPeriodsAreValid(emaPeriods) && JHFinancialDemoPeriodsAreValid(@[boll[0]]) &&
+            macd[0].unsignedIntegerValue < macd[1].unsignedIntegerValue;
+        if (!valid || ![chart setBollingerPeriod:boll[0].unsignedIntegerValue deviationMultiplier:boll[1].doubleValue]) {
+            weakSelf.financialHint.text = @"参数无效 · 请使用正整数周期及有效倍数";
+            return;
+        }
+        [chart setMACDFastPeriod:macd[0].unsignedIntegerValue slowPeriod:macd[1].unsignedIntegerValue
+                  signalPeriod:macd[2].unsignedIntegerValue];
+        chart.rsiPeriod = rsi[0].unsignedIntegerValue;
+        chart.emaPeriods = emaPeriods;
+        weakSelf.financialHint.text = @"已更新参数 · 拖动副图右上短线调整高度";
+    }]];
+    [form addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:form animated:YES completion:nil];
 }
 
 /// 切换时间周期时替换初始页面，重置上一周期的手势及历史请求。
@@ -805,6 +1002,8 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     formatter.dateFormat = self.financialInterval < 86400 ? @"MM-dd HH:mm" : @"MM-dd";
     formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
     self.financialChart.dateFormatter = formatter;
+    self.financialChart.markers = @[];
+    self.financialChart.priceLines = @[];
     NSArray<JHFinancialSample *> *samples = JHFinancialDemoPage(self.financialInterval, 480, 720);
     self.financialLastSample = samples.lastObject;
     [self.financialChart resetWithSamples:samples];

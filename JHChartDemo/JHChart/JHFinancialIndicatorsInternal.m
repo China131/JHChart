@@ -33,13 +33,19 @@ NSRange JHFinancialReuseBuckets(NSMutableData *data, NSUInteger itemSize, NSRang
     return reusable;
 }
 
+const JHFinancialIndicatorParameters JHFinancialDefaultIndicatorParameters = {
+    .macdFast = 12, .macdSlow = 26, .macdSignal = 9, .rsi = 14,
+    .emaCount = 2, .ema = {20, 50}, .bollinger = 20, .bollingerMultiplier = 2
+};
+
 static const JHFinancialIndicators JHFinancialLineFlags[JHFinancialLineCount] = {
     JHFinancialIndicatorMACD, JHFinancialIndicatorMACD, JHFinancialIndicatorMACD, JHFinancialIndicatorRSI,
     JHFinancialIndicatorEMA, JHFinancialIndicatorEMA,
     JHFinancialIndicatorBollingerBands, JHFinancialIndicatorBollingerBands, JHFinancialIndicatorBollingerBands,
     JHFinancialIndicatorKDJ, JHFinancialIndicatorKDJ, JHFinancialIndicatorKDJ, JHFinancialIndicatorVWAP,
     JHFinancialIndicatorATR, JHFinancialIndicatorOBV, JHFinancialIndicatorDMI, JHFinancialIndicatorDMI,
-    JHFinancialIndicatorDMI, JHFinancialIndicatorSupertrend, JHFinancialIndicatorSupertrend
+    JHFinancialIndicatorDMI, JHFinancialIndicatorSupertrend, JHFinancialIndicatorSupertrend,
+    JHFinancialIndicatorEMA, JHFinancialIndicatorEMA, JHFinancialIndicatorEMA, JHFinancialIndicatorEMA
 };
 
 /// 空区间用无穷上下界表示，以便直接合并有效区间。
@@ -152,11 +158,23 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
 @end
 
 typedef struct { double value; NSUInteger count; } JHFinancialSmoother;
+typedef struct { JHFinancialSmoother fast, slow, signal; } JHFinancialMACDState;
+typedef struct { JHFinancialSmoother gain, loss; } JHFinancialRSIState;
+typedef struct { JHFinancialSmoother lines[JHFinancialEMALimit]; } JHFinancialEMAState;
 typedef struct {
-    JHFinancialSmoother fast, slow, signal, gain, loss, ema20, ema50;
+    double closes[JHFinancialBollingerLimit];
+    double scale, mean, squaredDeviation;
+    NSUInteger index, count, steps;
+} JHFinancialBollingerState;
+
+typedef struct {
+    JHFinancialMACDState macd;
+    JHFinancialRSIState rsi;
+    JHFinancialEMAState ema;
+    JHFinancialBollingerState bollinger;
     JHFinancialSmoother atr, directionalRange, plus, minus, adx, trendATR;
-    double closes[20], highs[9], lows[9];
-    NSUInteger closeIndex, closeCount, stochIndex, stochCount;
+    double highs[9], lows[9];
+    NSUInteger stochIndex, stochCount;
     double k, d, previousClose, previousHigh, previousLow;
     BOOL hasPrevious;
     double dayStart, dayEnd, vwap, vwapVolumeScale, vwapVolume;
@@ -178,26 +196,68 @@ static double JHFinancialRestorePrice(double value) {
     return 4 * fmax(-DBL_MAX / 4, fmin(DBL_MAX / 4, value));
 }
 
-/// 布林带复用长度为 20 的环形窗口。先归一化，再求总体标准差，避免平方溢出。
-static void JHFinancialBollinger(JHFinancialIndicatorState *state, double close, double *out) {
-    state->closes[state->closeIndex] = close;
-    state->closeIndex = (state->closeIndex + 1) % 20;
-    if (state->closeCount < 20) state->closeCount++;
-    if (state->closeCount < 20) return;
-    double scale = 0;
-    for (NSUInteger i = 0; i < 20; i++) scale = fmax(scale, fabs(state->closes[i]));
-    double mean = 0, variance = 0;
-    if (scale > 0) {
-        for (NSUInteger i = 0; i < 20; i++) mean += (state->closes[i] / scale) / 20;
-        for (NSUInteger i = 0; i < 20; i++) {
-            double delta = state->closes[i] / scale - mean;
-            variance += delta * delta / 20;
+/// 更新已归一化的均值和偏差平方和，避免平方原始价格造成溢出。
+static void JHFinancialAddDeviation(JHFinancialBollingerState *window, double value, NSUInteger count) {
+    double delta = value - window->mean;
+    window->mean += delta / count;
+    window->squaredDeviation += delta * (value - window->mean);
+}
+
+/// 重新生成动态量纲，定期修正滚动增减造成的舍入误差。
+static void JHFinancialRebaseBollinger(JHFinancialBollingerState *window) {
+    double maximum = 0;
+    for (NSUInteger i = 0; i < window->count; i++) maximum = fmax(maximum, fabs(window->closes[i]));
+    int exponent = 0;
+    frexp(maximum, &exponent);
+    window->scale = maximum > 0 ? ldexp(1, exponent) : 0;
+    window->mean = window->squaredDeviation = 0;
+    if (window->scale) {
+        for (NSUInteger i = 0; i < window->count; i++) {
+            JHFinancialAddDeviation(window, window->closes[i] / window->scale, i + 1);
         }
     }
-    double radius = 2 * sqrt(variance);
-    out[JHFinancialLineBollingerMiddle] = JHFinancialRestorePrice(mean * scale);
-    out[JHFinancialLineBollingerUpper] = JHFinancialRestorePrice((mean + radius) * scale);
-    out[JHFinancialLineBollingerLower] = JHFinancialRestorePrice((mean - radius) * scale);
+    window->steps = 0;
+}
+
+/// 布林带使用滚动均值与总体标准差，常规更新只移除一根并加入一根。
+static void JHFinancialBollinger(JHFinancialBollingerState *window, double close, NSUInteger period,
+                                 double multiplier, double *out) {
+    BOOL full = window->count == period;
+    double removed = window->closes[window->index];
+    window->closes[window->index] = close;
+    window->index = (window->index + 1) % period;
+    if (!full) window->count++;
+    if (!window->scale && !close) {
+        // 全零窗口无需扫描。非零值进入时再建立有效量纲。
+        if (window->count == period) {
+            out[JHFinancialLineBollingerMiddle] = out[JHFinancialLineBollingerUpper] = out[JHFinancialLineBollingerLower] = 0;
+        }
+        return;
+    }
+    if (!window->scale || fabs(close) > window->scale || ++window->steps == 256) {
+        JHFinancialRebaseBollinger(window);
+    } else if (full) {
+        double old = removed / window->scale;
+        double delta = old - window->mean;
+        window->mean -= delta / (period - 1);
+        double remaining = window->squaredDeviation - delta * (old - window->mean);
+        if ((window->squaredDeviation > 0 && remaining < window->squaredDeviation * 1e-10) ||
+            (fabs(removed) >= window->scale / 2 && fabs(close) < window->scale / 4)) {
+            JHFinancialRebaseBollinger(window);
+        } else {
+            window->squaredDeviation = remaining;
+            JHFinancialAddDeviation(window, close / window->scale, period);
+        }
+    } else {
+        JHFinancialAddDeviation(window, close / window->scale, window->count);
+    }
+    if (window->count < period) return;
+    double sigma = sqrt(fmax(0, window->squaredDeviation / period));
+    double radius = fmin(DBL_MAX / 2, multiplier * (sigma * window->scale));
+    double mean = window->mean * window->scale;
+    out[JHFinancialLineBollingerMiddle] = JHFinancialRestorePrice(mean);
+    out[JHFinancialLineBollingerUpper] = JHFinancialRestorePrice(mean + radius);
+    out[JHFinancialLineBollingerLower] = JHFinancialRestorePrice(mean - radius);
 }
 
 /// KDJ 使用最近九根的高低区间，K、D 由 50 开始，J 保留原始范围。
@@ -292,7 +352,8 @@ static void JHFinancialSupertrend(JHFinancialIndicatorState *state, double high,
 
 /// 单根推进所有已开启的指标，共用原始价格和真实波幅。
 static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSample *sample,
-                               JHFinancialIndicators enabled, NSCalendar *calendar, double *out) {
+                               JHFinancialIndicators enabled, const JHFinancialIndicatorParameters *parameters,
+                               NSCalendar *calendar, double *out) {
     for (NSUInteger i = 0; i < JHFinancialLineCount; i++) out[i] = NAN;
     if (!sample) {
         *state = (JHFinancialIndicatorState){0};
@@ -300,11 +361,11 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     }
     double high = sample.high * 0.25, low = sample.low * 0.25, close = sample.close * 0.25;
     if (enabled & JHFinancialIndicatorMACD) {
-        double fast = JHFinancialSmooth(&state->fast, close, 12, 2.0 / 13);
-        double slow = JHFinancialSmooth(&state->slow, close, 26, 2.0 / 27);
+        double fast = JHFinancialSmooth(&state->macd.fast, close, parameters->macdFast, 2.0 / (parameters->macdFast + 1.0));
+        double slow = JHFinancialSmooth(&state->macd.slow, close, parameters->macdSlow, 2.0 / (parameters->macdSlow + 1.0));
         if (isfinite(slow)) {
             double difference = fast - slow;
-            double signal = JHFinancialSmooth(&state->signal, difference, 9, 2.0 / 10);
+            double signal = JHFinancialSmooth(&state->macd.signal, difference, parameters->macdSignal, 2.0 / (parameters->macdSignal + 1.0));
             out[JHFinancialLineMACD] = JHFinancialRestorePrice(difference);
             out[JHFinancialLineSignal] = JHFinancialRestorePrice(signal);
             out[JHFinancialLineHistogram] = JHFinancialRestorePrice(difference - signal);
@@ -312,15 +373,19 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     }
     if ((enabled & JHFinancialIndicatorRSI) && state->hasPrevious) {
         double delta = close - state->previousClose;
-        double gain = JHFinancialSmooth(&state->gain, fmax(0, delta), 14, 1.0 / 14);
-        double loss = JHFinancialSmooth(&state->loss, fmax(0, -delta), 14, 1.0 / 14);
+        double gain = JHFinancialSmooth(&state->rsi.gain, fmax(0, delta), parameters->rsi, 1.0 / parameters->rsi);
+        double loss = JHFinancialSmooth(&state->rsi.loss, fmax(0, -delta), parameters->rsi, 1.0 / parameters->rsi);
         if (isfinite(gain)) out[JHFinancialLineRSI] = gain + loss > 0 ? 100 * (gain / (gain + loss)) : 50;
     }
     if (enabled & JHFinancialIndicatorEMA) {
-        out[JHFinancialLineEMA20] = JHFinancialRestorePrice(JHFinancialSmooth(&state->ema20, close, 20, 2.0 / 21));
-        out[JHFinancialLineEMA50] = JHFinancialRestorePrice(JHFinancialSmooth(&state->ema50, close, 50, 2.0 / 51));
+        for (NSUInteger i = 0; i < parameters->emaCount; i++) {
+            NSUInteger period = parameters->ema[i];
+            out[JHFinancialEMALine(i)] = JHFinancialRestorePrice(JHFinancialSmooth(&state->ema.lines[i], close, period, 2.0 / (period + 1.0)));
+        }
     }
-    if (enabled & JHFinancialIndicatorBollingerBands) JHFinancialBollinger(state, close, out);
+    if (enabled & JHFinancialIndicatorBollingerBands) {
+        JHFinancialBollinger(&state->bollinger, close, parameters->bollinger, parameters->bollingerMultiplier, out);
+    }
     if (enabled & JHFinancialIndicatorKDJ) JHFinancialKDJ(state, high, low, close, out);
     if (enabled & JHFinancialIndicatorVWAP) {
         out[JHFinancialLineVWAP] = JHFinancialVWAP(state, sample.date, calendar, (high + low + close) / 3, sample.volume);
@@ -357,22 +422,66 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     JHFinancialIndicatorState _afterLast;
 }
 
-/// 只分配开启的序列。UTC 会走直接计算日界的路径。
+/// 使用历史默认参数构建指标快照。
 - (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone {
+    return [self initWithIndicators:indicators timeZone:timeZone parameters:JHFinancialDefaultIndicatorParameters];
+}
+
+/// 只分配开启且有实际输出的序列。UTC 走直接计算日界的路径。
+- (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone
+                        parameters:(JHFinancialIndicatorParameters)parameters {
     if ((self = [super init])) {
         _enabled = indicators;
+        _parameters = parameters;
         if ((indicators & JHFinancialIndicatorVWAP) && ![timeZone isEqualToTimeZone:[NSTimeZone timeZoneForSecondsFromGMT:0]]) {
             _calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
             _calendar.timeZone = timeZone;
         }
         for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
-            if (JHFinancialLineFlags[line] & indicators) {
+            if ((JHFinancialLineFlags[line] & indicators) && JHFinancialLineFlags[line] != JHFinancialIndicatorEMA) {
                 _series[line] = [JHFinancialIndicatorSeries new];
-                _active[_activeCount++] = line;
             }
         }
+        if (indicators & JHFinancialIndicatorEMA) {
+            for (NSUInteger i = 0; i < parameters.emaCount; i++) _series[JHFinancialEMALine(i)] = [JHFinancialIndicatorSeries new];
+        }
+        [self updateActiveLines];
     }
     return self;
+}
+
+/// 维护连续的活动序列索引，行情更新时只写入实际分配的缓存。
+- (void)updateActiveLines {
+    _activeCount = 0;
+    for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
+        if (_series[line]) _active[_activeCount++] = line;
+    }
+}
+
+/// 替换变动指标的输出和末根前后状态，共用价格与其他指标保持原缓存。
+- (void)applyRebuiltParametersFrom:(JHFinancialIndicatorValues *)values {
+    JHFinancialIndicators flags = values->_enabled;
+    if (flags & JHFinancialIndicatorMACD) {
+        _beforeLast.macd = values->_beforeLast.macd;
+        _afterLast.macd = values->_afterLast.macd;
+    }
+    if (flags & JHFinancialIndicatorRSI) {
+        _beforeLast.rsi = values->_beforeLast.rsi;
+        _afterLast.rsi = values->_afterLast.rsi;
+    }
+    if (flags & JHFinancialIndicatorEMA) {
+        _beforeLast.ema = values->_beforeLast.ema;
+        _afterLast.ema = values->_afterLast.ema;
+    }
+    if (flags & JHFinancialIndicatorBollingerBands) {
+        _beforeLast.bollinger = values->_beforeLast.bollinger;
+        _afterLast.bollinger = values->_afterLast.bollinger;
+    }
+    _parameters = values.parameters;
+    for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
+        if (JHFinancialLineFlags[line] & flags) _series[line] = values->_series[line];
+    }
+    [self updateActiveLines];
 }
 
 /// 返回指定指标的连续缓存，关闭时为 nil。
@@ -403,7 +512,7 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
         id item = samples[index];
         JHFinancialSample *sample = [item isKindOfClass:JHFinancialSample.class] ? item : nil;
         double outputs[JHFinancialLineCount];
-        JHFinancialAdvance(&_afterLast, sample, _enabled, _calendar, outputs);
+        JHFinancialAdvance(&_afterLast, sample, _enabled, &_parameters, _calendar, outputs);
         for (NSUInteger i = 0; i < _activeCount; i++) {
             JHFinancialLine line = _active[i];
             columns[line][index] = outputs[line];
@@ -417,7 +526,7 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     if (replacing) _afterLast = _beforeLast;
     else _beforeLast = _afterLast;
     double outputs[JHFinancialLineCount];
-    JHFinancialAdvance(&_afterLast, sample, _enabled, _calendar, outputs);
+    JHFinancialAdvance(&_afterLast, sample, _enabled, &_parameters, _calendar, outputs);
     for (NSUInteger i = 0; i < _activeCount; i++) {
         JHFinancialLine line = _active[i];
         [_series[line] updateTail:outputs[line] replacing:replacing];

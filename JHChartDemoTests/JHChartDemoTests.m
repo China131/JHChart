@@ -122,13 +122,20 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 - (void)selectSampleAtPoint:(CGPoint)point;
 - (void)handlePan:(UIPanGestureRecognizer *)recognizer;
 - (void)handlePinch:(UIPinchGestureRecognizer *)recognizer;
+- (void)handleResetAxisTap:(UITapGestureRecognizer *)recognizer;
+- (CGRect)plotRect;
+- (NSUInteger)panelHandleAtPoint:(CGPoint)point;
+- (void)drawMarker:(JHFinancialMarker *)marker atPoint:(CGPoint)point pricePlot:(CGRect)plot
+        showsTitle:(BOOL)showsTitle context:(CGContextRef)context;
+- (CGFloat)priceY:(double)price plot:(CGRect)plot;
+- (void)drawAxisLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y context:(CGContextRef)context;
 - (void)handleLongPress:(UILongPressGestureRecognizer *)recognizer;
 - (void)applyRebuiltIndicatorValues:(JHFinancialIndicatorValues *)values
                             snapshot:(NSArray<JHFinancialSample *> *)snapshot;
 - (void)drawLatestPriceInPlot:(CGRect)plot context:(CGContextRef)context;
 - (void)strokeIndicator:(JHFinancialIndicatorSeries *)series color:(UIColor *)color inPlot:(CGRect)plot
                slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride minimum:(double)minimum maximum:(double)maximum
-                 context:(CGContextRef)context;
+             logarithmic:(BOOL)logarithmic context:(CGContextRef)context;
 @end
 
 @interface JHObservedWaterfall : JHWaterfallChart
@@ -186,6 +193,8 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @interface JHFinancialTestPan : UIPanGestureRecognizer
 @property (nonatomic) UIGestureRecognizerState reportedState;
 @property (nonatomic) CGPoint translation;
+@property (nonatomic) CGPoint focalPoint;
+@property (nonatomic) CGPoint velocity;
 @end
 
 @implementation JHFinancialTestPan
@@ -193,6 +202,9 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 - (UIGestureRecognizerState)state { return self.reportedState; }
 /// 返回以图表坐标计的累计拖动距离。
 - (CGPoint)translationInView:(UIView *)view { return self.translation; }
+/// 模拟当前触点和手势方向，使同一个拖动入口能测试价格轴。
+- (CGPoint)locationInView:(UIView *)view { return self.focalPoint; }
+- (CGPoint)velocityInView:(UIView *)view { return self.velocity; }
 @end
 
 @interface JHFinancialTestPinch : UIPinchGestureRecognizer
@@ -227,6 +239,10 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @property (nonatomic) NSUInteger priceDraws;
 @property (nonatomic) NSUInteger latestPriceDraws;
 @property (nonatomic, strong) NSMutableArray<NSString *> *drawnText;
+@property (nonatomic, strong) NSMutableArray<NSString *> *axisLabels;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *textFrames;
+@property (nonatomic) NSUInteger markerDraws;
+@property (nonatomic) CGPoint lastMarkerPoint;
 @property (nonatomic, copy) dispatch_block_t didApplyIndicators;
 @end
 
@@ -253,7 +269,20 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect
        WithColor:(UIColor *)color font:(UIFont *)font {
     [self.drawnText addObject:text];
+    if (text) self.textFrames[text] = [NSValue valueWithCGRect:rect];
     [super drawText:text context:context atPoint:rect WithColor:color font:font];
+}
+/// 检查 marker 的真实投影位置和密集绘制数量。
+- (void)drawMarker:(JHFinancialMarker *)marker atPoint:(CGPoint)point pricePlot:(CGRect)plot
+        showsTitle:(BOOL)showsTitle context:(CGContextRef)context {
+    self.markerDraws++;
+    self.lastMarkerPoint = point;
+    [super drawMarker:marker atPoint:point pricePlot:plot showsTitle:showsTitle context:context];
+}
+/// 记录实际绘制的价格轴与副图刻度。
+- (void)drawAxisLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y context:(CGContextRef)context {
+    [self.axisLabels addObject:text];
+    [super drawAxisLabel:text x:x y:y context:context];
 }
 /// 记录贯穿价格及副图的垂直十字线。
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
@@ -309,7 +338,7 @@ static BOOL FinancialIndicatorCrossesIndex(JHFinancialChart *chart, JHFinancialI
     CGContextTranslateCTM(context, -(CGFloat)(3 * index + 1), 0);
     CGRect plot = CGRectMake(0, 0, chart.visibleRange.length * 3, sizeof(pixels));
     [chart strokeIndicator:series color:UIColor.blackColor inPlot:plot slotWidth:3 stride:stride
-                   minimum:90 maximum:120 context:context];
+                   minimum:90 maximum:120 logarithmic:NO context:context];
     CGContextFlush(context);
     CGContextRelease(context);
     for (NSUInteger i = 0; i < sizeof(pixels); i++) {
@@ -2209,7 +2238,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
     XCTAssertTrue([chart upsertSample:samples[75]]);
     [reference resetWithSamples:chart.samples];
-    for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
+    for (JHFinancialLine line = 0; line < JHFinancialLineEMA3; line++) {
         NSData *actual = [FinancialIndicators(chart) seriesForLine:line].values;
         XCTAssertNotNil(actual);
         XCTAssertEqualObjects(actual, [FinancialIndicators(reference) seriesForLine:line].values);
@@ -2217,10 +2246,165 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     NSArray *page = [samples subarrayWithRange:NSMakeRange(0, 15)];
     XCTAssertEqual([chart prependSamples:page], 15u);
     [reference resetWithSamples:chart.samples];
-    for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
+    for (JHFinancialLine line = 0; line < JHFinancialLineEMA3; line++) {
         NSData *actual = [FinancialIndicators(chart) seriesForLine:line].values;
         XCTAssertNotNil(actual);
         XCTAssertEqualObjects(actual, [FinancialIndicators(reference) seriesForLine:line].values);
+    }
+}
+
+/// 线性行情可核对自定义周期的首个有效索引、递推值和布林带宽度。
+- (void)testFinancialCustomParametersAndIndependentCaches {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 360)];
+    [chart resetWithSamples:FinancialSamples(64)];
+    chart.indicators = AllFinancialIndicators;
+    JHFinancialIndicatorValues *values = FinancialIndicators(chart);
+    JHFinancialIndicatorSeries *atr = [values seriesForLine:JHFinancialLineATR];
+    JHFinancialIndicatorSeries *oldMACD = [values seriesForLine:JHFinancialLineMACD];
+    XCTAssertTrue([chart setMACDFastPeriod:3 slowPeriod:5 signalPeriod:2]);
+    XCTAssertFalse([chart setMACDFastPeriod:5 slowPeriod:3 signalPeriod:2]);
+    XCTAssertTrue(isnan(FinancialIndicatorValue(chart, JHFinancialLineMACD, 3)));
+    XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineMACD, 4), 1, 0.000001);
+    XCTAssertTrue(isnan(FinancialIndicatorValue(chart, JHFinancialLineSignal, 4)));
+    XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineSignal, 5), 1, 0.000001);
+    XCTAssertTrue([values seriesForLine:JHFinancialLineMACD] != oldMACD);
+
+    chart.rsiPeriod = 3;
+    chart.rsiPeriod = 0;
+    XCTAssertEqual(chart.rsiPeriod, 3u);
+    XCTAssertTrue(isnan(FinancialIndicatorValue(chart, JHFinancialLineRSI, 2)));
+    XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineRSI, 3), 100, 0.000001);
+    chart.emaPeriods = @[@2, @4, @6, @6, @8, @10, @12, @14, @0, @1.5];
+    XCTAssertEqualObjects(chart.emaPeriods, (@[@2, @4, @6, @8, @10, @12]));
+    XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineEMA3, 5), 14.5, 0.000001);
+    XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineEMA6, 11), 17.5, 0.000001);
+    chart.emaPeriods = @[@3];
+    XCTAssertNil([FinancialIndicators(chart) seriesForLine:JHFinancialLineEMA50]);
+    XCTAssertNil([FinancialIndicators(chart) seriesForLine:JHFinancialLineEMA6]);
+
+    XCTAssertTrue([chart setBollingerPeriod:4 deviationMultiplier:2.5]);
+    XCTAssertFalse([chart setBollingerPeriod:513 deviationMultiplier:2]);
+    XCTAssertFalse([chart setBollingerPeriod:4 deviationMultiplier:NAN]);
+    XCTAssertTrue(isnan(FinancialIndicatorValue(chart, JHFinancialLineBollingerUpper, 2)));
+    XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineBollingerUpper, 3), 13.5 + 2.5 * sqrt(1.25), 0.000001);
+    XCTAssertTrue([FinancialIndicators(chart) seriesForLine:JHFinancialLineATR] == atr);
+    XCTAssertTrue(FinancialIndicators(chart) == values);
+}
+
+/// 长周期布林带按独立的逐窗总体标准差核对，覆盖重新归一化和跨出极端值。
+- (void)testFinancialRollingBollingerMatchesReference {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 240)];
+    NSUInteger period = 311;
+    XCTAssertTrue([chart setBollingerPeriod:period deviationMultiplier:3.5]);
+    chart.indicators = JHFinancialIndicatorBollingerBands;
+    NSMutableArray<JHFinancialSample *> *samples = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1400; i++) {
+        double close = i == 450 ? 1e200 : 1200 + ((i * 6247) % 999) / 10.0;
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:i];
+        [samples addObject:[[JHFinancialSample alloc] initWithDate:date open:close high:close low:close close:close volume:0]];
+    }
+    [chart resetWithSamples:samples];
+    for (NSUInteger end = period - 1; end < samples.count; end += 17) {
+        NSUInteger start = end + 1 - period;
+        double scale = start <= 450 && end >= 450 ? 1e200 : 1300;
+        double mean = 0, variance = 0;
+        for (NSUInteger i = start; i <= end; i++) mean += (samples[i].close / scale) / period;
+        for (NSUInteger i = start; i <= end; i++) {
+            double delta = samples[i].close / scale - mean;
+            variance += delta * delta / period;
+        }
+        double expected = mean + 3.5 * sqrt(variance);
+        XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineBollingerUpper, end) / scale, expected, 1e-11);
+    }
+    XCTAssertTrue([chart setBollingerPeriod:3 deviationMultiplier:2]);
+    [samples removeAllObjects];
+    for (NSUInteger i = 0; i < 3; i++) {
+        double close = i < 2 ? 0 : 1e-180;
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:i];
+        [samples addObject:[[JHFinancialSample alloc] initWithDate:date open:close high:close low:close close:close volume:0]];
+    }
+    [chart resetWithSamples:samples];
+    XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineBollingerUpper, 2) / 1e-180,
+                               (1 + 2 * sqrt(2)) / 3, 1e-12);
+}
+
+/// 副图拖动和折叠仅修改布局，保留可见窗口、选中和连续指标缓存。
+- (void)testFinancialStudyPanelResizeAndCollapseKeepData {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 480)];
+    chart.textFrames = [NSMutableDictionary dictionary];
+    chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI;
+    [chart resetWithSamples:FinancialSamples(100)];
+    [chart selectSampleAtIndex:95];
+    JHFinancialIndicatorSeries *series = [FinancialIndicators(chart) seriesForLine:JHFinancialLineRSI];
+    NSRange range = chart.visibleRange;
+    DrawFinancialLayers(chart);
+    NSValue *label = chart.textFrames[@"RSI14 100"];
+    XCTAssertNotNil(label);
+    CGRect frame = label.CGRectValue;
+    CGRect plot = [chart plotRect];
+    JHFinancialTestPan *pan = [JHFinancialTestPan new];
+    pan.focalPoint = CGPointMake(CGRectGetMaxX(plot) - 12,
+        CGRectGetMaxY(frame) + 1);
+    XCTAssertEqual([chart panelHandleAtPoint:pan.focalPoint], 1u);
+    pan.velocity = CGPointMake(0, -100);
+    pan.reportedState = UIGestureRecognizerStateBegan;
+    [chart handlePan:pan];
+    pan.reportedState = UIGestureRecognizerStateChanged;
+    pan.translation = CGPointMake(0, -20);
+    [chart handlePan:pan];
+    pan.reportedState = UIGestureRecognizerStateEnded;
+    [chart handlePan:pan];
+    DrawFinancialLayers(chart);
+    XCTAssertTrue(CGRectGetMinY(chart.textFrames[@"RSI14 100"].CGRectValue) < CGRectGetMinY(frame) - 10);
+
+    [chart.textFrames removeAllObjects];
+    XCTAssertFalse([chart setPanelHeight:40 forIndicator:JHFinancialIndicatorEMA]);
+    XCTAssertTrue([chart setPanelHeight:0 forIndicator:JHFinancialIndicatorRSI]);
+    DrawFinancialLayers(chart);
+    XCTAssertNil(chart.textFrames[@"RSI14 100"]);
+    XCTAssertTrue([FinancialIndicators(chart) seriesForLine:JHFinancialLineRSI] == series);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, range));
+    XCTAssertEqual(chart.selectedSampleIndex, 95u);
+    [chart resetIndicatorPanelHeights];
+    DrawFinancialLayers(chart);
+    XCTAssertTrue(CGRectEqualToRect(chart.textFrames[@"RSI14 100"].CGRectValue, frame));
+}
+
+/// 多次修改后台参数并同时推送实时行情，与最新参数全量重算的结果一致。
+- (void)testFinancialBackgroundParameterUpdateReusesUnaffectedSeries {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(4202);
+    chart.indicators = AllFinancialIndicators;
+    XCTestExpectation *initial = [self expectationWithDescription:@"Initial indicators"];
+    chart.didApplyIndicators = ^{ [initial fulfill]; };
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(0, 4200)]];
+    [self waitForExpectationsWithTimeout:3 handler:nil];
+    JHFinancialIndicatorSeries *obv = [FinancialIndicators(chart) seriesForLine:JHFinancialLineOBV];
+    JHFinancialIndicatorSeries *oldRSI = [FinancialIndicators(chart) seriesForLine:JHFinancialLineRSI];
+    XCTAssertNotNil(obv);
+    XCTestExpectation *ready = [self expectationWithDescription:@"Updated indicators"];
+    chart.didApplyIndicators = ^{ [ready fulfill]; };
+    chart.rsiPeriod = 8;
+    chart.rsiPeriod = 28;
+    chart.emaPeriods = @[@2, @4, @6];
+    XCTAssertTrue([chart setBollingerPeriod:60 deviationMultiplier:1.8]);
+    XCTAssertTrue([FinancialIndicators(chart) seriesForLine:JHFinancialLineRSI] == oldRSI);
+    JHFinancialSample *revision = [[JHFinancialSample alloc] initWithDate:samples[4199].date
+        open:4160 high:4220 low:4110 close:4190 volume:77];
+    XCTAssertTrue([chart upsertSample:revision]);
+    XCTAssertTrue([chart upsertSample:samples[4200]]);
+    [self waitForExpectationsWithTimeout:3 handler:nil];
+    XCTAssertTrue([chart upsertSample:samples[4201]]);
+    JHFinancialIndicatorValues *current = FinancialIndicators(chart);
+    XCTAssertEqual(current.parameters.rsi, 28u);
+    XCTAssertTrue([current seriesForLine:JHFinancialLineOBV] == obv);
+    XCTAssertTrue([current seriesForLine:JHFinancialLineRSI] != oldRSI);
+
+    JHFinancialIndicatorValues *reference = [[JHFinancialIndicatorValues alloc] initWithIndicators:chart.indicators
+        timeZone:chart.vwapTimeZone parameters:current.parameters];
+    [reference rebuildWithSamples:chart.samples];
+    for (JHFinancialLine line = 0; line <= JHFinancialLineEMA3; line++) {
+        XCTAssertEqualObjects([current seriesForLine:line].values, [reference seriesForLine:line].values);
     }
 }
 
@@ -2357,6 +2541,229 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart gestureRecognizerShouldBegin:parent.panGestureRecognizer]);
 }
 
+/// 更新标注不重画底图，前插历史后标记仍留在原时间和同一坐标上。
+- (void)testFinancialAnnotationsFollowTimeWithoutRedrawingPrice {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    chart.showsVolume = NO;
+    chart.drawnText = [NSMutableArray array];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(100);
+    [chart resetWithSamples:[samples subarrayWithRange:NSMakeRange(20, 80)]];
+    chart.visibleRange = NSMakeRange(20, 20);
+    chart.priceScaleMode = JHFinancialPriceScaleModeLogarithmic;
+    chart.rightMargin = 34;
+    DrawFinancialLayers(chart);
+    NSUInteger draws = chart.priceDraws;
+    JHFinancialSample *entry = samples[45];
+    JHFinancialMarker *event = [[JHFinancialMarker alloc] initWithCandleDate:entry.date price:entry.close
+        style:JHFinancialMarkerStyleEvent title:@"Event" color:UIColor.blueColor];
+    JHFinancialPriceLine *line = [[JHFinancialPriceLine alloc] initWithPrice:entry.close title:@"Target" color:UIColor.redColor];
+    chart.markers = @[event];
+    chart.priceLines = @[line];
+    DrawFinancialLayers(chart);
+    XCTAssertEqual(chart.priceDraws, draws);
+    XCTAssertEqual(chart.markerDraws, 1u);
+    XCTAssertTrue([chart.drawnText containsObject:@"Event"]);
+    XCTAssertTrue([chart.drawnText containsObject:@"Target  57"]);
+    CGRect plot = [chart plotRect];
+    CGPoint position = chart.lastMarkerPoint;
+    CGFloat expected = CGRectGetMinX(plot) + (plot.size.width - chart.rightMargin) * 5.5 / 20;
+    XCTAssertEqualWithAccuracy(position.x, expected, 0.001);
+    XCTAssertEqualWithAccuracy(position.y, [chart priceY:entry.close plot:plot], 0.001);
+
+    XCTAssertEqual([chart prependSamples:[samples subarrayWithRange:NSMakeRange(0, 20)]], 20u);
+    DrawFinancialLayers(chart);
+    XCTAssertEqualWithAccuracy(chart.lastMarkerPoint.x, position.x, 0.001);
+    XCTAssertEqualWithAccuracy(chart.lastMarkerPoint.y, position.y, 0.001);
+    [chart setPriceRangeFrom:80 to:110];
+    [chart.drawnText removeAllObjects];
+    chart.markerDraws = 0;
+    DrawFinancialLayers(chart);
+    XCTAssertEqual(chart.markerDraws, 0u);
+    XCTAssertFalse([chart.drawnText containsObject:@"Target  57"]);
+    chart.markers = @[];
+    chart.priceLines = @[];
+    XCTAssertNil([chart valueForKey:@"annotationView"]);
+}
+
+/// 密集行情每种样式按绘制分组采样，标注数量与屏幕宽度相关。
+- (void)testFinancialDenseMarkersDrawOnePerStyleAndBucket {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    NSArray<JHFinancialSample *> *samples = FinancialSamples(10000);
+    NSMutableArray<JHFinancialMarker *> *markers = [NSMutableArray array];
+    for (JHFinancialSample *sample in samples.reverseObjectEnumerator) {
+        [markers addObject:[[JHFinancialMarker alloc] initWithCandleDate:sample.date price:sample.close
+            style:JHFinancialMarkerStyleBuy title:nil color:UIColor.greenColor]];
+    }
+    [chart resetWithSamples:samples];
+    chart.visibleRange = NSMakeRange(0, 0);
+    chart.markers = markers;
+    DrawFinancialLayers(chart);
+    CGFloat width = [chart plotRect].size.width;
+    XCTAssertTrue(chart.markerDraws > 100 && chart.markerDraws <= ceil(width / 1.2) + 1);
+    XCTAssertNil([[JHFinancialMarker alloc] initWithCandleDate:samples[0].date price:NAN
+        style:JHFinancialMarkerStyleBuy title:nil color:UIColor.greenColor]);
+}
+
+/// 空位、精确端点、时间间隔和未提交的新数据都按已显示窗口处理。
+- (void)testFinancialDateNavigationUsesCommittedSamples {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    NSArray<JHFinancialSample *> *series = FinancialSamples(120);
+    NSMutableArray *sparse = [series mutableCopy];
+    sparse[19] = NSNull.null;
+    sparse[20] = NSNull.null;
+    sparse[119] = NSNull.null;
+    [chart resetWithSamples:sparse];
+    chart.visibleRange = NSMakeRange(80, 20);
+    XCTAssertTrue([chart scrollToDate:series[19].date]);
+    XCTAssertEqual(chart.selectedSampleIndex, 21u);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(11, 20)));
+
+    XCTAssertTrue([chart showDateRangeFrom:series[18].date through:series[23].date]);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(18, 6)));
+    XCTAssertFalse([chart showDateRangeFrom:series[19].date through:series[20].date]);
+    XCTAssertFalse([chart showDateRangeFrom:series[23].date through:series[18].date]);
+    XCTAssertFalse([chart scrollToDate:[NSDate dateWithTimeIntervalSinceReferenceDate:NAN]]);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(18, 6)));
+
+    chart.samples = [series subarrayWithRange:NSMakeRange(0, 2)];
+    XCTAssertTrue([chart scrollToDate:series.lastObject.date]);
+    XCTAssertEqual(chart.selectedSampleIndex, 118u);
+    XCTAssertEqual(chart.visibleRange.length, 6u);
+    [chart clear];
+    XCTAssertFalse([chart scrollToDate:series.firstObject.date]);
+}
+
+/// 对数轴等距表示相同价格倍数，非正价格可回退到线性，百分比轴只改变读数。
+- (void)testFinancialLogarithmicAndPercentageScales {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 400, 320)];
+    chart.axisLabels = [NSMutableArray array];
+    chart.showsVolume = NO;
+    NSArray<JHFinancialSample *> *prices = @[
+        [[JHFinancialSample alloc] initWithDate:[NSDate dateWithTimeIntervalSince1970:1] open:1 high:1 low:1 close:1 volume:1],
+        [[JHFinancialSample alloc] initWithDate:[NSDate dateWithTimeIntervalSince1970:2] open:10 high:10 low:10 close:10 volume:1],
+        [[JHFinancialSample alloc] initWithDate:[NSDate dateWithTimeIntervalSince1970:3] open:100 high:100 low:100 close:100 volume:1]
+    ];
+    [chart resetWithSamples:prices];
+    CGRect plot = [chart plotRect];
+    chart.priceScaleMode = JHFinancialPriceScaleModeLogarithmic;
+    DrawChart(chart);
+    XCTAssertEqualWithAccuracy([chart priceY:10 plot:plot], CGRectGetMidY(plot), 0.001);
+    XCTAssertEqualWithAccuracy([chart priceY:1 plot:plot], CGRectGetMaxY(plot), 0.001);
+    XCTAssertEqualWithAccuracy([chart priceY:100 plot:plot], CGRectGetMinY(plot), 0.001);
+
+    [chart.axisLabels removeAllObjects];
+    chart.priceScaleMode = JHFinancialPriceScaleModePercentage;
+    DrawChart(chart);
+    XCTAssertEqualObjects(chart.axisLabels.firstObject, @"+0.00%");
+    XCTAssertEqualObjects(chart.axisLabels.lastObject, @"+9900.00%");
+    chart.visibleRange = NSMakeRange(1, 2);
+    [chart.axisLabels removeAllObjects];
+    DrawChart(chart);
+    XCTAssertEqualObjects(chart.axisLabels.lastObject, @"+900.00%");
+
+    JHFinancialSample *negative = [[JHFinancialSample alloc] initWithDate:prices.lastObject.date
+        open:-10 high:100 low:-10 close:10 volume:2];
+    chart.priceScaleMode = JHFinancialPriceScaleModeLogarithmic;
+    [chart resetWithSamples:@[negative]];
+    DrawChart(chart);
+    XCTAssertEqualWithAccuracy([chart priceY:45 plot:plot], CGRectGetMidY(plot), 0.001);
+
+    JHFinancialSample *small = [[JHFinancialSample alloc] initWithDate:prices.lastObject.date
+        open:1e-12 high:1e-12 low:1e-12 close:1e-12 volume:2];
+    [chart resetWithSamples:@[small]];
+    DrawChart(chart);
+    XCTAssertTrue([[chart valueForKey:@"logarithmicPriceAxis"] boolValue]);
+    XCTAssertTrue(isfinite([chart priceY:1e-12 plot:plot]));
+}
+
+/// 主图固定范围时，超界蜡烛不出现在图上，成交量仍按自身数值域绘制。
+- (void)testFinancialManualPriceRangeClipsOnlyPriceAndRestoresAuto {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 360, 260)];
+    chart.risingColor = UIColor.blueColor;
+    chart.visibleRange = NSMakeRange(0, 1);
+    chart.samples = FinancialSamples(4);
+    [chart showAnimation];
+    CGRect plot = [chart plotRect];
+    CGPoint priceCenter = CGPointMake(CGRectGetMidX(plot), CGRectGetMinY(plot) + plot.size.height * 0.38);
+    CGPoint volumeCenter = CGPointMake(CGRectGetMidX(plot), CGRectGetMaxY(plot) - 5);
+    DrawFinancialLayers(chart);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, priceCenter));
+    XCTAssertTrue(PixelInChartLayer(chart.layer, volumeCenter).blue > PixelInChartLayer(chart.layer, volumeCenter).red);
+    XCTAssertFalse([chart setPriceRangeFrom:10 to:10]);
+    XCTAssertFalse([chart setPriceRangeFrom:0 to:INFINITY]);
+    XCTAssertTrue([chart setPriceRangeFrom:20 to:30]);
+    DrawFinancialLayers(chart);
+    ChartPixel cleared = PixelInChartLayer(chart.layer, priceCenter);
+    XCTAssertTrue(cleared.red > 240 && cleared.blue > 240);
+    ChartPixel volume = PixelInChartLayer(chart.layer, volumeCenter);
+    XCTAssertTrue(volume.blue > volume.red);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(0, 1)));
+    [chart handleResetAxisTap:nil];
+    DrawFinancialLayers(chart);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, priceCenter));
+}
+
+/// 上拖价格轴收窄主图价格范围，十字光标和水平窗口仍然指向原来的样本。
+- (void)testFinancialAxisDragPreservesViewportAndSelection {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    chart.showsVolume = NO;
+    [chart resetWithSamples:FinancialSamples(120)];
+    [chart selectSampleAtIndex:100];
+    DrawChart(chart);
+    CGRect plot = [chart plotRect];
+    double low = [[chart valueForKey:@"priceMinimum"] doubleValue];
+    double high = [[chart valueForKey:@"priceMaximum"] doubleValue];
+    NSRange visible = chart.visibleRange;
+    JHFinancialTestPan *pan = [JHFinancialTestPan new];
+    pan.focalPoint = CGPointMake(CGRectGetMinX(plot) - 12, CGRectGetMidY(plot));
+    pan.velocity = CGPointMake(0, -200);
+    pan.reportedState = UIGestureRecognizerStateBegan;
+    [chart handlePan:pan];
+    pan.reportedState = UIGestureRecognizerStateChanged;
+    pan.translation = CGPointMake(0, -plot.size.height / 2);
+    [chart handlePan:pan];
+    pan.reportedState = UIGestureRecognizerStateEnded;
+    [chart handlePan:pan];
+    double minimum = [[chart valueForKey:@"priceMinimum"] doubleValue];
+    double maximum = [[chart valueForKey:@"priceMaximum"] doubleValue];
+    XCTAssertEqualWithAccuracy(maximum - minimum, (high - low) / exp(1), 0.001);
+    XCTAssertEqualWithAccuracy(minimum + maximum, low + high, 0.001);
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, visible));
+    XCTAssertEqual(chart.selectedSampleIndex, 100u);
+
+    [chart resetWithSamples:FinancialSamples(60)];
+    DrawChart(chart);
+    XCTAssertFalse([[chart valueForKey:@"fixedPriceRange"] boolValue]);
+}
+
+/// 各面板、轻点位置和捏合焦点共用扣除右侧留白的时间轴。
+- (void)testFinancialRightMarginSharesSelectionAndPinchCoordinates {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    [chart resetWithSamples:FinancialSamples(100)];
+    chart.visibleRange = NSMakeRange(20, 20);
+    chart.rightMargin = 48;
+    CGRect plot = [chart plotRect];
+    CGFloat width = plot.size.width - chart.rightMargin;
+    CGFloat x = CGRectGetMinX(plot) + width * 0.475;
+    [chart selectSampleAtPoint:CGPointMake(x, CGRectGetMidY(plot))];
+    XCTAssertEqual(chart.selectedSampleIndex, 29u);
+    DrawFinancialLayers(chart);
+    XCTAssertEqualWithAccuracy(chart.crosshairTop.x, x, 0.001);
+    [chart selectSampleAtPoint:CGPointMake(CGRectGetMaxX(plot) - 10, CGRectGetMidY(plot))];
+    XCTAssertEqual(chart.selectedSampleIndex, NSNotFound);
+
+    JHFinancialTestPinch *pinch = [JHFinancialTestPinch new];
+    pinch.focalPoint = CGPointMake(CGRectGetMinX(plot) + width * 0.5, CGRectGetMidY(plot));
+    pinch.reportedState = UIGestureRecognizerStateBegan;
+    [chart handlePinch:pinch];
+    pinch.reportedState = UIGestureRecognizerStateChanged;
+    pinch.scale = 2;
+    [chart handlePinch:pinch];
+    XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(25, 10)));
+    chart.rightMargin = NAN;
+    XCTAssertEqual(chart.rightMargin, 0);
+}
+
 /// 固定窗口离开最新端时只需重绘一次，后续窗口外的更新无需重绘。
 - (void)testFinancialFixedWindowHidesLatestPriceAfterAppend {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
@@ -2486,7 +2893,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     JHFinancialIndicatorValues *reference = [[JHFinancialIndicatorValues alloc] initWithIndicators:chart.indicators
                                                                                            timeZone:chart.vwapTimeZone];
     [reference rebuildWithSamples:chart.samples];
-    for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
+    for (JHFinancialLine line = 0; line < JHFinancialLineEMA3; line++) {
         NSData *actual = [FinancialIndicators(chart) seriesForLine:line].values;
         XCTAssertNotNil(actual);
         XCTAssertEqualObjects(actual, [reference seriesForLine:line].values);
@@ -2535,7 +2942,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     JHFinancialIndicatorValues *expected = [[JHFinancialIndicatorValues alloc] initWithIndicators:AllFinancialIndicators
                                                                                           timeZone:chart.vwapTimeZone];
     [expected rebuildWithSamples:chart.samples];
-    for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
+    for (JHFinancialLine line = 0; line < JHFinancialLineEMA3; line++) {
         XCTAssertEqualObjects([FinancialIndicators(chart) seriesForLine:line].values, [expected seriesForLine:line].values);
     }
     chart.indicators = JHFinancialIndicatorNone;

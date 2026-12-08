@@ -159,7 +159,7 @@ pod 'JHChart', :path => '../JHChart'
 
 ### Development version
 
-All examples below work with version 2.1.0. To track development on `master`, select **Branch** in Xcode or use this CocoaPods declaration.
+The [K-line price scale and date navigation](#price-scale-and-date-navigation), [indicator controls](#indicator-parameters-and-panel-layout) and [annotations](#price-lines-and-markers) examples use the development version. The other examples work with 2.1.0. To track development on `master`, select **Branch** in Xcode or use this CocoaPods declaration.
 
 ```ruby
 pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :branch => 'master'
@@ -429,6 +429,27 @@ Use `resetWithSamples:` when the interval or symbol changes. It returns to the l
 
 [JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
 
+##### Price scale and date navigation
+
+This example uses the [development version](#development-version). Drag up or down on the price labels at the left of the main plot to zoom the price axis. Double-tap the same area to restore automatic scaling. The demo exposes the same controls through **价格轴** and **定位时间**.
+
+```objc
+chart.priceScaleMode = JHFinancialPriceScaleModeLogarithmic;
+chart.rightMargin = 24;
+
+// Jump to a candle in the loaded history without changing the zoom level.
+[chart scrollToDate:targetDate];
+
+// Show the loaded candles whose open times are inside this date range.
+[chart showDateRangeFrom:startDate through:endDate];
+
+// Use a fixed price range, then restore automatic scaling when needed.
+[chart setPriceRangeFrom:100 to:160];
+[chart resetPriceRange];
+```
+
+Use `JHFinancialPriceScaleModePercentage` to display change from the first visible close on the price axis. The OHLC readout still shows actual prices. Date navigation uses the loaded data, and `scrollToLatest` resumes following new candles.
+
 ##### Indicator panels and scrubbing
 
 <img src="docs/previews/kline-indicators.png" width="390" alt="Candlestick, volume, MACD and RSI panels with a shared crosshair and price and date labels">
@@ -473,6 +494,41 @@ chart.vwapTimeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
 The Demo’s indicator menu includes MACD and RSI alongside these additions. Replacing an open candle updates its indicator values without replaying historical candles. When switching indicators or loading a long history, candles remain available while the chart recalculates the indicators in the background. The indicator lines appear when recalculation completes. At dense zoom levels the renderer reuses candle and indicator groups as the viewport moves, and the crosshair can still read individual samples.
 
 [JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
+
+##### Indicator parameters and panel layout
+
+This example uses the [development version](#development-version). Keep the selected indicators and the current time range while editing their settings. Drag the short handle at the upper right of a study panel to resize it. Double-tap the handle to collapse the panel. In the demo, use **指标设置** to edit parameters or restore panel heights.
+
+```objc
+chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI |
+                   JHFinancialIndicatorEMA | JHFinancialIndicatorBollingerBands;
+[chart setMACDFastPeriod:8 slowPeriod:21 signalPeriod:5];
+chart.rsiPeriod = 9;
+chart.emaPeriods = @[@7, @21, @55, @120];
+[chart setBollingerPeriod:30 deviationMultiplier:2.5];
+[chart setPanelHeight:70 forIndicator:JHFinancialIndicatorMACD];
+[chart setPanelHeight:0 forIndicator:JHFinancialIndicatorRSI];
+```
+
+For long histories, the affected indicators rebuild in the background while the existing output continues to receive live updates. The new series replaces the old one when ready. Use `resetIndicatorPanelHeights` to restore the default layout.
+
+##### Price lines and markers
+
+This example uses the [development version](#development-version). Add a labeled horizontal price line or place a buy, sell or event marker at a candle's opening time and a raw price. In the demo, choose **价格轴 → 显示样例标注**.
+
+```objc
+JHFinancialSample *candle = chart.samples.lastObject;
+if (candle) {
+    JHFinancialPriceLine *line = [[JHFinancialPriceLine alloc] initWithPrice:candle.close
+        title:@"Reference" color:UIColor.darkGrayColor];
+    JHFinancialMarker *marker = [[JHFinancialMarker alloc] initWithCandleDate:candle.date
+        price:candle.close style:JHFinancialMarkerStyleBuy title:@"Buy" color:UIColor.blueColor];
+    chart.priceLines = @[line];
+    chart.markers = @[marker];
+}
+```
+
+Annotations use a separate drawing layer. Marker timestamps stay attached to the same candles when an earlier page is inserted. Dense windows draw at most one marker of each style per candle group. Set either array to `@[]` to remove its annotations.
 
 ##### K-line examples
 

@@ -26,8 +26,25 @@ typedef NS_ENUM(NSUInteger, JHFinancialLine) {
     JHFinancialLineK, JHFinancialLineD, JHFinancialLineJ, JHFinancialLineVWAP,
     JHFinancialLineATR, JHFinancialLineOBV, JHFinancialLinePlusDI, JHFinancialLineMinusDI,
     JHFinancialLineADX, JHFinancialLineTrendUp, JHFinancialLineTrendDown,
+    JHFinancialLineEMA3, JHFinancialLineEMA4, JHFinancialLineEMA5, JHFinancialLineEMA6,
     JHFinancialLineCount
 };
+
+enum { JHFinancialEMALimit = 6, JHFinancialBollingerLimit = 512 };
+
+/// 沿用前两个 EMA 输出槽位，追加更多可配置周期。
+static inline JHFinancialLine JHFinancialEMALine(NSUInteger index) {
+    return index < 2 ? JHFinancialLineEMA20 + index : JHFinancialLineEMA3 + index - 2;
+}
+
+typedef struct {
+    NSUInteger macdFast, macdSlow, macdSignal, rsi;
+    NSUInteger emaCount, ema[JHFinancialEMALimit];
+    NSUInteger bollinger;
+    double bollingerMultiplier;
+} JHFinancialIndicatorParameters;
+
+FOUNDATION_EXPORT const JHFinancialIndicatorParameters JHFinancialDefaultIndicatorParameters;
 
 typedef struct {
     double low, high;
@@ -48,7 +65,12 @@ typedef struct {
 
 @interface JHFinancialIndicatorValues : NSObject
 
+@property (nonatomic, readonly) JHFinancialIndicatorParameters parameters;
 - (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone;
+- (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone
+                        parameters:(JHFinancialIndicatorParameters)parameters;
+/// 原位替换已重算的可配置指标。其他序列及其密集绘制缓存继续复用。
+- (void)applyRebuiltParametersFrom:(JHFinancialIndicatorValues *)values;
 - (nullable JHFinancialIndicatorSeries *)seriesForLine:(JHFinancialLine)line;
 - (double)valueForLine:(JHFinancialLine)line atIndex:(NSUInteger)index;
 - (void)rebuildWithSamples:(nullable NSArray *)samples;

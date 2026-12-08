@@ -300,7 +300,7 @@ Factories return `nil` for invalid bounds or when no usable observations are ava
 
 Displays candlesticks or OHLC bars with panning, pinch zoom, volume, and a shared crosshair. Tap to select a candle. Long-press and slide to inspect adjacent candles. Default insets are `(24, 46, 22, 12)`. Use the view and update methods on the main thread.
 
-Live updates, history pagination, moving averages and indicators require the [development version](../README.md#development-version).
+Live updates, history pagination, moving averages and indicators are available in 2.1.0. The price scale, date navigation, custom indicator parameters, panel controls and annotations below use the [development version](../README.md#development-version).
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -310,15 +310,23 @@ Live updates, history pagination, moving averages and indicators require the [de
 | `showsLatestPrice` | `BOOL` | `NO` | Shows a close-price guide and badge when the newest candle is visible. |
 | `showsCrosshairLabels` | `BOOL` | `NO` | Adds price and time badges and shows change from open to close and the high–low range as percentages of the open. |
 | `priceDecimalPlaces` | `NSInteger` | `-1` | Automatic significant-digit formatting at `-1`, or fixed precision from 0 to 18 decimals. |
-| `gesturesEnabled` | `BOOL` | `YES` | Enables built-in pan, pinch, tap and long-press. Programmatic viewport and selection APIs remain available when disabled. |
+| `priceScaleMode` | `JHFinancialPriceScaleMode` | `JHFinancialPriceScaleModeLinear` | Linear, logarithmic, or percentage. Logarithmic mode falls back to linear when the price domain contains a nonpositive value. Percentage labels use the first visible valid close as the baseline. A zero baseline uses raw prices. |
+| `rightMargin` | `CGFloat` | `0` | Blank space at the right of the plot in points, capped at half the plot width. Changes preserve the visible candle indexes. |
+| `gesturesEnabled` | `BOOL` | `YES` | Enables built-in pan, pinch, tap and long-press. Drag vertically over the left price labels to zoom the price axis and double-tap them to restore automatic scaling. Programmatic viewport and selection APIs remain available when disabled. |
 | `risingColor` | `UIColor *` | Green | Candle and volume color when close exceeds open. |
 | `fallingColor` | `UIColor *` | Red | Candle and volume color when close is below open. |
 | `flatColor` | `UIColor *` | Dark gray | Candle and volume color when open and close match. |
 | `dateFormatter` | `NSDateFormatter *` | Localized short date | Formats axis dates and the crosshair time badge. Set its time zone and format for intraday data. |
+| `priceLines` | `NSArray<JHFinancialPriceLine *> *` | `@[]` | Horizontal annotations drawn at a raw price. Each line shows its numeric price and optional title. |
+| `markers` | `NSArray<JHFinancialMarker *> *` | `@[]` | Buy, sell, or event markers keyed by candle opening time and raw price. Marks outside the visible chart are skipped. |
 | `delegate` | `id<JHFinancialChartDelegate>`, weak | `nil` | Receives sample selections and supplies older pages. |
 | `priceMovingAveragePeriods` | `NSArray<NSNumber *> *` | `@[]` | Simple moving averages of close prices, with positive integer periods in candles. Duplicate and invalid periods are skipped. A line starts once its full window is available. |
 | `volumeMovingAveragePeriods` | `NSArray<NSNumber *> *` | `@[]` | Same period rules as price averages, applied to candle volumes in the volume panel. |
 | `indicators` | `JHFinancialIndicators` bitmask | `JHFinancialIndicatorNone` | Combine indicator flags with the bitwise OR operator. With long histories, recalculation runs in the background and indicator lines appear when it completes. |
+| `macdFastPeriod`, `macdSlowPeriod`, `macdSignalPeriod` | `NSUInteger`, read-only | `12`, `26`, `9` | Requested periods in candles. Set them together with `setMACDFastPeriod:slowPeriod:signalPeriod:`. |
+| `rsiPeriod` | `NSUInteger` | `14` | Number of candles in the Wilder smoothing window. A zero assignment is ignored. |
+| `emaPeriods` | `NSArray<NSNumber *> *` | `@[@20, @50]` | Up to six distinct positive integer periods. EMA colors and legends follow the input order. An empty array suppresses the EMA overlays. |
+| `bollingerPeriod`, `bollingerDeviationMultiplier` | `NSUInteger`, `double`, read-only | `20`, `2` | Requested window and standard deviation multiplier. Set them together with `setBollingerPeriod:deviationMultiplier:`. |
 | `vwapTimeZone` | `NSTimeZone *` | UTC | Sets the calendar-day boundary for VWAP. The VWAP starts from the first loaded candle of each day. |
 | `hasMoreHistory` | `BOOL` | `YES` | Allows history requests at the oldest loaded candle. Set `NO` when the source is exhausted. |
 | `visibleRange` | `NSRange` | Follows the latest 60 candles | On write, `location = NSNotFound` follows the latest data, and `length = 0` displays all data. The getter returns the resolved, clamped visible range. Gestures update that range too. |
@@ -328,12 +336,12 @@ Use `initWithDate:open:high:low:close:volume:` to create a `JHFinancialSample`. 
 
 | Indicator flag | Placement | Calculation |
 | --- | --- | --- |
-| `JHFinancialIndicatorEMA` | Price overlay | EMA 20 and 50 on close, seeded by the corresponding SMA. |
-| `JHFinancialIndicatorBollingerBands` | Price overlay | 20-period mean and ±2 population standard deviations. |
+| `JHFinancialIndicatorEMA` | Price overlay | One EMA on close per configured period, seeded by the corresponding SMA. Defaults to 20 and 50. |
+| `JHFinancialIndicatorBollingerBands` | Price overlay | Moving mean and configurable population standard deviation bands. Defaults to a 20-candle window and ±2 standard deviations. |
 | `JHFinancialIndicatorVWAP` | Price overlay | Per-day average of `(high + low + close) / 3` weighted by candle volume. |
 | `JHFinancialIndicatorSupertrend` | Price overlay | Wilder ATR(10) with multiplier 3. |
-| `JHFinancialIndicatorMACD` | Indicator panel | EMA(12) − EMA(26), 9-period signal, and their difference as a histogram. |
-| `JHFinancialIndicatorRSI` | Indicator panel | Wilder RSI(14) on a 0–100 scale. |
+| `JHFinancialIndicatorMACD` | Indicator panel | Fast EMA minus slow EMA, its signal EMA, and their difference as a histogram. Defaults to 12, 26 and 9. |
+| `JHFinancialIndicatorRSI` | Indicator panel | Wilder RSI on a 0–100 scale, with a default period of 14. |
 | `JHFinancialIndicatorKDJ` | Indicator panel | Nine-candle high/low window and three-period smoothing, with K and D seeded at 50. |
 | `JHFinancialIndicatorATR` | Indicator panel | 14-period Wilder average true range. |
 | `JHFinancialIndicatorOBV` | Indicator panel | Starts at zero in the loaded history and adds or subtracts volume according to the change in close. |
@@ -341,13 +349,23 @@ Use `initWithDate:open:high:low:close:volume:` to create a `JHFinancialSample`. 
 
 | Method | Effect |
 | --- | --- |
-| `resetWithSamples:` | Commits a new symbol or period, follows its latest 60 candles, clears selection, enables history and invalidates outstanding history callbacks. |
+| `resetWithSamples:` | Commits a new symbol or period, follows its latest 60 candles, clears selection, enables history and invalidates outstanding history callbacks. The development version also restores automatic price scaling. |
 | `upsertSample:` | Replaces the last candle when its open time matches, or appends a newer candle. Returns `NO` for an earlier time or while a replacement snapshot is awaiting commit. An already committed empty chart can receive its first candle. |
 | `prependSamples:` | Inserts a strictly ascending page of older candles and returns the count inserted. An overlapping tail is skipped. The visible candles, selection and configured window size are preserved. For long histories, indicators are temporarily blank while recalculation runs in the background. |
 | `scrollToLatest` | Returns to the latest candles and resumes following updates at the current zoom level. |
+| `scrollToDate:` | Selects the first loaded candle at or after the date, or the last loaded candle for a later date. Keeps the current number of visible candles and positions the selection near the center when possible. Returns `NO` for an invalid date or empty chart. |
+| `showDateRangeFrom:through:` | Shows the loaded candles within an inclusive range of opening times. Returns `NO` for an empty or invalid range. |
+| `setPriceRangeFrom:to:` | Fixes the main price axis to finite, increasing raw price bounds. Volume and study panels retain their own scales. |
+| `resetPriceRange` | Restores automatic price scaling and keeps the chosen price scale mode and visible candles. |
+| `setMACDFastPeriod:slowPeriod:signalPeriod:` | Sets three positive periods. The fast period must be smaller than the slow period. Returns `NO` for invalid settings. |
+| `setBollingerPeriod:deviationMultiplier:` | Sets a period of 2–512 and a finite positive multiplier. Returns `NO` for invalid settings. |
+| `setPanelHeight:forIndicator:` | Sets a preferred panel height in points for one of MACD, RSI, KDJ, ATR, OBV or DMI. Zero collapses the panel while its indicator keeps updating. The layout constrains the actual height. |
+| `resetIndicatorPanelHeights` | Restores default study panel heights and expands collapsed panels. |
 | `selectSampleAtIndex:` | Selects the original candle at a visible index. Pass `NSNotFound` or an index outside the viewport to clear the selection. |
 
 Implement `financialChart:didSelectSample:index:` for selection changes and `financialChart:loadHistoryBeforeDate:completion:` for pagination. The history callback requests an ascending page older than the supplied date. Call its `JHFinancialHistoryCompletion` block as `completion(page, hasMore)` from any thread. Pass `nil` on failure to allow a later retry, or an empty array when history is exhausted. The chart keeps at most one request in flight.
+
+Use `JHFinancialPriceLine` with a finite price, an optional title and a color. Use `JHFinancialMarker` with the matching candle's opening date, a finite price, a style, an optional title and a color. Markers and lines follow the current price projection. A marker with a timestamp absent from the visible candle data stays hidden. Dense layouts keep the first drawable marker of each style in each group and hide marker text.
 
 [Public header](../JHChartDemo/JHChart/JHFinancialChart.h)
 
