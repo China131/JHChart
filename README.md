@@ -299,6 +299,147 @@ Set `chart.delegate` and implement `financialChart:loadHistoryBeforeDate:complet
 
 Use `resetWithSamples:` when the interval or symbol changes. It returns to the latest 60 candles and invalidates pending history callbacks from the chart. Keep the feed subscription tied to the active symbol and interval in the calling app. Moving averages use only full windows in the loaded data. At very wide zoom levels, neighboring candles are drawn together with their high, low and peak per-candle volume preserved. The crosshair still selects an original sample. The Demo uses simulated updates and provides a period selector and a button to return to the latest candle.
 
+##### Indicator panels and scrubbing
+
+<img src="docs/previews/kline-indicators.png" width="390" alt="Candlestick, volume, MACD and RSI panels with a shared crosshair and price and date labels">
+
+```objc
+chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI;
+chart.showsCrosshairLabels = YES;
+chart.priceDecimalPlaces = 2;
+```
+
+MACD (12, 26, 9) uses SMA-seeded exponential averages and a histogram of the MACD line minus the signal line. Wilder RSI (14) uses a fixed 0–100 scale with guides at 30 and 70. Both start once their first full windows are available. The indicator panels share the price chart’s time axis, viewport and crosshair.
+
+Long-press any panel, then slide to read adjacent candles. Release to keep the last selection. Use `showsCrosshairLabels` to add price and time badges, percentage change from open to close, and the high–low range as a percentage of the opening price. Set `priceDecimalPlaces` to `-1` for automatic formatting.
+
+##### Additional trading indicators
+
+<img src="docs/previews/kline-all-indicators.png" width="390" alt="K-line chart with EMA, Bollinger Bands, VWAP and Supertrend overlays and six indicator panels">
+
+Enable indicators individually or in combination. The example below enables every addition.
+
+```objc
+chart.indicators = JHFinancialIndicatorEMA | JHFinancialIndicatorBollingerBands |
+                   JHFinancialIndicatorVWAP | JHFinancialIndicatorSupertrend |
+                   JHFinancialIndicatorKDJ | JHFinancialIndicatorATR |
+                   JHFinancialIndicatorOBV | JHFinancialIndicatorDMI;
+chart.vwapTimeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+```
+
+| Indicator | Placement | Calculation |
+| --- | --- | --- |
+| EMA | Price overlay | 20- and 50-period averages of closing prices, seeded by the corresponding SMA. |
+| BOLL | Price overlay | 20-period mean with a band of ±2 population standard deviations. |
+| VWAP | Price overlay | Base volume weights the candle price `(high + low + close) / 3`. It starts from the first loaded sample of each calendar day in `vwapTimeZone`, which defaults to UTC. |
+| Supertrend | Price overlay | Wilder ATR(10) × 3, with different colors and a line break at a direction change. |
+| KDJ | Indicator panel | Nine-candle high/low window, three-period smoothing, K and D seeded at 50. J can exceed 0–100. |
+| ATR | Indicator panel | 14-period Wilder smoothing of true range. |
+| OBV | Indicator panel | Adds or subtracts volume by the direction of the close, starting at zero in the loaded history. |
+| DMI / ADX | Indicator panel | 14-period Wilder +DI, −DI and ADX. |
+
+The Demo’s indicator menu includes MACD and RSI alongside these additions. Replacing an open candle updates its indicator values without replaying historical candles. Changing indicators or prepending history rebuilds the relevant series. At dense zoom levels the renderer reuses grouped minima and maxima while the crosshair can still read individual samples.
+
+##### K-line examples
+
+Open **K 线图 → 组合示例** in the Demo. All three examples use simulated candles and support the same live updates, history loader and gestures. Add the shared Objective-C helpers below to a controller’s `.m` file and run one example inside a controller method. The previews use a 390 × 360 pt chart frame.
+
+```objc
+static const NSTimeInterval KlineExampleEpoch = 1788220800;
+
+/// Generates a page of ascending synthetic candles for the examples.
+static NSArray<JHFinancialSample *> *KlinePage(NSTimeInterval interval, NSUInteger first, NSUInteger end) {
+    NSMutableArray<JHFinancialSample *> *page = [NSMutableArray arrayWithCapacity:end - first];
+    for (NSUInteger index = first; index < end; index++) {
+        double open = 75 + index * 0.08 + sin(index * 0.24) * 4;
+        double close = open + cos(index * 1.6) * 2.8;
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:KlineExampleEpoch + index * interval];
+        [page addObject:[[JHFinancialSample alloc] initWithDate:date open:open high:MAX(open, close) + 1
+                                                          low:MIN(open, close) - 1 close:close volume:80 + (index * 37) % 280]];
+    }
+    return page;
+}
+
+/// Creates a chart with the same starting data and presentation as the Demo.
+static JHFinancialChart *KlineExample(CGRect frame, NSTimeInterval interval) {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:frame];
+    chart.style = JHFinancialChartStyleCandlestick;
+    chart.showsLatestPrice = YES;
+    chart.showsCrosshairLabels = YES;
+    chart.priceDecimalPlaces = 2;
+    chart.risingColor = [UIColor colorWithRed:0.74 green:0.20 blue:0.19 alpha:1];
+    chart.fallingColor = [UIColor colorWithRed:0.08 green:0.54 blue:0.32 alpha:1];
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = interval < 86400 ? @"MM-dd HH:mm" : @"MM-dd";
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    chart.dateFormatter = formatter;
+    [chart resetWithSamples:KlinePage(interval, 480, 720)];
+    return chart;
+}
+```
+
+###### Intraday live view
+
+<img src="docs/previews/kline-example-intraday.png" width="390" alt="15-minute K-line example with latest price, EMA, VWAP, volume averages and MACD">
+
+The 15-minute view follows the latest 60 candles. Use EMA and VWAP on the main chart, moving averages in the volume panel, and MACD on its own panel. The latest-price tag moves as the active candle is updated.
+
+```objc
+JHFinancialChart *chart = KlineExample(frame, 15 * 60);
+chart.indicators = JHFinancialIndicatorEMA | JHFinancialIndicatorVWAP | JHFinancialIndicatorMACD;
+chart.vwapTimeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+chart.volumeMovingAveragePeriods = @[@5, @10];
+chart.visibleRange = NSMakeRange(NSNotFound, 60);
+[self.view addSubview:chart];
+```
+
+Call `upsertSample:` on the main thread for each update from the active feed. Send the original candle opening time to replace it, or a later opening time to append a new candle. A **Back to latest** button can call `scrollToLatest` after the user browses history.
+
+###### Trend and volatility review
+
+<img src="docs/previews/kline-example-trend.png" width="390" alt="Hourly K-line example with a Bollinger band, Supertrend, ATR and DMI after loading a history page">
+
+Bollinger Bands and Supertrend share the price panel. ATR and DMI / ADX have separate panels. The example starts at the oldest loaded candle so a rightward drag requests the previous page. The preview shows the same time window after that page has loaded.
+
+```objc
+JHFinancialChart *chart = KlineExample(frame, 60 * 60);
+chart.showsVolume = NO;
+chart.indicators = JHFinancialIndicatorBollingerBands | JHFinancialIndicatorSupertrend |
+                   JHFinancialIndicatorATR | JHFinancialIndicatorDMI;
+chart.delegate = self; // The controller conforms to JHFinancialChartDelegate.
+chart.visibleRange = NSMakeRange(0, 72);
+[self.view addSubview:chart];
+```
+
+Add the loader to the same controller. This sample loader generates at most 120 candles strictly before the provided date and preserves the visible window as JHChart inserts the page.
+
+```objc
+/// Loads the preceding page of hourly demo candles.
+- (void)financialChart:(JHFinancialChart *)chart loadHistoryBeforeDate:(NSDate *)date
+             completion:(JHFinancialHistoryCompletion)completion {
+    NSUInteger end = (NSUInteger)MAX(0, (date.timeIntervalSince1970 - KlineExampleEpoch) / 3600);
+    NSUInteger first = end > 120 ? end - 120 : 0;
+    completion(KlinePage(3600, first, end), first > 0);
+}
+```
+
+###### Volume and momentum inspection
+
+<img src="docs/previews/kline-example-volume.png" width="390" alt="Daily candlestick, volume, RSI, KDJ and OBV panels with a shared crosshair and selected-candle readout">
+
+The daily view combines price and volume averages with RSI, KDJ and OBV. The example selects a candle at startup. Long-press the volume or an indicator panel and slide to inspect the same candle’s price, volume and indicator values.
+
+```objc
+JHFinancialChart *chart = KlineExample(frame, 86400);
+chart.priceMovingAveragePeriods = @[@7, @25];
+chart.volumeMovingAveragePeriods = @[@5, @10];
+chart.indicators = JHFinancialIndicatorRSI | JHFinancialIndicatorKDJ | JHFinancialIndicatorOBV;
+chart.visibleRange = NSMakeRange(NSNotFound, 48);
+NSRange visible = chart.visibleRange;
+if (visible.length >= 12) [chart selectSampleAtIndex:NSMaxRange(visible) - 12];
+[self.view addSubview:chart];
+```
+
 #### Waterfall chart
 
 <img src="docs/previews/waterfall.png" width="366" alt="Waterfall showing revenue, costs, subtotals and net balance">

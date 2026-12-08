@@ -7,6 +7,20 @@ typedef NS_ENUM(NSInteger, JHFinancialChartStyle) {
     JHFinancialChartStyleOHLC NS_SWIFT_NAME(ohlc)
 };
 
+typedef NS_OPTIONS(NSUInteger, JHFinancialIndicators) {
+    JHFinancialIndicatorNone = 0,
+    JHFinancialIndicatorMACD NS_SWIFT_NAME(macd) = 1 << 0,
+    JHFinancialIndicatorRSI NS_SWIFT_NAME(rsi) = 1 << 1,
+    JHFinancialIndicatorEMA NS_SWIFT_NAME(ema) = 1 << 2,
+    JHFinancialIndicatorBollingerBands NS_SWIFT_NAME(bollingerBands) = 1 << 3,
+    JHFinancialIndicatorKDJ NS_SWIFT_NAME(kdj) = 1 << 4,
+    JHFinancialIndicatorVWAP NS_SWIFT_NAME(vwap) = 1 << 5,
+    JHFinancialIndicatorATR NS_SWIFT_NAME(atr) = 1 << 6,
+    JHFinancialIndicatorOBV NS_SWIFT_NAME(obv) = 1 << 7,
+    JHFinancialIndicatorDMI NS_SWIFT_NAME(dmi) = 1 << 8,
+    JHFinancialIndicatorSupertrend NS_SWIFT_NAME(supertrend) = 1 << 9
+};
+
 @interface JHFinancialSample : NSObject
 
 @property (nonatomic, copy, readonly) NSDate *date;
@@ -48,6 +62,10 @@ typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nul
 @property (nonatomic, assign) BOOL showsVolume;
 /// 在最新一根可见时显示收盘价横线及标签。默认关闭。
 @property (nonatomic, assign) BOOL showsLatestPrice;
+/// 为十字线显示价格和时间轴标签，以及涨跌幅和振幅。默认关闭。
+@property (nonatomic, assign) BOOL showsCrosshairLabels;
+/// 价格轴和读数的小数位。默认 -1 自动格式化，可设置 0 到 18。
+@property (nonatomic, assign) NSInteger priceDecimalPlaces;
 @property (nonatomic, assign) BOOL gesturesEnabled;
 @property (nonatomic, strong) UIColor *risingColor;
 @property (nonatomic, strong) UIColor *fallingColor;
@@ -58,6 +76,10 @@ typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nul
 /// 简单移动平均的周期数，单位为 K 线根数。空数组隐藏均线，缺少完整周期的点留空。
 @property (nonatomic, copy) NSArray<NSNumber *> *priceMovingAveragePeriods;
 @property (nonatomic, copy) NSArray<NSNumber *> *volumeMovingAveragePeriods;
+/// 可同时启用主图叠加和副图指标，默认均关闭。
+@property (nonatomic, assign) JHFinancialIndicators indicators;
+/// VWAP 以本时区的日历日重置，默认 UTC。成交价使用每根 K 线的 (H + L + C) / 3。
+@property (nonatomic, copy) NSTimeZone *vwapTimeZone;
 
 /// 有更早数据可加载时为 YES。默认开启，历史请求完成后根据 hasMore 更新。
 @property (nonatomic, assign) BOOL hasMoreHistory;

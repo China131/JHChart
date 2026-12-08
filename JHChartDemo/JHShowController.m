@@ -12,6 +12,8 @@
 #define k_MainBoundsHeight [UIScreen mainScreen].bounds.size.height
 @interface JHShowController ()<JHColumnChartDelegate,JHTableChartDelegate,JHFinancialChartDelegate>
 @property (nonatomic, strong) JHFinancialChart *financialChart;
+@property (nonatomic, strong) UISegmentedControl *financialPeriodControl;
+@property (nonatomic, strong) UILabel *financialHint;
 @property (nonatomic, strong) JHFinancialSample *financialLastSample;
 @property (nonatomic, strong) NSTimer *financialTimer;
 @property (nonatomic) NSTimeInterval financialInterval;
@@ -620,6 +622,12 @@
 
 static const NSTimeInterval JHFinancialDemoEpoch = 1788220800;
 
+typedef NS_ENUM(NSUInteger, JHFinancialDemoExample) {
+    JHFinancialDemoExampleIntraday,
+    JHFinancialDemoExampleTrend,
+    JHFinancialDemoExampleVolume
+};
+
 /// 用相同的时间索引生成初始、历史分页和新增样本。
 static JHFinancialSample *JHFinancialDemoSample(NSTimeInterval interval, NSUInteger index) {
     double open = 75 + index * 0.08 + sin(index * 0.24) * 4;
@@ -638,7 +646,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     return page;
 }
 
-/// 展示周期切换、回到最新、主图及成交量均线。
+/// 在同一个行情视图中提供周期切换、组合示例和单项指标设置。
 - (void)showFinancialChart:(JHFinancialChartStyle)style {
     CGFloat width = self.view.bounds.size.width;
     UISegmentedControl *periods = [[UISegmentedControl alloc] initWithItems:@[@"1m", @"15m", @"1H", @"1D"]];
@@ -647,6 +655,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     periods.selectedSegmentIndex = 3;
     [periods addTarget:self action:@selector(changeFinancialInterval:) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:periods];
+    self.financialPeriodControl = periods;
 
     UIButton *latest = [UIButton buttonWithType:UIButtonTypeSystem];
     latest.frame = CGRectMake(width - 90, 72, 80, 30);
@@ -655,25 +664,136 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [latest addTarget:self action:@selector(scrollFinancialToLatest) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:latest];
 
-    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(10, 112, width - 20, 330)];
+    UIButton *examples = [UIButton buttonWithType:UIButtonTypeSystem];
+    examples.frame = CGRectMake(10, 110, 112, 28);
+    [examples setTitle:@"组合示例" forState:UIControlStateNormal];
+    [examples addTarget:self action:@selector(showFinancialExampleOptions:) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:examples];
+
+    UIButton *indicators = [UIButton buttonWithType:UIButtonTypeSystem];
+    indicators.frame = CGRectMake(width - 90, 110, 80, 28);
+    indicators.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [indicators setTitle:@"指标设置" forState:UIControlStateNormal];
+    [indicators addTarget:self action:@selector(showFinancialIndicatorOptions:) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:indicators];
+
+    CGFloat height = MIN(430, MAX(280, self.view.bounds.size.height - 178));
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(10, 148, width - 20, height)];
     chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     chart.style = style;
     chart.risingColor = [UIColor colorWithRed:0.74 green:0.20 blue:0.19 alpha:1];
     chart.fallingColor = [UIColor colorWithRed:0.08 green:0.54 blue:0.32 alpha:1];
     chart.showsLatestPrice = YES;
+    chart.showsCrosshairLabels = YES;
+    chart.priceDecimalPlaces = 2;
     chart.priceMovingAveragePeriods = @[@7, @25, @99];
     chart.volumeMovingAveragePeriods = @[@5, @10];
     chart.delegate = self;
     self.financialChart = chart;
     [self.view addSubview:chart];
+    chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI;
     [self changeFinancialInterval:periods];
 
-    UILabel *sourceLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 442, width - 20, 24)];
+    UILabel *sourceLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, CGRectGetMaxY(chart.frame), width - 20, 24)];
     sourceLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    sourceLabel.text = @"模拟行情 · 左端可加载更早数据";
+    sourceLabel.text = @"模拟行情 · 长按查值 · 拖到左端加载历史";
     sourceLabel.font = [UIFont systemFontOfSize:12];
     sourceLabel.textColor = UIColor.darkGrayColor;
     [self.view addSubview:sourceLabel];
+    self.financialHint = sourceLabel;
+}
+
+/// 使用同一个模拟行情和图表实例切换示例，个人指标设置仍可单独调整。
+- (void)showFinancialExampleOptions:(UIButton *)button {
+    NSArray<NSString *> *names = @[@"日内盯盘", @"趋势与波动", @"量价与动量"];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"K 线组合示例" message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak JHShowController *controller = self;
+    for (NSUInteger i = 0; i < names.count; i++) {
+        [sheet addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [controller applyFinancialExample:(JHFinancialDemoExample)i];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = button;
+    sheet.popoverPresentationController.sourceRect = button.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+/// 每个示例给出指标、周期和视口，分别演示跟盘、回看历史和跨面板查值。
+- (void)applyFinancialExample:(JHFinancialDemoExample)example {
+    NSInteger period;
+    NSRange range;
+    JHFinancialIndicators indicators;
+    NSString *hint;
+    switch (example) {
+        case JHFinancialDemoExampleIntraday:
+            period = 1; // 15m
+            range = NSMakeRange(NSNotFound, 60);
+            indicators = JHFinancialIndicatorEMA | JHFinancialIndicatorVWAP | JHFinancialIndicatorMACD;
+            hint = @"模拟行情 · 滑回右端继续跟盘";
+            break;
+        case JHFinancialDemoExampleTrend:
+            period = 2; // 1H
+            range = NSMakeRange(0, 72);
+            indicators = JHFinancialIndicatorBollingerBands | JHFinancialIndicatorSupertrend |
+                         JHFinancialIndicatorATR | JHFinancialIndicatorDMI;
+            hint = @"模拟行情 · 向右拖动加载更早 K 线";
+            break;
+        case JHFinancialDemoExampleVolume:
+            period = 3; // 1D
+            range = NSMakeRange(NSNotFound, 48);
+            indicators = JHFinancialIndicatorKDJ | JHFinancialIndicatorOBV | JHFinancialIndicatorRSI;
+            hint = @"模拟行情 · 长按成交量或指标查值";
+            break;
+        default:
+            return;
+    }
+
+    JHFinancialChart *chart = self.financialChart;
+    chart.showsVolume = example != JHFinancialDemoExampleTrend;
+    chart.priceMovingAveragePeriods = example == JHFinancialDemoExampleVolume ? @[@7, @25] : @[];
+    chart.volumeMovingAveragePeriods = chart.showsVolume ? @[@5, @10] : @[];
+    chart.indicators = indicators;
+    if (self.financialPeriodControl.selectedSegmentIndex != period) {
+        self.financialPeriodControl.selectedSegmentIndex = period;
+        [self changeFinancialInterval:self.financialPeriodControl];
+    }
+    chart.visibleRange = range;
+    NSRange visible = chart.visibleRange;
+    NSUInteger selection = example == JHFinancialDemoExampleVolume && visible.length >= 12
+        ? NSMaxRange(visible) - 12 : NSNotFound;
+    [chart selectSampleAtIndex:selection];
+    self.financialHint.text = hint;
+}
+
+/// 在窄屏也能逐项切换指标，保留图表的时间周期和缩放位置。
+- (void)showFinancialIndicatorOptions:(UIButton *)button {
+    NSArray<NSString *> *names = @[@"MACD", @"RSI", @"EMA", @"BOLL", @"KDJ", @"VWAP", @"ATR", @"OBV", @"DMI / ADX", @"Supertrend"];
+    const JHFinancialIndicators flags[] = {JHFinancialIndicatorMACD, JHFinancialIndicatorRSI, JHFinancialIndicatorEMA,
+        JHFinancialIndicatorBollingerBands, JHFinancialIndicatorKDJ, JHFinancialIndicatorVWAP, JHFinancialIndicatorATR,
+        JHFinancialIndicatorOBV, JHFinancialIndicatorDMI, JHFinancialIndicatorSupertrend};
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"K 线指标" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak JHFinancialChart *chart = self.financialChart;
+    JHFinancialIndicators all = JHFinancialIndicatorNone;
+    for (NSUInteger i = 0; i < names.count; i++) {
+        JHFinancialIndicators flag = flags[i];
+        all |= flag;
+        NSString *title = chart.indicators & flag ? [@"✓ " stringByAppendingString:names[i]] : names[i];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            chart.indicators ^= flag;
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"全部开启" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        chart.indicators = all;
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"全部关闭" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        chart.indicators = JHFinancialIndicatorNone;
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = button;
+    sheet.popoverPresentationController.sourceRect = button.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 /// 切换时间周期时替换初始页面，重置上一周期的手势及历史请求。

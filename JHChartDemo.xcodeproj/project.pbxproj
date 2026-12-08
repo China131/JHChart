@@ -36,6 +36,7 @@
 		81B976C3B23A47B490C96DA8 /* JHHeatmapChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 45675E90350D4E658E43B149 /* JHHeatmapChart.m */; };
 		683659FD37CD40CF86DAB46D /* JHIntervalChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 3560FABCB1814E6296A67E34 /* JHIntervalChart.m */; };
 		BE0AB8196CCB46218FE71B07 /* JHFinancialChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 5C45627F50484D38BA2FE034 /* JHFinancialChart.m */; };
+		CA52B7FC319F46F1B89C4E03 /* JHFinancialIndicatorsInternal.m in Sources */ = {isa = PBXBuildFile; fileRef = CA52B7FC319F46F1B89C4E01 /* JHFinancialIndicatorsInternal.m */; };
 		7D532535E13F4FDAA099CB34 /* JHWaterfallChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 7BE108F41CEC4A42B263732A /* JHWaterfallChart.m */; };
 		46CFB773389B4B4B8540F980 /* JHFunnelChart.m in Sources */ = {isa = PBXBuildFile; fileRef = F649753C9A2B42F1A8B24AF2 /* JHFunnelChart.m */; };
 		18F359DAF6C84892915F5324 /* JHGaugeChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 9176E84DF6464078906E070C /* JHGaugeChart.m */; };
@@ -138,6 +139,8 @@
 		3560FABCB1814E6296A67E34 /* JHIntervalChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHIntervalChart.m; sourceTree = "<group>"; };
 		894D80B3B8F84D27B960447D /* JHFinancialChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHFinancialChart.h; sourceTree = "<group>"; };
 		5C45627F50484D38BA2FE034 /* JHFinancialChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHFinancialChart.m; sourceTree = "<group>"; };
+		CA52B7FC319F46F1B89C4E02 /* JHFinancialIndicatorsInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHFinancialIndicatorsInternal.h; sourceTree = "<group>"; };
+		CA52B7FC319F46F1B89C4E01 /* JHFinancialIndicatorsInternal.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHFinancialIndicatorsInternal.m; sourceTree = "<group>"; };
 		BE2FA4B04A884046A75AAEFD /* JHWaterfallChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHWaterfallChart.h; sourceTree = "<group>"; };
 		7BE108F41CEC4A42B263732A /* JHWaterfallChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHWaterfallChart.m; sourceTree = "<group>"; };
 		3F72157F7B1040898248CE02 /* JHFunnelChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHFunnelChart.h; sourceTree = "<group>"; };
@@ -302,6 +305,8 @@
 				3560FABCB1814E6296A67E34 /* JHIntervalChart.m */,
 				894D80B3B8F84D27B960447D /* JHFinancialChart.h */,
 				5C45627F50484D38BA2FE034 /* JHFinancialChart.m */,
+				CA52B7FC319F46F1B89C4E02 /* JHFinancialIndicatorsInternal.h */,
+				CA52B7FC319F46F1B89C4E01 /* JHFinancialIndicatorsInternal.m */,
 				BE2FA4B04A884046A75AAEFD /* JHWaterfallChart.h */,
 				7BE108F41CEC4A42B263732A /* JHWaterfallChart.m */,
 				3F72157F7B1040898248CE02 /* JHFunnelChart.h */,
@@ -508,6 +513,7 @@
 				81B976C3B23A47B490C96DA8 /* JHHeatmapChart.m in Sources */,
 				683659FD37CD40CF86DAB46D /* JHIntervalChart.m in Sources */,
 				BE0AB8196CCB46218FE71B07 /* JHFinancialChart.m in Sources */,
+				CA52B7FC319F46F1B89C4E03 /* JHFinancialIndicatorsInternal.m in Sources */,
 				7D532535E13F4FDAA099CB34 /* JHWaterfallChart.m in Sources */,
 				46CFB773389B4B4B8540F980 /* JHFunnelChart.m in Sources */,
 				18F359DAF6C84892915F5324 /* JHGaugeChart.m in Sources */,

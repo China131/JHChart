@@ -1,4 +1,5 @@
 #import "JHFinancialChart.h"
+#import "JHFinancialIndicatorsInternal.h"
 
 @implementation JHFinancialSample
 
@@ -87,7 +88,8 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
 @interface JHFinancialAverage : NSObject
 @property (nonatomic) NSUInteger period;
 @property (nonatomic) BOOL volume;
-@property (nonatomic, strong) NSMutableData *values;
+@property (nonatomic, strong) JHFinancialIndicatorSeries *series;
+@property (nonatomic, readonly) NSMutableData *values;
 @property (nonatomic) JHFinancialAverageWindow tail;
 - (void)rebuildPrefix:(NSUInteger)end samples:(NSArray *)samples;
 - (void)updateTailWithSamples:(NSArray *)samples replacing:(nullable JHFinancialSample *)previous;
@@ -95,6 +97,11 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
 @end
 
 @implementation JHFinancialAverage
+
+/// 保留数据访问供读数和滚动窗口复用。
+- (NSMutableData *)values {
+    return _series.values;
+}
 
 /// 将移入、移出的样本计入同一个完整周期。
 - (void)applySample:(JHFinancialSample *)sample adding:(BOOL)adding toWindow:(JHFinancialAverageWindow *)window {
@@ -112,8 +119,8 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
 
 /// 初次计算全序列，或仅重算前插历史后受影响的前缀。
 - (void)rebuildPrefix:(NSUInteger)end samples:(NSArray *)samples {
-    _values.length = samples.count * sizeof(double);
-    double *values = _values.mutableBytes;
+    _series.values.length = samples.count * sizeof(double);
+    double *values = _series.values.mutableBytes;
     JHFinancialAverageWindow window = {0};
     for (NSUInteger i = 0; i < end; i++) {
         if (i >= _period) [self applySample:JHFinancialSampleAt(samples, i - _period) adding:NO toWindow:&window];
@@ -121,6 +128,7 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
         values[i] = [self averageForWindow:window];
     }
     if (end == samples.count) _tail = window;
+    [_series rebuildSummaries];
 }
 
 /// 同周期替换末根，或移走过期值后把新样本计入滚动窗口。
@@ -129,19 +137,59 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     JHFinancialSample *outgoing = previous ?: (index >= _period ? JHFinancialSampleAt(samples, index - _period) : nil);
     [self applySample:outgoing adding:NO toWindow:&_tail];
     [self applySample:JHFinancialSampleAt(samples, index) adding:YES toWindow:&_tail];
-    if (!previous) _values.length += sizeof(double);
-    ((double *)_values.mutableBytes)[index] = [self averageForWindow:_tail];
+    [_series updateTail:[self averageForWindow:_tail] replacing:previous != nil];
 }
 
 /// 既有完整窗口的值随索引平移，只补算新页及最早的 period - 1 个旧点。
 - (void)prependCount:(NSUInteger)count samples:(NSArray *)samples {
-    NSUInteger length = _values.length;
-    _values.length = samples.count * sizeof(double);
-    void *bytes = _values.mutableBytes;
+    NSUInteger length = _series.values.length;
+    _series.values.length = samples.count * sizeof(double);
+    void *bytes = _series.values.mutableBytes;
     memmove((uint8_t *)bytes + count * sizeof(double), bytes, length);
     [self rebuildPrefix:count + MIN(samples.count - count, _period - 1) samples:samples];
 }
 
+@end
+
+typedef struct {
+    JHFinancialIndicators indicator;
+    NSString * __unsafe_unretained names[3];
+    JHFinancialLine lines[3];
+    NSUInteger count;
+} JHFinancialPanelDefinition;
+
+static const JHFinancialPanelDefinition JHFinancialPanelDefinitions[] = {
+    {JHFinancialIndicatorMACD, {@"MACD", @"Sig", @"Hist"}, {JHFinancialLineMACD, JHFinancialLineSignal, JHFinancialLineHistogram}, 3},
+    {JHFinancialIndicatorRSI, {@"RSI14"}, {JHFinancialLineRSI}, 1},
+    {JHFinancialIndicatorKDJ, {@"K", @"D", @"J"}, {JHFinancialLineK, JHFinancialLineD, JHFinancialLineJ}, 3},
+    {JHFinancialIndicatorATR, {@"ATR14"}, {JHFinancialLineATR}, 1},
+    {JHFinancialIndicatorOBV, {@"OBV"}, {JHFinancialLineOBV}, 1},
+    {JHFinancialIndicatorDMI, {@"+DI", @"−DI", @"ADX"}, {JHFinancialLinePlusDI, JHFinancialLineMinusDI, JHFinancialLineADX}, 3}
+};
+enum { JHFinancialPanelCount = sizeof(JHFinancialPanelDefinitions) / sizeof(JHFinancialPanelDefinitions[0]) };
+
+typedef struct { CGRect price, volume, studies[JHFinancialPanelCount]; } JHFinancialPanels;
+
+typedef struct {
+    JHFinancialLine line;
+    NSString * __unsafe_unretained name;
+    NSUInteger color;
+} JHFinancialOverlay;
+
+static const JHFinancialOverlay JHFinancialOverlays[] = {
+    {JHFinancialLineEMA20, @"EMA20", 3}, {JHFinancialLineEMA50, @"EMA50", 4},
+    {JHFinancialLineVWAP, @"VWAP", 2},
+    {JHFinancialLineBollingerMiddle, @"BOLL", 5}, {JHFinancialLineBollingerUpper, @"UP", 5},
+    {JHFinancialLineBollingerLower, @"LOW", 5},
+    {JHFinancialLineTrendUp, @"ST", 6}, {JHFinancialLineTrendDown, @"ST", 7}
+};
+enum { JHFinancialOverlayCount = sizeof(JHFinancialOverlays) / sizeof(JHFinancialOverlays[0]) };
+
+static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicatorEMA | JHFinancialIndicatorBollingerBands |
+    JHFinancialIndicatorVWAP | JHFinancialIndicatorSupertrend;
+
+@interface JHFinancialReadoutView : UIView
+@property (nonatomic, weak) JHFinancialChart *chart;
 @end
 
 @interface JHFinancialChart () <UIGestureRecognizerDelegate>
@@ -152,6 +200,8 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
 @property (nonatomic) BOOL needsScale;
 @property (nonatomic, copy) NSArray<JHFinancialAverage *> *priceAverages;
 @property (nonatomic, copy) NSArray<JHFinancialAverage *> *volumeAverages;
+@property (nonatomic, strong) JHFinancialIndicatorValues *indicatorValues;
+@property (nonatomic, strong) JHFinancialReadoutView *readout;
 @property (nonatomic, strong) NSObject *historyRequest;
 @property (nonatomic) BOOL requestedHistoryThisPan;
 @property (nonatomic) BOOL panning;
@@ -163,9 +213,22 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
 @property (nonatomic) double priceMinimum;
 @property (nonatomic) double priceMaximum;
 @property (nonatomic) double volumeMaximum;
+@property (nonatomic, strong) NSMutableData *denseBars;
+@property (nonatomic) NSRange denseBarRange;
+@property (nonatomic) NSUInteger denseBarStride;
+@property (nonatomic) NSUInteger denseBarDirtyFrom;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
 @property (nonatomic, strong) UIPinchGestureRecognizer *pinch;
 @property (nonatomic, strong) UITapGestureRecognizer *tap;
+@property (nonatomic, strong) UILongPressGestureRecognizer *longPress;
+- (void)drawReadout;
+@end
+
+@implementation JHFinancialReadoutView
+/// 以独立图层更新十字线和图例，移动手指时无需重画蜡烛和指标曲线。
+- (void)drawRect:(CGRect)rect {
+    [self.chart drawReadout];
+}
 @end
 
 @implementation JHFinancialChart
@@ -184,7 +247,7 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     return self;
 }
 
-/// 用固定的默认可见数量控制绘图负担，支持水平拖动、双指缩放与单击查值。
+/// 配置默认窗口、导航手势和独立的读数层。
 - (void)configureFinancialChart {
     self.contentInsets = UIEdgeInsetsMake(24, 46, 22, 12);
     self.backgroundColor = UIColor.whiteColor;
@@ -195,6 +258,9 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     _hasMoreHistory = YES;
     _priceMovingAveragePeriods = @[];
     _volumeMovingAveragePeriods = @[];
+    _priceDecimalPlaces = -1;
+    _denseBarDirtyFrom = NSNotFound;
+    _vwapTimeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
     _gesturesEnabled = YES;
     _risingColor = [UIColor colorWithRed:0.12 green:0.58 blue:0.40 alpha:1];
     _fallingColor = [UIColor colorWithRed:0.79 green:0.26 blue:0.24 alpha:1];
@@ -210,6 +276,17 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
     [_tap requireGestureRecognizerToFail:_pan];
     [self addGestureRecognizer:_tap];
+    _longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+    _longPress.minimumPressDuration = 0.35;
+    _longPress.delegate = self;
+    [_tap requireGestureRecognizerToFail:_longPress];
+    [self addGestureRecognizer:_longPress];
+    _readout = [[JHFinancialReadoutView alloc] initWithFrame:self.bounds];
+    _readout.chart = self;
+    _readout.userInteractionEnabled = NO;
+    _readout.opaque = NO;
+    _readout.contentMode = UIViewContentModeRedraw;
+    [self addSubview:_readout];
 }
 
 /// 保留提交前的原始属性行为，并按需生成已经增量更新的数据快照。
@@ -229,6 +306,62 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     [self setNeedsDisplay];
 }
 
+/// 开关成交量时重新分配各面板的空间。
+- (void)setShowsVolume:(BOOL)showsVolume {
+    _showsVolume = showsVolume;
+    [self setNeedsDisplay];
+}
+
+/// 轴标签与读数层共享同一布局。
+- (void)setShowsCrosshairLabels:(BOOL)showsCrosshairLabels {
+    _showsCrosshairLabels = showsCrosshairLabels;
+    [self setNeedsDisplay];
+}
+
+/// 设置价格精度，-1 继续使用已有的有效数字格式。
+- (void)setPriceDecimalPlaces:(NSInteger)priceDecimalPlaces {
+    _priceDecimalPlaces = MAX(-1, MIN(18, priceDecimalPlaces));
+    [self setNeedsDisplay];
+}
+
+/// 重新生成已开启指标的缓存，保留当前的可见窗口。
+- (void)rebuildIndicators {
+    _indicatorValues = _indicators ? [[JHFinancialIndicatorValues alloc] initWithIndicators:_indicators timeZone:_vwapTimeZone] : nil;
+    [_indicatorValues rebuildWithSamples:_renderedSamples];
+    _needsScale = YES;
+    [self setNeedsDisplay];
+}
+
+/// 开关指标只在设置改变时重建。
+- (void)setIndicators:(JHFinancialIndicators)indicators {
+    indicators &= JHFinancialOverlayFlags | JHFinancialIndicatorMACD | JHFinancialIndicatorRSI |
+                  JHFinancialIndicatorKDJ | JHFinancialIndicatorATR | JHFinancialIndicatorOBV | JHFinancialIndicatorDMI;
+    if (_indicators == indicators) return;
+    _indicators = indicators;
+    [self rebuildIndicators];
+}
+
+/// 改变 VWAP 日界时重新计算已加载的日内序列。
+- (void)setVwapTimeZone:(NSTimeZone *)vwapTimeZone {
+    NSTimeZone *timeZone = vwapTimeZone ?: [NSTimeZone timeZoneForSecondsFromGMT:0];
+    if ([_vwapTimeZone isEqual:timeZone]) return;
+    _vwapTimeZone = [timeZone copy];
+    if (_indicators & JHFinancialIndicatorVWAP) [self rebuildIndicators];
+}
+
+/// 主图重绘时同步更新图例，单纯移动十字线时只标记读数层。
+- (void)setNeedsDisplay {
+    [super setNeedsDisplay];
+    [_readout setNeedsDisplay];
+}
+
+/// 读数层使用与主图一致的坐标系，包括旋转和自定义 bounds 原点。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _readout.bounds = self.bounds;
+    _readout.frame = self.bounds;
+}
+
 /// 过滤无效周期，保持配置顺序并复用每条均线的滚动状态。
 - (NSArray<JHFinancialAverage *> *)averagesForPeriods:(NSArray<NSNumber *> *)periods volume:(BOOL)volume {
     NSMutableArray<JHFinancialAverage *> *averages = [NSMutableArray array];
@@ -244,7 +377,7 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
         JHFinancialAverage *average = [JHFinancialAverage new];
         average.period = period;
         average.volume = volume;
-        average.values = [NSMutableData data];
+        average.series = [JHFinancialIndicatorSeries new];
         [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
         [averages addObject:average];
     }
@@ -275,6 +408,7 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     _pan.enabled = gesturesEnabled;
     _pinch.enabled = gesturesEnabled;
     _tap.enabled = gesturesEnabled;
+    _longPress.enabled = gesturesEnabled;
 }
 
 /// 读取有效的快照成员，索引在刷新与点击之间保持不变。
@@ -290,8 +424,10 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
         _pendingSamples = nil;
         _hasPendingSamples = NO;
         _historyRequest = nil;
+        _denseBars = nil;
         for (JHFinancialAverage *average in _priceAverages) [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
         for (JHFinancialAverage *average in _volumeAverages) [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
+        [_indicatorValues rebuildWithSamples:_renderedSamples];
         NSDate *currentDate = [self sampleAtIndex:_selectedSampleIndex].date;
         if (!currentDate || ![currentDate isEqualToDate:selectionDate]) _selectedSampleIndex = NSNotFound;
     }
@@ -321,8 +457,10 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     JHFinancialSample *previous = order == NSOrderedSame ? last : nil;
     if (previous) _renderedSamples[count - 1] = sample;
     else [_renderedSamples addObject:sample];
+    _denseBarDirtyFrom = MIN(_denseBarDirtyFrom, _renderedSamples.count - 1);
     for (JHFinancialAverage *average in _priceAverages) [average updateTailWithSamples:_renderedSamples replacing:previous];
     for (JHFinancialAverage *average in _volumeAverages) [average updateTailWithSamples:_renderedSamples replacing:previous];
+    [_indicatorValues updateTail:sample replacing:previous != nil];
     NSRange next = JHFinancialWindow(_requestedRange, _renderedSamples.count);
     if (!NSEqualRanges(next, _visibleRange) || NSMaxRange(next) == _renderedSamples.count) {
         [self setVisibleRange:_requestedRange];
@@ -352,8 +490,10 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     }
     [_renderedSamples insertObjects:[samples subarrayWithRange:NSMakeRange(0, count)]
                          atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, count)]];
+    _denseBars = nil;
     for (JHFinancialAverage *average in _priceAverages) [average prependCount:count samples:_renderedSamples];
     for (JHFinancialAverage *average in _volumeAverages) [average prependCount:count samples:_renderedSamples];
+    [_indicatorValues rebuildWithSamples:_renderedSamples];
     if (_selectedSampleIndex != NSNotFound) _selectedSampleIndex += count;
     if (_panning) _panOrigin = _visibleRange.location + count + _panShift;
     _pinchAnchor += count;
@@ -376,31 +516,75 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     [self setNeedsDisplay];
 }
 
-/// 仅扫描可见窗口，将有值的均线也计入轴域。
-- (void)updateVisibleScale {
+/// 蜡烛窄于可辨认宽度时才合并绘制。
+- (NSUInteger)strideForPlot:(CGRect)plot {
+    CGFloat slotWidth = plot.size.width / _visibleRange.length;
+    return (NSUInteger)MIN(_visibleRange.length, MAX(1, ceil(1.2 / slotWidth)));
+}
+
+/// 重用密集窗口的聚合结果。视口不变且末根更新时只重算最后一组。
+- (const JHFinancialBar *)denseBarsForStride:(NSUInteger)stride {
+    if (stride <= 1) return NULL;
+    NSUInteger count = (_visibleRange.length - 1) / stride + 1;
+    BOOL rebuild = !_denseBars || _denseBarStride != stride || !NSEqualRanges(_denseBarRange, _visibleRange);
+    if (rebuild) {
+        if (!_denseBars) _denseBars = [NSMutableData data];
+        _denseBars.length = count * sizeof(JHFinancialBar);
+        _denseBarRange = _visibleRange;
+        _denseBarStride = stride;
+    }
+    if (rebuild || _denseBarDirtyFrom < NSMaxRange(_visibleRange)) {
+        JHFinancialBar *bars = _denseBars.mutableBytes;
+        NSUInteger start = rebuild ? 0 : (MAX(_visibleRange.location, _denseBarDirtyFrom) - _visibleRange.location) / stride;
+        for (NSUInteger i = start; i < count; i++) {
+            NSUInteger offset = i * stride;
+            NSUInteger length = MIN(stride, _visibleRange.length - offset);
+            bars[i] = JHFinancialBarInRange(_renderedSamples, NSMakeRange(_visibleRange.location + offset, length));
+        }
+    }
+    _denseBarDirtyFrom = NSNotFound;
+    return _denseBars.bytes;
+}
+
+/// 扫描可见窗口的蜡烛与均线。密集视图直接读取聚合后的高低点与峰值。
+- (void)updateVisibleScaleInPlot:(CGRect)plot {
     if (!_needsScale) return;
     _needsScale = NO;
     double minimum = INFINITY, maximum = -INFINITY;
     _volumeMaximum = 0;
-    for (NSUInteger i = _visibleRange.location; i < NSMaxRange(_visibleRange); i++) {
-        JHFinancialSample *sample = [self sampleAtIndex:i];
-        if (!sample) continue;
-        minimum = fmin(minimum, sample.low);
-        maximum = fmax(maximum, sample.high);
-        _volumeMaximum = fmax(_volumeMaximum, sample.volume);
+    NSUInteger stride = [self strideForPlot:plot];
+    const JHFinancialBar *bars = [self denseBarsForStride:stride];
+    if (bars) {
+        NSUInteger count = (_visibleRange.length - 1) / stride + 1;
+        for (NSUInteger i = 0; i < count; i++) {
+            minimum = fmin(minimum, bars[i].low);
+            maximum = fmax(maximum, bars[i].high);
+            _volumeMaximum = fmax(_volumeMaximum, bars[i].volume);
+        }
+    } else {
+        for (NSUInteger i = _visibleRange.location; i < NSMaxRange(_visibleRange); i++) {
+            JHFinancialSample *sample = [self sampleAtIndex:i];
+            if (!sample) continue;
+            minimum = fmin(minimum, sample.low);
+            maximum = fmax(maximum, sample.high);
+            _volumeMaximum = fmax(_volumeMaximum, sample.volume);
+        }
     }
     for (JHFinancialAverage *average in _priceAverages) {
-        const double *values = average.values.bytes;
-        for (NSUInteger i = _visibleRange.location; i < NSMaxRange(_visibleRange); i++) {
-            minimum = fmin(minimum, values[i]);
-            maximum = fmax(maximum, values[i]);
-        }
+        JHFinancialExtrema extrema = [average.series extremaInRange:_visibleRange];
+        minimum = fmin(minimum, extrema.low);
+        maximum = fmax(maximum, extrema.high);
     }
     for (JHFinancialAverage *average in _volumeAverages) {
-        const double *values = average.values.bytes;
-        for (NSUInteger i = _visibleRange.location; i < NSMaxRange(_visibleRange); i++) {
-            _volumeMaximum = fmax(_volumeMaximum, values[i]);
-        }
+        JHFinancialExtrema extrema = [average.series extremaInRange:_visibleRange];
+        _volumeMaximum = fmax(_volumeMaximum, extrema.high);
+    }
+    for (NSUInteger i = 0; i < JHFinancialOverlayCount; i++) {
+        JHFinancialIndicatorSeries *series = [_indicatorValues seriesForLine:JHFinancialOverlays[i].line];
+        if (!series) continue;
+        JHFinancialExtrema extrema = [series extremaInRange:_visibleRange];
+        minimum = fmin(minimum, extrema.low);
+        maximum = fmax(maximum, extrema.high);
     }
     if (minimum == maximum) {
         double pad = fmax(0.01, fabs(minimum) * 0.025);
@@ -427,32 +611,80 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     NSUInteger selection = sample ? index : NSNotFound;
     if (selection == _selectedSampleIndex) return;
     _selectedSampleIndex = selection;
-    [self setNeedsDisplay];
+    [_readout setNeedsDisplay];
     if (sample && [_delegate respondsToSelector:@selector(financialChart:didSelectSample:index:)]) {
         [_delegate financialChart:self didSelectSample:sample index:selection];
     }
 }
 
-/// 价格和成交量共用同一个横轴矩形。
+/// 价格与所有副图共用横轴，开启完整读数时为两行文字和轴标签留空间。
 - (CGRect)plotRect {
     CGRect bounds = self.bounds;
     UIEdgeInsets insets = self.contentInsets;
-    if (_showsLatestPrice) insets.right = MAX(insets.right, MIN(64, bounds.size.width * 0.25));
+    CGFloat wideLabel = MIN(96, bounds.size.width * 0.28);
+    if (_priceDecimalPlaces > 6) insets.left = MAX(insets.left, wideLabel);
+    if (_showsLatestPrice || _showsCrosshairLabels) {
+        CGFloat labelWidth = _priceDecimalPlaces > 6 ? wideLabel : MIN(64, bounds.size.width * 0.25);
+        insets.right = MAX(insets.right, labelWidth);
+    }
+    if (_showsCrosshairLabels) insets.top = MAX(insets.top, ceil([UIFont systemFontOfSize:self.xDescTextFontSize].lineHeight) * 3 + 4);
+    insets.top += [self overlayLegendRows] * ceil([UIFont systemFontOfSize:self.xDescTextFontSize].lineHeight);
     return CGRectMake(bounds.origin.x + insets.left, bounds.origin.y + insets.top,
                       MAX(0, bounds.size.width - insets.left - insets.right),
                       MAX(0, bounds.size.height - insets.top - insets.bottom));
 }
 
-/// 通过横向位置定位实际采样，下方成交量也能选中同一根行情。
+/// 窄屏同时开启多个主图指标时，为图例多留一行。
+- (NSUInteger)overlayLegendRows {
+    if (!(_indicators & JHFinancialOverlayFlags)) return 0;
+    return self.bounds.size.width < 320 && (_indicators & JHFinancialIndicatorEMA) &&
+           (_indicators & JHFinancialIndicatorBollingerBands) ? 3 : 2;
+}
+
+/// 保留已有面板比例，开启多组指标时把至少四成纵向空间留给价格。
+- (JHFinancialPanels)panelsInPlot:(CGRect)plot {
+    NSUInteger count = (NSUInteger)_showsVolume;
+    for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
+        if (_indicators & JHFinancialPanelDefinitions[i].indicator) count++;
+    }
+    JHFinancialPanels panels = { .price = plot };
+    if (!count) return panels;
+    CGFloat gap = MIN(10, plot.size.height * 0.08);
+    CGFloat height = plot.size.height * (count == 1 ? 0.24 : count == 2 ? 0.18 : 0.14);
+    if (count > 3) {
+        gap = MIN(10, plot.size.height * 0.15 / count);
+        height = plot.size.height * 0.60 / count - gap;
+    }
+    panels.price.size.height = plot.size.height - count * (height + gap);
+    CGRect next = CGRectMake(plot.origin.x, CGRectGetMaxY(panels.price) + gap, plot.size.width, height);
+    if (_showsVolume) {
+        panels.volume = next;
+        next.origin.y += height + gap;
+    }
+    for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
+        if (!(_indicators & JHFinancialPanelDefinitions[i].indicator)) continue;
+        panels.studies[i] = next;
+        next.origin.y += height + gap;
+    }
+    return panels;
+}
+
+/// 在同一横轴上定位原始样本。按住后滑出图边时继续选中最近的边缘 K 线。
+- (void)selectSampleAtX:(CGFloat)x plot:(CGRect)plot {
+    if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
+    double relative = fmax(0, fmin(1, (x - plot.origin.x) / plot.size.width));
+    NSUInteger offset = MIN(_visibleRange.length - 1, (NSUInteger)(relative * _visibleRange.length));
+    [self selectSampleAtIndex:_visibleRange.location + offset];
+}
+
+/// 点击图外清除读数，点击任意副图定位同一根 K 线。
 - (void)selectSampleAtPoint:(CGPoint)point {
     CGRect plot = [self plotRect];
     if (!_visibleRange.length || !CGRectContainsPoint(plot, point) || point.x >= CGRectGetMaxX(plot)) {
         [self selectSampleAtIndex:NSNotFound];
         return;
     }
-    double relative = (point.x - plot.origin.x) / plot.size.width;
-    NSUInteger offset = MIN(_visibleRange.length - 1, (NSUInteger)(relative * _visibleRange.length));
-    [self selectSampleAtIndex:_visibleRange.location + offset];
+    [self selectSampleAtX:point.x plot:plot];
 }
 
 /// 单击图面查询价格和成交量。
@@ -460,8 +692,18 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     [self selectSampleAtPoint:[recognizer locationInView:self]];
 }
 
-/// 垂直滑动保留给外层滚动容器。
+/// 长按后跟随手指横向选取，抬手后保留最后的读数。
+- (void)handleLongPress:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateBegan || recognizer.state == UIGestureRecognizerStateChanged) {
+        [self selectSampleAtX:[recognizer locationInView:self].x plot:[self plotRect]];
+    }
+}
+
+/// 垂直滑动保留给外层滚动容器，长按只从有效图面开始。
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
+    if (recognizer == _longPress) {
+        return _visibleRange.length > 0 && CGRectContainsPoint([self plotRect], [recognizer locationInView:self]);
+    }
     CGPoint velocity = [_pan velocityInView:self];
     return _visibleRange.length > 0 && fabs(velocity.x) > fabs(velocity.y);
 }
@@ -571,94 +813,253 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     }
 }
 
-/// 只绘制当前窗口。两个面板保持相同的交易周期位置和缩放比例。
+/// 主图和副图只绘制当前窗口，公用每根蜡烛的横向槽位。
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self plotRect];
     if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
-    [self updateVisibleScale];
+    [self updateVisibleScaleInPlot:plot];
     if (!isfinite(_priceMinimum)) return;
-    CGFloat volumeHeight = _showsVolume ? plot.size.height * 0.24 : 0;
-    CGRect volume = CGRectMake(plot.origin.x, CGRectGetMaxY(plot) - volumeHeight, plot.size.width, volumeHeight);
-    CGRect price = plot;
-    if (_showsVolume) price.size.height = MAX(0, price.size.height - volumeHeight - 10);
+    JHFinancialPanels panels = [self panelsInPlot:plot];
     self.chartOrigin = CGPointMake(plot.origin.x, CGRectGetMaxY(plot));
-    if (CGRectIsEmpty(price)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat slotWidth = plot.size.width / _visibleRange.length;
-    NSUInteger stride = (NSUInteger)MIN(_visibleRange.length, MAX(1, ceil(1.2 / slotWidth)));
+    NSUInteger stride = [self strideForPlot:plot];
+    // 亚像素密集区间适当放宽指标的取样格，保留每格极值并减少路径点。
+    NSUInteger indicatorStride = stride;
+    if (stride >= 4 && _indicators != JHFinancialIndicatorNone) {
+        CGFloat groupWidth = slotWidth < 1.0 / 32.0 ? 6.0 : 3.6;
+        indicatorStride = (NSUInteger)MIN(_visibleRange.length, ceil(groupWidth / slotWidth));
+    }
+    const JHFinancialBar *bars = [self denseBarsForStride:stride];
     for (NSUInteger i = 0; i < _visibleRange.length; i += stride) {
         NSUInteger count = MIN(stride, _visibleRange.length - i);
-        JHFinancialBar bar = JHFinancialBarInRange(_renderedSamples, NSMakeRange(_visibleRange.location + i, count));
+        JHFinancialBar bar = bars ? bars[i / stride] : JHFinancialBarInRange(_renderedSamples, NSMakeRange(_visibleRange.location + i, count));
         if (!isfinite(bar.open)) continue;
         CGFloat x = plot.origin.x + (i + count * 0.5) * slotWidth;
-        [self drawBar:bar atX:x halfWidth:MIN(10, count * slotWidth * 0.33) price:price volume:volume context:context];
+        [self drawBar:bar atX:x halfWidth:MIN(10, count * slotWidth * 0.33)
+                price:panels.price volume:panels.volume context:context];
     }
-    [self drawAverages:_priceAverages inPlot:price slotWidth:slotWidth stride:stride context:context];
-    if (!CGRectIsEmpty(volume) && _volumeMaximum > 0) {
-        [self drawAverages:_volumeAverages inPlot:volume slotWidth:slotWidth stride:stride context:context];
+    [self drawOverlaysInPlot:panels.price slotWidth:slotWidth stride:indicatorStride context:context];
+    [self drawAverages:_priceAverages inPlot:panels.price slotWidth:slotWidth stride:indicatorStride context:context];
+    if (!CGRectIsEmpty(panels.volume) && _volumeMaximum > 0) {
+        [self drawAverages:_volumeAverages inPlot:panels.volume slotWidth:slotWidth stride:indicatorStride context:context];
     }
-    [self drawAxesInPlot:plot price:price volume:volume slotWidth:slotWidth context:context];
-    if (_selectedSampleIndex != NSNotFound) [self drawCrosshairInPlot:plot price:price slotWidth:slotWidth context:context];
-    if (_showsLatestPrice && NSMaxRange(_visibleRange) == _renderedSamples.count) [self drawLatestPriceInPlot:price context:context];
+    for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
+        if (!CGRectIsEmpty(panels.studies[i])) {
+            [self drawIndicatorPanel:&JHFinancialPanelDefinitions[i] inPlot:panels.studies[i]
+                            slotWidth:slotWidth stride:indicatorStride context:context];
+        }
+    }
+    [self drawAxesInPlot:plot price:panels.price volume:panels.volume slotWidth:slotWidth context:context];
+    if (_showsLatestPrice && NSMaxRange(_visibleRange) == _renderedSamples.count) {
+        [self drawLatestPriceInPlot:panels.price context:context];
+    }
 }
 
-/// 每条均线使用一次描边。密集时按原始时间顺序连接每组的最小和最大值。
+/// 各条均线与指标使用固定颜色，避免在每帧分配配色对象。
+static UIColor *JHFinancialSeriesColor(NSUInteger index) {
+    static NSArray<UIColor *> *colors;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        colors = @[
+            [UIColor colorWithRed:0.68 green:0.39 blue:0.04 alpha:1],
+            [UIColor colorWithRed:0.68 green:0.22 blue:0.52 alpha:1],
+            [UIColor colorWithRed:0.34 green:0.35 blue:0.73 alpha:1],
+            [UIColor colorWithRed:0.12 green:0.49 blue:0.55 alpha:1],
+            [UIColor colorWithRed:0.51 green:0.27 blue:0.65 alpha:1],
+            [UIColor colorWithRed:0.23 green:0.45 blue:0.73 alpha:1]
+        ];
+    });
+    return colors[index % colors.count];
+}
+
+/// 价格与成交量均线沿用各自的轴域。
 - (void)drawAverages:(NSArray<JHFinancialAverage *> *)averages inPlot:(CGRect)plot
            slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
-    if (!averages.count) return;
-    NSArray<UIColor *> *colors = @[
-        [UIColor colorWithRed:0.68 green:0.39 blue:0.04 alpha:1],
-        [UIColor colorWithRed:0.68 green:0.22 blue:0.52 alpha:1],
-        [UIColor colorWithRed:0.34 green:0.35 blue:0.73 alpha:1]
-    ];
-    CGFloat labelX = CGRectGetMinX(plot);
-    CGFloat fontSize = self.xDescTextFontSize;
-    NSUInteger end = NSMaxRange(_visibleRange);
-    NSUInteger legendIndex = _selectedSampleIndex == NSNotFound ? end - 1 : _selectedSampleIndex;
-    CGContextSaveGState(context);
-    CGContextSetLineWidth(context, 1.15);
     for (NSUInteger index = 0; index < averages.count; index++) {
         JHFinancialAverage *average = averages[index];
-        UIColor *color = colors[index % colors.count];
-        const double *values = average.values.bytes;
-        CGContextSetStrokeColorWithColor(context, color.CGColor);
-        BOOL hasPrevious = NO;
-        for (NSUInteger i = _visibleRange.location; i < end; i += stride) {
-            NSUInteger minimum = NSNotFound, maximum = NSNotFound;
-            NSUInteger bucketEnd = i + MIN(stride, end - i);
-            for (NSUInteger j = i; j < bucketEnd; j++) {
-                double value = values[j];
-                if (!isfinite(value)) continue;
-                if (minimum == NSNotFound || value < values[minimum]) minimum = j;
-                if (maximum == NSNotFound || value > values[maximum]) maximum = j;
-            }
-            if (minimum == NSNotFound) {
-                hasPrevious = NO;
-                continue;
-            }
-            NSUInteger positions[] = {MIN(minimum, maximum), MAX(minimum, maximum)};
-            NSUInteger points = minimum == maximum ? 1 : 2;
-            for (NSUInteger p = 0; p < points; p++) {
-                NSUInteger j = positions[p];
-                double value = values[j];
-                CGFloat x = plot.origin.x + (j - _visibleRange.location + 0.5) * slotWidth;
-                CGFloat y = average.volume ? CGRectGetMaxY(plot) - (value / _volumeMaximum) * plot.size.height
-                                           : [self priceY:value plot:plot];
-                if (hasPrevious) CGContextAddLineToPoint(context, x, y);
-                else CGContextMoveToPoint(context, x, y);
-                hasPrevious = YES;
-            }
-        }
-        CGContextStrokePath(context);
-        if (!isfinite(values[legendIndex])) continue;
-        NSString *label = [NSString stringWithFormat:@"MA%lu %.5g", (unsigned long)average.period, values[legendIndex]];
-        CGFloat width = [self sizeOfStringWithMaxSize:plot.size textFont:fontSize aimString:label].width;
-        if (labelX + width > CGRectGetMaxX(plot)) continue;
-        [self drawText:label andContext:context atPoint:CGPointMake(labelX, MAX(0, CGRectGetMinY(plot) - fontSize - 2))
-             WithColor:color andFontSize:fontSize];
-        labelX += width + 8;
+        [self strokeIndicator:average.series color:JHFinancialSeriesColor(index) inPlot:plot slotWidth:slotWidth
+                        stride:stride minimum:average.volume ? 0 : _priceMinimum
+                       maximum:average.volume ? _volumeMaximum : _priceMaximum context:context];
     }
-    CGContextRestoreGState(context);
+}
+
+/// 密集视图从极值摘要绘制，常规视图保留各根的完整指标值与空位。
+- (void)strokeIndicator:(JHFinancialIndicatorSeries *)series color:(UIColor *)color inPlot:(CGRect)plot
+               slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride minimum:(double)minimum maximum:(double)maximum
+                 context:(CGContextRef)context {
+    if (!series) return;
+    NSUInteger start = _visibleRange.location, end = NSMaxRange(_visibleRange);
+    CGContextSetLineWidth(context, 1.15);
+    CGContextSetStrokeColorWithColor(context, color.CGColor);
+    BOOL connecting = NO;
+    const JHFinancialExtrema *buckets = stride > 1 ? [series denseExtremaInRange:_visibleRange stride:stride] : NULL;
+    const double *values = series.values.bytes;
+    for (NSUInteger i = start, bucket = 0; i < end; i += stride, bucket++) {
+        JHFinancialExtrema extrema = buckets ? buckets[bucket] : (JHFinancialExtrema){values[i], values[i], i, i};
+        if (extrema.lowIndex == NSNotFound || !isfinite(extrema.low)) {
+            connecting = NO;
+            continue;
+        }
+        NSUInteger first = MIN(extrema.lowIndex, extrema.highIndex), last = MAX(extrema.lowIndex, extrema.highIndex);
+        NSUInteger indices[] = {first, last};
+        for (NSUInteger j = 0; j < (first == last ? 1u : 2u); j++) {
+            NSUInteger index = indices[j];
+            double value = index == extrema.lowIndex ? extrema.low : extrema.high;
+            CGFloat x = plot.origin.x + (index - start + 0.5) * slotWidth;
+            CGFloat y = CGRectGetMaxY(plot) - JHFinancialFraction(value, minimum, maximum) * plot.size.height;
+            if (connecting) CGContextAddLineToPoint(context, x, y);
+            else CGContextMoveToPoint(context, x, y);
+            connecting = YES;
+        }
+    }
+    CGContextStrokePath(context);
+}
+
+/// 上下轨用共享横坐标填充；缺失窗口处分段，缩小后仍保留带宽的极值。
+- (void)fillBollingerInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
+    JHFinancialIndicatorSeries *upper = [_indicatorValues seriesForLine:JHFinancialLineBollingerUpper];
+    JHFinancialIndicatorSeries *lower = [_indicatorValues seriesForLine:JHFinancialLineBollingerLower];
+    typedef struct { CGPoint top, bottom; } Band;
+    NSUInteger count = (_visibleRange.length - 1) / stride + 1;
+    NSMutableData *buffer = [NSMutableData dataWithLength:count * sizeof(Band)];
+    Band *bands = buffer.mutableBytes;
+    const JHFinancialExtrema *tops = stride > 1 ? [upper denseExtremaInRange:_visibleRange stride:stride] : NULL;
+    const JHFinancialExtrema *bottoms = stride > 1 ? [lower denseExtremaInRange:_visibleRange stride:stride] : NULL;
+    const double *upperValues = upper.values.bytes, *lowerValues = lower.values.bytes;
+    for (NSUInteger i = 0; i < count; i++) {
+        NSUInteger offset = i * stride;
+        NSUInteger length = MIN(stride, _visibleRange.length - offset);
+        NSUInteger index = _visibleRange.location + offset;
+        double top = tops ? tops[i].high : upperValues[index];
+        double bottom = bottoms ? bottoms[i].low : lowerValues[index];
+        CGFloat x = plot.origin.x + (offset + length * 0.5) * slotWidth;
+        bands[i].top = CGPointMake(x, isfinite(top) ? [self priceY:top plot:plot] : NAN);
+        bands[i].bottom = CGPointMake(x, isfinite(bottom) ? [self priceY:bottom plot:plot] : NAN);
+    }
+    CGContextSetFillColorWithColor(context, [JHFinancialSeriesColor(5) colorWithAlphaComponent:0.12].CGColor);
+    NSUInteger start = 0;
+    while (start < count) {
+        if (!isfinite(bands[start].top.y)) {
+            start++;
+            continue;
+        }
+        NSUInteger end = start + 1;
+        CGContextMoveToPoint(context, bands[start].top.x, bands[start].top.y);
+        for (; end < count && isfinite(bands[end].top.y); end++) {
+            CGContextAddLineToPoint(context, bands[end].top.x, bands[end].top.y);
+        }
+        for (NSUInteger i = end; i > start; i--) {
+            CGContextAddLineToPoint(context, bands[i - 1].bottom.x, bands[i - 1].bottom.y);
+        }
+        CGContextClosePath(context);
+        start = end;
+    }
+    CGContextFillPath(context);
+}
+
+/// Supertrend 的上下趋势分开描边，切换时断线并使用涨跌色。
+- (UIColor *)colorForOverlay:(const JHFinancialOverlay *)overlay {
+    if (overlay->line == JHFinancialLineTrendUp) return _risingColor;
+    if (overlay->line == JHFinancialLineTrendDown) return _fallingColor;
+    return JHFinancialSeriesColor(overlay->color);
+}
+
+/// 主图指标共用价格轴和每根蜡烛的横向槽位。
+- (void)drawOverlaysInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
+    if (!(_indicators & JHFinancialOverlayFlags)) return;
+    if (_indicators & JHFinancialIndicatorBollingerBands) [self fillBollingerInPlot:plot slotWidth:slotWidth stride:stride context:context];
+    for (NSUInteger i = 0; i < JHFinancialOverlayCount; i++) {
+        const JHFinancialOverlay *overlay = &JHFinancialOverlays[i];
+        JHFinancialIndicatorSeries *series = [_indicatorValues seriesForLine:overlay->line];
+        if (!series) continue;
+        [self strokeIndicator:series color:[self colorForOverlay:overlay] inPlot:plot slotWidth:slotWidth stride:stride
+                      minimum:_priceMinimum maximum:_priceMaximum context:context];
+    }
+}
+
+/// MACD 柱以零为中心。每组摘要同时保留正、负峰值。
+- (void)drawMACDHistogramInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride
+                     magnitude:(double)magnitude context:(CGContextRef)context {
+    JHFinancialIndicatorSeries *series = [_indicatorValues seriesForLine:JHFinancialLineHistogram];
+    NSUInteger start = _visibleRange.location, end = NSMaxRange(_visibleRange);
+    CGFloat zero = CGRectGetMidY(plot);
+    CGMutablePathRef positive = CGPathCreateMutable(), negative = CGPathCreateMutable();
+    const JHFinancialExtrema *buckets = stride > 1 ? [series denseExtremaInRange:_visibleRange stride:stride] : NULL;
+    const double *values = series.values.bytes;
+    for (NSUInteger i = start, bucket = 0; i < end; i += stride, bucket++) {
+        NSUInteger count = MIN(stride, end - i);
+        double high = buckets ? buckets[bucket].high : values[i], low = buckets ? buckets[bucket].low : values[i];
+        CGFloat width = count * slotWidth, x = plot.origin.x + (i - start) * slotWidth + width * 0.15;
+        CGFloat top = fmax(0, high / magnitude) * plot.size.height * 0.5;
+        CGFloat bottom = fmax(0, -low / magnitude) * plot.size.height * 0.5;
+        if (top > 0) CGPathAddRect(positive, NULL, CGRectMake(x, zero - top, width * 0.70, top));
+        if (bottom > 0) CGPathAddRect(negative, NULL, CGRectMake(x, zero, width * 0.70, bottom));
+    }
+    CGContextSetFillColorWithColor(context, [_risingColor colorWithAlphaComponent:0.55].CGColor);
+    CGContextAddPath(context, positive);
+    CGContextFillPath(context);
+    CGContextSetFillColorWithColor(context, [_fallingColor colorWithAlphaComponent:0.55].CGColor);
+    CGContextAddPath(context, negative);
+    CGContextFillPath(context);
+    CGPathRelease(positive);
+    CGPathRelease(negative);
+}
+
+/// 画一条参考线和对应的副图轴标签。
+- (void)drawIndicatorGuide:(double)value minimum:(double)minimum maximum:(double)maximum
+                    inPlot:(CGRect)plot context:(CGContextRef)context {
+    CGFloat y = CGRectGetMaxY(plot) - JHFinancialFraction(value, minimum, maximum) * plot.size.height;
+    [self drawLineWithContext:context andStarPoint:CGPointMake(CGRectGetMinX(plot), y)
+                  andEndPoint:CGPointMake(CGRectGetMaxX(plot), y) andIsDottedLine:YES andColor:self.xAndYLineColor];
+    [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", value] x:CGRectGetMinX(plot) y:y context:context];
+}
+
+/// 不同指标用各自的轴域，共享交互时间轴。KDJ 保留越过 0/100 的 J 值。
+- (void)drawIndicatorPanel:(const JHFinancialPanelDefinition *)definition inPlot:(CGRect)plot
+                 slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
+    JHFinancialIndicators indicator = definition->indicator;
+    BOOL percentAxis = indicator == JHFinancialIndicatorRSI || indicator == JHFinancialIndicatorDMI;
+    BOOL kdj = indicator == JHFinancialIndicatorKDJ;
+    double minimum = percentAxis || kdj ? 0 : INFINITY;
+    double maximum = percentAxis || kdj ? 100 : -INFINITY;
+    JHFinancialIndicatorSeries *series[3] = {nil};
+    for (NSUInteger i = 0; i < definition->count; i++) {
+        series[i] = [_indicatorValues seriesForLine:definition->lines[i]];
+        if (!percentAxis) {
+            JHFinancialExtrema extrema = [series[i] extremaInRange:_visibleRange];
+            minimum = fmin(minimum, extrema.low);
+            maximum = fmax(maximum, extrema.high);
+        }
+    }
+    NSUInteger count = definition->count;
+    if (indicator == JHFinancialIndicatorMACD) {
+        double magnitude = fmax(fabs(minimum), fabs(maximum));
+        if (!isfinite(magnitude) || magnitude == 0) magnitude = 1;
+        minimum = -magnitude;
+        maximum = magnitude;
+        [self drawIndicatorGuide:0 minimum:minimum maximum:maximum inPlot:plot context:context];
+        [self drawMACDHistogramInPlot:plot slotWidth:slotWidth stride:stride magnitude:magnitude context:context];
+        count = 2;
+    } else if (indicator == JHFinancialIndicatorRSI || kdj) {
+        [self drawIndicatorGuide:kdj ? 20 : 30 minimum:minimum maximum:maximum inPlot:plot context:context];
+        [self drawIndicatorGuide:kdj ? 80 : 70 minimum:minimum maximum:maximum inPlot:plot context:context];
+    } else if (indicator == JHFinancialIndicatorDMI) {
+        [self drawIndicatorGuide:25 minimum:minimum maximum:maximum inPlot:plot context:context];
+    } else {
+        if (!isfinite(maximum)) { minimum = 0; maximum = 1; }
+        if (minimum == maximum) {
+            double padding = fmax(1, fabs(maximum) * 0.05);
+            maximum = fmin(DBL_MAX, maximum + padding);
+            minimum = indicator == JHFinancialIndicatorATR ? fmax(0, minimum - padding) : fmax(-DBL_MAX, minimum - padding);
+        }
+        [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", maximum] x:CGRectGetMinX(plot) y:CGRectGetMinY(plot) context:context];
+        [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", minimum] x:CGRectGetMinX(plot) y:CGRectGetMaxY(plot) context:context];
+    }
+    for (NSUInteger i = 0; i < count; i++) {
+        [self strokeIndicator:series[i] color:JHFinancialSeriesColor(indicator == JHFinancialIndicatorRSI ? 2 : i)
+                       inPlot:plot slotWidth:slotWidth stride:stride minimum:minimum maximum:maximum context:context];
+    }
 }
 
 /// 报价标签与最新收盘共享价格轴位置，浏览早于最新的窗口时不占用图面。
@@ -674,10 +1075,7 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     CGFloat fontSize = self.yDescTextFontSize;
     CGFloat height = ceil([UIFont systemFontOfSize:fontSize].lineHeight) + 4;
     CGRect badge = CGRectMake(x, y - height / 2, width, height);
-    CGContextSetFillColorWithColor(context, color.CGColor);
-    CGContextFillRect(context, badge);
-    [self drawText:[NSString stringWithFormat:@"%.8g", last.close] context:context atPoint:CGRectInset(badge, 2, 0)
-         WithColor:UIColor.whiteColor font:[UIFont systemFontOfSize:fontSize]];
+    [self drawBadge:[self priceText:last.close significantDigits:8] rect:badge color:color context:context];
 }
 
 /// 从可见日期中取少量均匀标签，并显示两个面板各自的数值轴。
@@ -691,10 +1089,12 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
     for (NSUInteger i = 0; i <= steps; i++) {
         double fraction = i / (double)steps;
         double priceValue = _priceMinimum * (1 - fraction) + _priceMaximum * fraction;
-        [self drawYLabel:priceValue x:plot.origin.x y:CGRectGetMaxY(price) - price.size.height * fraction context:context];
+        [self drawAxisLabel:[self priceText:priceValue significantDigits:5]
+                          x:plot.origin.x y:CGRectGetMaxY(price) - price.size.height * fraction context:context];
     }
     if (!CGRectIsEmpty(volume) && _volumeMaximum > 0) {
-        [self drawYLabel:_volumeMaximum x:volume.origin.x y:volume.origin.y context:context];
+        [self drawAxisLabel:[NSString stringWithFormat:@"%.5g", _volumeMaximum]
+                          x:volume.origin.x y:volume.origin.y context:context];
     }
     NSUInteger tickCount = MIN(_visibleRange.length, 10);
     NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:tickCount];
@@ -711,15 +1111,112 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
                       context:context];
 }
 
+/// 价格精度只作用于价格轴、最新价和 OHLC，成交量及指标保持各自格式。
+- (NSString *)priceText:(double)value significantDigits:(int)digits {
+    if (_priceDecimalPlaces < 0) return [NSString stringWithFormat:@"%.*g", digits, value];
+    return [NSString stringWithFormat:@"%.*f", (int)_priceDecimalPlaces, value];
+}
+
 /// 数值标签与对应的轴坐标保持一致。
-- (void)drawYLabel:(double)value x:(CGFloat)x y:(CGFloat)y context:(CGContextRef)context {
-    NSString *text = [NSString stringWithFormat:@"%.5g", value];
+- (void)drawAxisLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y context:(CGContextRef)context {
     CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];
     [self drawText:text andContext:context atPoint:CGPointMake(x - size.width - 4, y - size.height / 2)
          WithColor:self.xAndYLineColor andFontSize:self.yDescTextFontSize];
 }
 
-/// 十字线贯穿两个面板，横线标明选中周期的收盘价。
+/// 价格与日期标签共享相同的填充和字号。
+- (void)drawBadge:(NSString *)text rect:(CGRect)rect color:(UIColor *)color context:(CGContextRef)context {
+    if (rect.size.width <= 4 || CGRectIsEmpty(rect)) return;
+    CGContextSetFillColorWithColor(context, color.CGColor);
+    CGContextFillRect(context, rect);
+    [self drawText:text context:context atPoint:CGRectInset(rect, 2, 0) WithColor:UIColor.whiteColor
+              font:[UIFont systemFontOfSize:self.yDescTextFontSize]];
+}
+
+/// 在各副图上方绘制选中周期的均线数值，未选中时显示窗口末根。
+- (void)drawAverageLegend:(NSArray<JHFinancialAverage *> *)averages plot:(CGRect)plot
+                    index:(NSUInteger)index context:(CGContextRef)context {
+    CGFloat x = CGRectGetMinX(plot);
+    CGFloat fontSize = self.xDescTextFontSize;
+    CGFloat y = MAX(CGRectGetMinY(self.bounds), CGRectGetMinY(plot) - fontSize - 2);
+    for (NSUInteger i = 0; i < averages.count; i++) {
+        JHFinancialAverage *average = averages[i];
+        double value = ((const double *)average.values.bytes)[index];
+        if (!isfinite(value)) continue;
+        NSString *label = [NSString stringWithFormat:@"MA%lu %.5g", (unsigned long)average.period, value];
+        CGFloat width = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:label].width;
+        if (x + width > CGRectGetMaxX(plot)) break;
+        [self drawText:label andContext:context atPoint:CGPointMake(x, y) WithColor:JHFinancialSeriesColor(i) andFontSize:fontSize];
+        x += width + 8;
+    }
+}
+
+/// 指标副图在对应面板上方显示数值，包括尚未形成完整窗口时的占位。
+- (void)drawIndicatorLegends:(JHFinancialPanels)panels index:(NSUInteger)index context:(CGContextRef)context {
+    CGFloat fontSize = self.xDescTextFontSize, height = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
+    for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
+        CGRect plot = panels.studies[i];
+        if (CGRectIsEmpty(plot)) continue;
+        const JHFinancialPanelDefinition *definition = &JHFinancialPanelDefinitions[i];
+        BOOL compactMACD = definition->indicator == JHFinancialIndicatorMACD && plot.size.width < 190;
+        NSMutableString *legend = [NSMutableString string];
+        for (NSUInteger j = 0; j < definition->count; j++) {
+            double value = [_indicatorValues valueForLine:definition->lines[j] atIndex:index];
+            NSString *number = isfinite(value) ? [NSString stringWithFormat:@"%.*g", compactMACD ? 3 : 4, value] : @"–";
+            NSString *name = compactMACD && j > 0 ? (j == 1 ? @"S" : @"H") : definition->names[j];
+            [legend appendFormat:@"%@%@ %@", j ? @"  " : @"", name, number];
+        }
+        CGRect label = CGRectMake(plot.origin.x, plot.origin.y - height - 1, plot.size.width, height);
+        [self drawText:legend context:context atPoint:label WithColor:JHFinancialSeriesColor(definition->indicator == JHFinancialIndicatorRSI ? 2 : 0)
+                  font:[UIFont systemFontOfSize:fontSize]];
+    }
+}
+
+/// 价格叠加指标使用额外图例行，不挤占蜡烛或十字线的文字区域。
+- (void)drawOverlayLegendInPlot:(CGRect)plot index:(NSUInteger)index context:(CGContextRef)context {
+    if (!(_indicators & JHFinancialOverlayFlags)) return;
+    CGFloat fontSize = self.xDescTextFontSize, height = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
+    NSUInteger rows = [self overlayLegendRows];
+    CGFloat x = CGRectGetMinX(plot), y = CGRectGetMinY(plot) - rows * height - 2;
+    NSUInteger row = 0;
+    for (NSUInteger i = 0; i < JHFinancialOverlayCount; i++) {
+        const JHFinancialOverlay *overlay = &JHFinancialOverlays[i];
+        double value = [_indicatorValues valueForLine:overlay->line atIndex:index];
+        if (!isfinite(value)) continue;
+        NSString *text = [NSString stringWithFormat:@"%@ %.5g", overlay->name, value];
+        CGFloat width = ceil([self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:text].width);
+        if (x + width > CGRectGetMaxX(plot)) {
+            if (++row >= rows) break;
+            x = CGRectGetMinX(plot);
+            y += height;
+        }
+        if (x + width > CGRectGetMaxX(plot)) continue;
+        [self drawText:text andContext:context atPoint:CGPointMake(x, y) WithColor:[self colorForOverlay:overlay]
+           andFontSize:fontSize];
+        x += width + 8;
+    }
+}
+
+/// 动态读数使用独立的透明视图，跟手时不扫描可见数据或重画各面板。
+- (void)drawReadout {
+    CGRect plot = [self plotRect];
+    if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
+    JHFinancialPanels panels = [self panelsInPlot:plot];
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    NSUInteger index = _selectedSampleIndex == NSNotFound ? NSMaxRange(_visibleRange) - 1 : _selectedSampleIndex;
+    CGRect priceLegend = panels.price;
+    priceLegend.origin.y -= [self overlayLegendRows] * ceil([UIFont systemFontOfSize:self.xDescTextFontSize].lineHeight);
+    [self drawAverageLegend:_priceAverages plot:priceLegend index:index context:context];
+    [self drawOverlayLegendInPlot:panels.price index:index context:context];
+    if (!CGRectIsEmpty(panels.volume)) [self drawAverageLegend:_volumeAverages plot:panels.volume index:index context:context];
+    [self drawIndicatorLegends:panels index:index context:context];
+    if (_selectedSampleIndex != NSNotFound) {
+        [self updateVisibleScaleInPlot:plot];
+        [self drawCrosshairInPlot:plot price:panels.price slotWidth:plot.size.width / _visibleRange.length context:context];
+    }
+}
+
+/// 十字线贯穿所有面板，横线标明选中周期的收盘价。
 - (void)drawCrosshairInPlot:(CGRect)plot price:(CGRect)price slotWidth:(CGFloat)slotWidth context:(CGContextRef)context {
     JHFinancialSample *sample = [self sampleAtIndex:_selectedSampleIndex];
     if (!sample) return;
@@ -730,11 +1227,37 @@ static void JHFinancialSum(JHFinancialAverageWindow *window, double value) {
              andIsDottedLine:YES andColor:color];
     [self drawLineWithContext:context andStarPoint:CGPointMake(plot.origin.x, y) andEndPoint:CGPointMake(CGRectGetMaxX(plot), y)
              andIsDottedLine:YES andColor:color];
-    NSString *detail = [NSString stringWithFormat:@"%@  O %.5g  H %.5g  L %.5g  C %.5g  V %.5g",
-                        [_dateFormatter stringFromDate:sample.date], sample.open, sample.high, sample.low, sample.close, sample.volume];
-    CGRect label = CGRectMake(CGRectGetMinX(self.bounds) + 4, CGRectGetMinY(self.bounds) + 2,
-                              MAX(0, CGRectGetWidth(self.bounds) - 8), MAX(0, self.contentInsets.top - 2));
-    [self drawText:detail context:context atPoint:label WithColor:color font:[UIFont systemFontOfSize:self.xDescTextFontSize]];
+    NSString *date = [_dateFormatter stringFromDate:sample.date];
+    NSString *prices = [NSString stringWithFormat:@"O %@  H %@  L %@  C %@", [self priceText:sample.open significantDigits:5],
+                       [self priceText:sample.high significantDigits:5], [self priceText:sample.low significantDigits:5],
+                       [self priceText:sample.close significantDigits:5]];
+    UIFont *font = [UIFont systemFontOfSize:self.xDescTextFontSize];
+    CGRect text = CGRectMake(CGRectGetMinX(self.bounds) + 4, CGRectGetMinY(self.bounds) + 2,
+                             MAX(0, CGRectGetWidth(self.bounds) - 8), ceil(font.lineHeight));
+    if (!_showsCrosshairLabels) {
+        NSString *detail = [NSString stringWithFormat:@"%@  %@  V %.5g", date, prices, sample.volume];
+        [self drawText:detail context:context atPoint:text WithColor:color font:font];
+        return;
+    }
+    [self drawText:prices context:context atPoint:text WithColor:color font:font];
+    text.origin.y += text.size.height;
+    double base = fabs(sample.open);
+    double change = base > 0 ? 100 * (sample.close / base - sample.open / base) : NAN;
+    double range = base > 0 ? 100 * (sample.high / base - sample.low / base) : NAN;
+    NSString *changeText = isfinite(change) ? [NSString stringWithFormat:@"%+.2f%%", change] : @"–";
+    NSString *rangeText = isfinite(range) ? [NSString stringWithFormat:@"%.2f%%", range] : @"–";
+    NSString *stats = [NSString stringWithFormat:@"V %.5g  Δ %@  Range %@", sample.volume, changeText, rangeText];
+    [self drawText:stats context:context atPoint:text WithColor:color font:font];
+
+    CGFloat badgeHeight = ceil([UIFont systemFontOfSize:self.yDescTextFontSize].lineHeight) + 3;
+    CGFloat right = CGRectGetMaxX(plot);
+    CGRect priceBadge = CGRectMake(right, y - badgeHeight / 2, CGRectGetMaxX(self.bounds) - right, badgeHeight);
+    [self drawBadge:[self priceText:sample.close significantDigits:8] rect:priceBadge color:color context:context];
+    CGFloat dateWidth = MIN(CGRectGetWidth(self.bounds), 6 + ceil([self sizeOfStringWithMaxSize:XORYLINEMAXSIZE
+                                                            textFont:self.yDescTextFontSize aimString:date].width));
+    CGFloat dateX = MAX(CGRectGetMinX(self.bounds), MIN(x - dateWidth / 2, CGRectGetMaxX(self.bounds) - dateWidth));
+    CGFloat dateY = MIN(CGRectGetMaxY(plot) + 2, CGRectGetMaxY(self.bounds) - badgeHeight);
+    [self drawBadge:date rect:CGRectMake(dateX, dateY, dateWidth, badgeHeight) color:color context:context];
 }
 
 @end
