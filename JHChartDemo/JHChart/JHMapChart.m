@@ -118,9 +118,9 @@ static CGPoint JHMapProject(CGPoint degrees, JHMapChartProjection projection) {
 
 /// 将色域以外的值限制到最近的颜色端点。
 static double JHMapFraction(double value, double minimum, double maximum) {
+    if (value < minimum) return 0;
+    if (value > maximum) return 1;
     if (minimum == maximum) return 0.5;
-    if (value <= minimum) return 0;
-    if (value >= maximum) return 1;
     double span = maximum - minimum;
     return isfinite(span) ? (value - minimum) / span : (value / 2 - minimum / 2) / (maximum / 2 - minimum / 2);
 }
@@ -132,6 +132,8 @@ static double JHMapLinearColorComponent(double component) {
 
 @interface JHMapChart ()
 @property (nonatomic, copy) NSArray<JHMapShape *> *shapes;
+@property (nonatomic, copy) NSArray<JHMapRegion *> *projectedRegions;
+@property (nonatomic) JHMapChartProjection renderedProjection;
 @property (nonatomic) CGRect projectedBounds;
 @property (nonatomic) double colorMinimum;
 @property (nonatomic) double colorMaximum;
@@ -166,11 +168,13 @@ static double JHMapLinearColorComponent(double component) {
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)]];
 }
 
-/// 仅在提交时投影地理边界并从参与绘制的区域计算最小值、最大值。
-- (void)showAnimation {
+/// 区域数据不可变，仅在区域或投影变化时重建路径。
+- (void)updateProjectedShapes {
+    if (_shapes && _renderedProjection == _projection && _projectedRegions == _regions) return;
+    _projectedRegions = _regions;
+    _renderedProjection = _projection;
     NSMutableArray<JHMapShape *> *shapes = [NSMutableArray arrayWithCapacity:_regions.count];
     CGRect bounds = CGRectNull;
-    double minimum = INFINITY, maximum = -INFINITY;
     for (JHMapRegion *region in _regions) {
         if (![region isKindOfClass:JHMapRegion.class]) continue;
         UIBezierPath *path = [UIBezierPath bezierPath];
@@ -188,13 +192,23 @@ static double JHMapLinearColorComponent(double component) {
         JHMapShape *shape = [JHMapShape new];
         shape.region = region;
         shape.path = path;
-        shape.value = JHMapNumber(_valuesByRegion[region.identifier]);
+        bounds = CGRectUnion(bounds, path.bounds);
+        [shapes addObject:shape];
+    }
+    _projectedBounds = bounds;
+    _shapes = shapes;
+}
+
+/// 刷新每个区域的数值和色阶，共用未变更的地图路径。
+- (void)showAnimation {
+    [self updateProjectedShapes];
+    double minimum = INFINITY, maximum = -INFINITY;
+    for (JHMapShape *shape in _shapes) {
+        shape.value = JHMapNumber(_valuesByRegion[shape.region.identifier]);
         if (isfinite(shape.value)) {
             minimum = fmin(minimum, shape.value);
             maximum = fmax(maximum, shape.value);
         }
-        bounds = CGRectUnion(bounds, path.bounds);
-        [shapes addObject:shape];
     }
     if (_colorDomain.count == 2) {
         double low = JHMapNumber(_colorDomain[0]), high = JHMapNumber(_colorDomain[1]);
@@ -206,14 +220,13 @@ static double JHMapLinearColorComponent(double component) {
     _hasValues = isfinite(minimum);
     _colorMinimum = minimum;
     _colorMaximum = maximum;
-    _projectedBounds = bounds;
-    _shapes = shapes;
     [self setNeedsDisplay];
 }
 
 /// 清除已投影的区域与图例，输入可再次提交。
 - (void)clear {
     _shapes = nil;
+    _projectedRegions = nil;
     _projectedBounds = CGRectNull;
     _hasValues = NO;
     [self setNeedsDisplay];

@@ -33,7 +33,7 @@ typedef NS_OPTIONS(NSUInteger, JHFinancialIndicators) {
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
-/// 非有限值、越过最高／最低的开收盘价或负成交量会使初始化返回 nil。
+/// 时间、价格和成交量须为有限值；开收盘价超出高低区间或成交量为负时返回 nil。
 - (nullable instancetype)initWithDate:(NSDate *)date open:(double)open high:(double)high low:(double)low
                                  close:(double)close volume:(double)volume NS_DESIGNATED_INITIALIZER;
 
@@ -76,7 +76,7 @@ typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nul
 /// 简单移动平均的周期数，单位为 K 线根数。空数组隐藏均线，缺少完整周期的点留空。
 @property (nonatomic, copy) NSArray<NSNumber *> *priceMovingAveragePeriods;
 @property (nonatomic, copy) NSArray<NSNumber *> *volumeMovingAveragePeriods;
-/// 可同时启用主图叠加和副图指标，默认均关闭。
+/// 可同时启用主图叠加和副图指标，默认均关闭。大批量数据的指标在后台重算。
 @property (nonatomic, assign) JHFinancialIndicators indicators;
 /// VWAP 以本时区的日历日重置，默认 UTC。成交价使用每根 K 线的 (H + L + C) / 3。
 @property (nonatomic, copy) NSTimeZone *vwapTimeZone;
@@ -91,12 +91,14 @@ typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nul
 @property (nonatomic, readonly) NSUInteger selectedSampleIndex;
 
 /// 切换交易对或周期时提交新数据，重置为最近 60 根并使旧的历史回调失效。
+/// 大批量数据先更新蜡烛，指标在后台重算完成后显示。
 - (void)resetWithSamples:(nullable NSArray<JHFinancialSample *> *)samples;
 
 /// 同开盘时间替换末根，较新时间追加。已提交的空数据也可以追加，较早的更新返回 NO。
 - (BOOL)upsertSample:(JHFinancialSample *)sample;
 
 /// 前插升序历史并保留可见时间范围。忽略和当前数据重叠的尾段，返回实际插入数量。
+/// 数据和选中索引立即更新。较长历史的递推指标会在后台重算，完成前暂时留空。
 - (NSUInteger)prependSamples:(NSArray<JHFinancialSample *> *)samples;
 
 /// 保持当前缩放并回到最新行情，继续跟随新增 K 线。

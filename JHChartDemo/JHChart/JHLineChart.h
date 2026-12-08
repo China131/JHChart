@@ -94,7 +94,8 @@ typedef NS_ENUM(NSInteger, JHLineChartAreaStacking) {
 
 
 /**
- *  Line width (the value of non drawn path width, only refers to the X, Y axis scale line width)
+ *  Width of the axes, tick marks and grid lines. Default is 0.5 pt.
+ *  Nonpositive or non-finite values restore the default.
  */
 @property (assign, nonatomic) CGFloat lineWidth;
 

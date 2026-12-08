@@ -72,6 +72,7 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
 @property (nonatomic, strong) NSMutableData *rowBottoms;
 @property (nonatomic, copy) NSArray *viewportLayoutInputs;
 @property (nonatomic, strong) UITapGestureRecognizer *cellTap;
+@property (nonatomic) BOOL renderingCleared;
 @property (nonatomic, strong) NSCache<NSNumber *, NSCache<NSString *, NSNumber *> *> *bodyHeightCache;
 @property (nonatomic, strong) UIFont *bodyHeightCacheFont;
 @property (nonatomic, weak) UIScrollView *viewportScrollView;
@@ -202,7 +203,7 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
         if (ancestor.clipsToBounds) visible = CGRectIntersection(visible, [self convertRect:ancestor.bounds fromView:ancestor]);
     }
     if (CGRectIsEmpty(visible)) {
-        if (!_viewportView.hidden) [self clear];
+        if (!_viewportView.hidden) [self removeTableContentViews];
         _viewportView.hidden = YES;
         return;
     }
@@ -265,16 +266,21 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
 
 /// 只绘制当前画布覆盖的表头和正文，坐标仍基于整张表。
 - (void)drawTableInRect:(CGRect)visibleRect {
+    if (_renderingCleared) return;
+    CGPoint origin = self.bounds.origin;
+    visibleRect = CGRectOffset(visibleRect, -origin.x, -origin.y);
     CGFloat visibleTop = CGRectGetMinY(visibleRect);
     CGFloat visibleBottom = CGRectGetMaxY(visibleRect);
     [self layoutThroughY:visibleBottom];
     NSUInteger first = [self firstRowEndingAfterY:visibleTop];
     __attribute__((objc_precise_lifetime)) NSData *rowBottoms = _rowBottoms;
     NSArray<NSArray *> *rows = _layoutRows;
-    [self clear];
+    [self removeTableContentViews];
     _lastY = _beginSpace;
     
     CGContextRef context = UIGraphicsGetCurrentContext();
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, origin.x, origin.y);
     /*        表格四周线条         */
     
     /*        上         */
@@ -414,6 +420,7 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
         }
         _lastY = bottom;
     }
+    CGContextRestoreGState(context);
 }
 
 /// 自定义视图与默认文本共用单元格布局。
@@ -567,9 +574,16 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
 /// 仅在调用方实现选择回调时启用单击手势。
 - (void)setDelegate:(id<JHTableChartDelegate>)delegate {
     _delegate = delegate;
-    _cellTap.enabled = [delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)] ||
-                       [delegate respondsToSelector:@selector(tableChart:didSelectColumnTitleAtIndex:)] ||
-                       [delegate respondsToSelector:@selector(tableChartDidSelectTitle:)];
+    [self updateCellTap];
+}
+
+/// 清空期间禁用选择，重新展示时按当前代理恢复。
+- (void)updateCellTap {
+    id<JHTableChartDelegate> delegate = _delegate;
+    _cellTap.enabled = !_renderingCleared &&
+        ([delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)] ||
+         [delegate respondsToSelector:@selector(tableChart:didSelectColumnTitleAtIndex:)] ||
+         [delegate respondsToSelector:@selector(tableChartDidSelectTitle:)]);
 }
 
 /// 自定义单元格中的按钮等控件保留自己的点击行为。
@@ -582,8 +596,11 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
 
 /// 把视图坐标转换为与绘制一致的行、列和子行。
 - (void)selectCellAtPoint:(CGPoint)point {
+    if (_renderingCleared) return;
     id<JHTableChartDelegate> delegate = self.delegate;
     if (!CGRectContainsPoint(self.bounds, point)) return;
+    point.x -= CGRectGetMinX(self.bounds);
+    point.y -= CGRectGetMinY(self.bounds);
     [self layoutThroughY:point.y];
     if (point.x < _beginSpace || point.x >= _beginSpace + _tableWidth || point.y < _beginSpace) return;
     CGFloat y = _beginSpace;
@@ -637,6 +654,8 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
  *  绘制图形
  */
 -(void)showAnimation{
+    _renderingCleared = NO;
+    [self updateCellTap];
     [self updateViewport];
     [self setNeedsDisplay];
 }
@@ -687,20 +706,28 @@ static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
     }
     return self.bodyTextColor;
 }
-///清空表格
 /// 登记由代理交给表格管理的视图，保留使用者自行添加的视图。
 - (void)addTableContentView:(UIView *)view {
+    view.frame = CGRectOffset(view.frame, CGRectGetMinX(self.bounds), CGRectGetMinY(self.bounds));
     [_contentViews addObject:view];
     [self addSubview:view];
 }
 
-/// 在重绘前移走上一轮生成的表格内容。
--(void)clear{
-    //移除视图上的所有子视图
+/// 在重绘前移走上一轮由代理生成的视图。
+- (void)removeTableContentViews {
     for (UIView *sub in _contentViews) {
         [sub removeFromSuperview];
     }
     [_contentViews removeAllObjects];
+}
+
+/// 清空普通画布、视口画布和选择状态，保留配置供下次展示。
+- (void)clear {
+    _renderingCleared = YES;
+    [self updateCellTap];
+    [self removeTableContentViews];
+    self.layer.contents = nil;
+    _viewportView.layer.contents = nil;
 }
 
 @end

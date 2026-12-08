@@ -662,9 +662,9 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 }
 
 /// 以数值刻度为坐标范围，散点与轴刻度共用相同的变换。
-- (void)updateScale {
-    _displayTicks = [_xLineDataArray copy];
-    self.chartOrigin = CGPointMake(self.contentInsets.left, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
+- (void)updateScaleWithTicks:(NSArray *)ticks {
+    _displayTicks = ticks;
+    self.chartOrigin = CGPointMake(CGRectGetMinX(self.bounds) + self.contentInsets.left, CGRectGetMaxY(self.bounds) - self.contentInsets.bottom);
     _plotWidth = MAX(0, CGRectGetWidth(self.bounds) - self.contentInsets.left - self.contentInsets.right - 10);
     _plotHeight = MAX(0, CGRectGetHeight(self.bounds) - self.contentInsets.top - self.contentInsets.bottom - 10);
     _minX = [_displayTicks.firstObject doubleValue];
@@ -681,8 +681,8 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
     _minY = _bubbleInset = 0;
     CGFloat maximum = 0;
     for (NSValue *value in _valueDataArray) {
-        CGFloat y = value.CGPointValue.y;
-        if (isfinite(y)) maximum = MAX(maximum, y);
+        CGPoint point = value.CGPointValue;
+        if (isfinite(point.x) && isfinite(point.y)) maximum = MAX(maximum, point.y);
     }
     _maxY = maximum > 0 && maximum < 1 ? maximum : MAX(5, ceil(maximum / 5) * 5);
 }
@@ -766,16 +766,19 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     [_pointsLayer removeFromSuperlayer];
     _pointsLayer = nil;
     _stampCache = nil;
+    _displayTicks = nil;
+    [self setNeedsDisplay];
 }
 
 /// 绘制共享坐标范围的轴和刻度，小数值使用有效数字。
 - (void)drawRect:(CGRect)rect {
+    if (!_hasRendered) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGPoint origin = self.chartOrigin;
-    [self drawLineWithContext:context andStarPoint:origin andEndPoint:CGPointMake(origin.x, self.contentInsets.top)
+    [self drawLineWithContext:context andStarPoint:origin andEndPoint:CGPointMake(origin.x, CGRectGetMinY(self.bounds) + self.contentInsets.top)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
     [self drawLineWithContext:context andStarPoint:origin
-                  andEndPoint:CGPointMake(CGRectGetWidth(self.bounds) - self.contentInsets.right, origin.y)
+                  andEndPoint:CGPointMake(CGRectGetMaxX(self.bounds) - self.contentInsets.right, origin.y)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
 
     for (NSUInteger i = 0; i <= 6; i++) {
@@ -804,8 +807,9 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 
 /// 按当前尺寸更新坐标、刻度和散点图层。
 - (void)renderPoints {
-    NSArray *inputs = [self pointRenderingInputs];
-    CGPoint axisOrigin = CGPointMake(self.contentInsets.left, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
+    NSArray *ticks = _xLineDataArray ? [[NSArray alloc] initWithArray:_xLineDataArray copyItems:YES] : @[];
+    NSArray *inputs = [self pointRenderingInputsWithTicks:ticks];
+    CGPoint axisOrigin = CGPointMake(CGRectGetMinX(self.bounds) + self.contentInsets.left, CGRectGetMaxY(self.bounds) - self.contentInsets.bottom);
     if (_hasRendered && CGPointEqualToPoint(self.chartOrigin, axisOrigin) && [_renderedInputs isEqualToArray:inputs]) return;
 
     [_pointsLayer removeFromSuperlayer];
@@ -813,7 +817,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     _hasRendered = YES;
     _renderedInputs = inputs;
     _renderedBounds = self.bounds;
-    [self updateScale];
+    [self updateScaleWithTicks:ticks];
     [self setNeedsDisplay];
     if (_displayTicks.count && _valueDataArray.count >= JHDenseScatterPointCount && !CGRectIsEmpty(self.bounds)) {
         [self drawDensePoints];
@@ -838,11 +842,11 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 }
 
 /// 保存数据、坐标及颜色快照，重复提交时保留已画好的散点画布和刻度。
-- (NSArray *)pointRenderingInputs {
+- (NSArray *)pointRenderingInputsWithTicks:(NSArray *)ticks {
     return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
              @(self.contentScaleFactor), @(_maxRadius), @(_levelEnable),
              @[@(self.xDescTextFontSize), @(self.yDescTextFontSize), self.xAndYLineColor ?: NSNull.null],
-             [_valueDataArray copy] ?: @[], _xLineDataArray ? [[NSArray alloc] initWithArray:_xLineDataArray copyItems:YES] : @[],
+             [_valueDataArray copy] ?: @[], ticks,
              _levelValueArray ? [[NSArray alloc] initWithArray:_levelValueArray copyItems:YES] : @[],
              [_levelColorArray copy] ?: @[], _bubbleSizeArray ?: NSNull.null, self.traitCollection];
 }
@@ -909,6 +913,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     }
     JHScatterPointsLayer *layer = [JHScatterPointsLayer layer];
     layer.frame = self.bounds;
+    layer.bounds = self.bounds;
     layer.contentsScale = self.contentScaleFactor;
     layer.colors = colors;
     layer.dots = dots;

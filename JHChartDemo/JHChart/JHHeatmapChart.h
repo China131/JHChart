@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL showsColorScale;
 
 /// 将日期按 calendar 的时区和每周起始日分到周列。区间包含首尾，当天多项数据取最新一项。
-/// 完成配置后调用 showAnimation。直接设置 values 可切回普通矩阵。
+/// 完成配置后调用 showAnimation。直接设置 values 可切回普通矩阵，自动生成的日期标签会被清除。
 - (void)setCalendarValues:(NSDictionary<NSDate *, NSNumber *> *)values
                  fromDate:(NSDate *)startDate
               throughDate:(NSDate *)endDate

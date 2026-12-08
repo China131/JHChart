@@ -1,12 +1,15 @@
 #import "JHFinancialChart.h"
 #import "JHFinancialIndicatorsInternal.h"
 
+// 小批量同步更新，长历史的递推计算交给后台。
+static const NSUInteger JHFinancialBackgroundIndicatorThreshold = 4096;
+
 @implementation JHFinancialSample
 
 /// 保存不可变的行情采样，非法价格区间不进入图表。
 - (instancetype)initWithDate:(NSDate *)date open:(double)open high:(double)high low:(double)low
                         close:(double)close volume:(double)volume {
-    if (!date || !isfinite(open) || !isfinite(high) || !isfinite(low) || !isfinite(close) || !isfinite(volume) ||
+    if (!date || !isfinite(date.timeIntervalSinceReferenceDate) || !isfinite(open) || !isfinite(high) || !isfinite(low) || !isfinite(close) || !isfinite(volume) ||
         low > fmin(open, close) || high < fmax(open, close) || volume < 0) return nil;
     if ((self = [super init])) {
         _date = [date copy];
@@ -201,6 +204,8 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @property (nonatomic, copy) NSArray<JHFinancialAverage *> *priceAverages;
 @property (nonatomic, copy) NSArray<JHFinancialAverage *> *volumeAverages;
 @property (nonatomic, strong) JHFinancialIndicatorValues *indicatorValues;
+@property (nonatomic, strong) NSObject *indicatorRebuildRequest;
+@property (nonatomic) BOOL indicatorRebuildRunning;
 @property (nonatomic, strong) JHFinancialReadoutView *readout;
 @property (nonatomic, strong) NSObject *historyRequest;
 @property (nonatomic) BOOL requestedHistoryThisPan;
@@ -324,10 +329,60 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 重新生成已开启指标的缓存，保留当前的可见窗口。
+/// 小批量同步计算，大批量先显示蜡烛并在后台重建指标。
 - (void)rebuildIndicators {
-    _indicatorValues = _indicators ? [[JHFinancialIndicatorValues alloc] initWithIndicators:_indicators timeZone:_vwapTimeZone] : nil;
-    [_indicatorValues rebuildWithSamples:_renderedSamples];
+    _indicatorRebuildRequest = nil;
+    _indicatorValues = nil;
+    if (_indicators) {
+        if (_renderedSamples.count >= JHFinancialBackgroundIndicatorThreshold) {
+            _indicatorRebuildRequest = [NSObject new];
+            [self startPendingIndicatorRebuild];
+        } else {
+            _indicatorValues = [[JHFinancialIndicatorValues alloc] initWithIndicators:_indicators timeZone:_vwapTimeZone];
+            [_indicatorValues rebuildWithSamples:_renderedSamples];
+        }
+    }
+    _needsScale = YES;
+    [self setNeedsDisplay];
+}
+
+/// 用不可变快照重建指标。同一图表只运行一个后台任务，后续请求只保留最新配置。
+- (void)startPendingIndicatorRebuild {
+    NSObject *request = _indicatorRebuildRequest;
+    if (!request || _indicatorRebuildRunning) return;
+    _indicatorRebuildRunning = YES;
+    NSArray<JHFinancialSample *> *snapshot = [_renderedSamples copy];
+    JHFinancialIndicators indicators = _indicators;
+    NSTimeZone *timeZone = _vwapTimeZone;
+    __weak JHFinancialChart *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        JHFinancialIndicatorValues *values = [[JHFinancialIndicatorValues alloc] initWithIndicators:indicators timeZone:timeZone];
+        [values rebuildWithSamples:snapshot];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            JHFinancialChart *chart = weakSelf;
+            if (!chart) return;
+            chart.indicatorRebuildRunning = NO;
+            if (chart.indicatorRebuildRequest != request) {
+                [chart startPendingIndicatorRebuild];
+                return;
+            }
+            chart.indicatorRebuildRequest = nil;
+            [chart applyRebuiltIndicatorValues:values snapshot:snapshot];
+        });
+    });
+}
+
+/// 发布前补上后台计算期间的末根修订和新蜡烛，保留递推状态的连续性。
+- (void)applyRebuiltIndicatorValues:(JHFinancialIndicatorValues *)values
+                            snapshot:(NSArray<JHFinancialSample *> *)snapshot {
+    NSUInteger count = snapshot.count;
+    if (count && snapshot.lastObject != _renderedSamples[count - 1]) {
+        [values updateTail:_renderedSamples[count - 1] replacing:YES];
+    }
+    for (NSUInteger i = count; i < _renderedSamples.count; i++) {
+        [values updateTail:_renderedSamples[i] replacing:NO];
+    }
+    _indicatorValues = values;
     _needsScale = YES;
     [self setNeedsDisplay];
 }
@@ -427,7 +482,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         _denseBars = nil;
         for (JHFinancialAverage *average in _priceAverages) [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
         for (JHFinancialAverage *average in _volumeAverages) [average rebuildPrefix:_renderedSamples.count samples:_renderedSamples];
-        [_indicatorValues rebuildWithSamples:_renderedSamples];
+        [self rebuildIndicators];
         NSDate *currentDate = [self sampleAtIndex:_selectedSampleIndex].date;
         if (!currentDate || ![currentDate isEqualToDate:selectionDate]) _selectedSampleIndex = NSNotFound;
     }
@@ -450,6 +505,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 - (BOOL)upsertSample:(JHFinancialSample *)sample {
     if (!sample || !_showingSamples || _hasPendingSamples) return NO;
     NSUInteger count = _renderedSamples.count;
+    BOOL latestPriceWasVisible = _showsLatestPrice && count && NSMaxRange(_visibleRange) == count;
     JHFinancialSample *last = count ? [self sampleAtIndex:count - 1] : nil;
     NSComparisonResult order = last ? [sample.date compare:last.date] : NSOrderedDescending;
     if (count && (!last || order == NSOrderedAscending)) return NO;
@@ -461,9 +517,11 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     for (JHFinancialAverage *average in _priceAverages) [average updateTailWithSamples:_renderedSamples replacing:previous];
     for (JHFinancialAverage *average in _volumeAverages) [average updateTailWithSamples:_renderedSamples replacing:previous];
     [_indicatorValues updateTail:sample replacing:previous != nil];
-    NSRange next = JHFinancialWindow(_requestedRange, _renderedSamples.count);
+    NSRange next = previous ? _visibleRange : JHFinancialWindow(_requestedRange, _renderedSamples.count);
     if (!NSEqualRanges(next, _visibleRange) || NSMaxRange(next) == _renderedSamples.count) {
-        [self setVisibleRange:_requestedRange];
+        [self applyVisibleRange:next];
+    } else if (latestPriceWasVisible) {
+        [self setNeedsDisplay];
     }
     return YES;
 }
@@ -493,12 +551,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _denseBars = nil;
     for (JHFinancialAverage *average in _priceAverages) [average prependCount:count samples:_renderedSamples];
     for (JHFinancialAverage *average in _volumeAverages) [average prependCount:count samples:_renderedSamples];
-    [_indicatorValues rebuildWithSamples:_renderedSamples];
+    [self rebuildIndicators];
     if (_selectedSampleIndex != NSNotFound) _selectedSampleIndex += count;
     if (_panning) _panOrigin = _visibleRange.location + count + _panShift;
     _pinchAnchor += count;
-    NSUInteger location = _requestedRange.location == NSNotFound ? NSNotFound : _visibleRange.location + count;
-    [self setVisibleRange:NSMakeRange(location, _visibleRange.length)];
+    NSRange shifted = NSMakeRange(_visibleRange.location + count, _visibleRange.length);
+    if (_requestedRange.location != NSNotFound) _requestedRange.location = shifted.location;
+    [self applyVisibleRange:shifted];
     return count;
 }
 
@@ -510,7 +569,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 /// 先更新交互可见窗口，连续行情更新的轴域计算延迟到下一次绘制。
 - (void)setVisibleRange:(NSRange)visibleRange {
     _requestedRange = visibleRange;
-    _visibleRange = JHFinancialWindow(visibleRange, _showingSamples ? _renderedSamples.count : 0);
+    [self applyVisibleRange:JHFinancialWindow(visibleRange, _showingSamples ? _renderedSamples.count : 0)];
+}
+
+/// 提交已经裁剪过的窗口，不改变跟随、全量或缩放设置。
+- (void)applyVisibleRange:(NSRange)range {
+    _visibleRange = range;
     if (!NSLocationInRange(_selectedSampleIndex, _visibleRange)) _selectedSampleIndex = NSNotFound;
     _needsScale = YES;
     [self setNeedsDisplay];
@@ -522,28 +586,23 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return (NSUInteger)MIN(_visibleRange.length, MAX(1, ceil(1.2 / slotWidth)));
 }
 
-/// 重用密集窗口的聚合结果。视口不变且末根更新时只重算最后一组。
+/// 蜡烛按完整数据源的索引分组，平移时保留仍在视口内的聚合。
 - (const JHFinancialBar *)denseBarsForStride:(NSUInteger)stride {
     if (stride <= 1) return NULL;
-    NSUInteger count = (_visibleRange.length - 1) / stride + 1;
-    BOOL rebuild = !_denseBars || _denseBarStride != stride || !NSEqualRanges(_denseBarRange, _visibleRange);
-    if (rebuild) {
-        if (!_denseBars) _denseBars = [NSMutableData data];
-        _denseBars.length = count * sizeof(JHFinancialBar);
-        _denseBarRange = _visibleRange;
-        _denseBarStride = stride;
-    }
-    if (rebuild || _denseBarDirtyFrom < NSMaxRange(_visibleRange)) {
-        JHFinancialBar *bars = _denseBars.mutableBytes;
-        NSUInteger start = rebuild ? 0 : (MAX(_visibleRange.location, _denseBarDirtyFrom) - _visibleRange.location) / stride;
-        for (NSUInteger i = start; i < count; i++) {
-            NSUInteger offset = i * stride;
-            NSUInteger length = MIN(stride, _visibleRange.length - offset);
-            bars[i] = JHFinancialBarInRange(_renderedSamples, NSMakeRange(_visibleRange.location + offset, length));
-        }
-    }
+    NSRange previous = _denseBars && _denseBarStride == stride ? _denseBarRange : NSMakeRange(0, 0);
+    if (!_denseBars) _denseBars = [NSMutableData data];
+    NSRange reusable = JHFinancialReuseBuckets(_denseBars, sizeof(JHFinancialBar), previous, _visibleRange, stride, _denseBarDirtyFrom);
+    _denseBarRange = _visibleRange;
+    _denseBarStride = stride;
     _denseBarDirtyFrom = NSNotFound;
-    return _denseBars.bytes;
+    NSUInteger count = JHFinancialBucketCount(_visibleRange, stride);
+    JHFinancialBar *bars = _denseBars.mutableBytes;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (i == reusable.location) i = NSMaxRange(reusable);
+        if (i == count) break;
+        bars[i] = JHFinancialBarInRange(_renderedSamples, JHFinancialBucketRange(_visibleRange, stride, i));
+    }
+    return bars;
 }
 
 /// 扫描可见窗口的蜡烛与均线。密集视图直接读取聚合后的高低点与峰值。
@@ -555,7 +614,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     NSUInteger stride = [self strideForPlot:plot];
     const JHFinancialBar *bars = [self denseBarsForStride:stride];
     if (bars) {
-        NSUInteger count = (_visibleRange.length - 1) / stride + 1;
+        NSUInteger count = JHFinancialBucketCount(_visibleRange, stride);
         for (NSUInteger i = 0; i < count; i++) {
             minimum = fmin(minimum, bars[i].low);
             maximum = fmax(maximum, bars[i].high);
@@ -704,6 +763,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     if (recognizer == _longPress) {
         return _visibleRange.length > 0 && CGRectContainsPoint([self plotRect], [recognizer locationInView:self]);
     }
+    if (recognizer != _pan) return [super gestureRecognizerShouldBegin:recognizer];
     CGPoint velocity = [_pan velocityInView:self];
     return _visibleRange.length > 0 && fabs(velocity.x) > fabs(velocity.y);
 }
@@ -747,7 +807,10 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
             chart.historyRequest = nil;
             if (!page || chart.hasPendingSamples) return;
             NSUInteger inserted = [chart prependSamples:page];
-            chart.hasMoreHistory = hasMore && inserted > 0;
+            // 应用可能已前插同一页。此时最早日期已经推进，可以继续请求。
+            NSDate *oldest = [chart sampleAtIndex:0].date;
+            BOOL advanced = oldest && [oldest compare:date] == NSOrderedAscending;
+            chart.hasMoreHistory = hasMore && page.count > 0 && (inserted > 0 || advanced);
         };
         if (NSThread.isMainThread) apply();
         else dispatch_async(dispatch_get_main_queue(), apply);
@@ -831,12 +894,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         indicatorStride = (NSUInteger)MIN(_visibleRange.length, ceil(groupWidth / slotWidth));
     }
     const JHFinancialBar *bars = [self denseBarsForStride:stride];
-    for (NSUInteger i = 0; i < _visibleRange.length; i += stride) {
-        NSUInteger count = MIN(stride, _visibleRange.length - i);
-        JHFinancialBar bar = bars ? bars[i / stride] : JHFinancialBarInRange(_renderedSamples, NSMakeRange(_visibleRange.location + i, count));
+    NSUInteger bucketCount = JHFinancialBucketCount(_visibleRange, stride);
+    for (NSUInteger i = 0; i < bucketCount; i++) {
+        NSRange group = JHFinancialBucketRange(_visibleRange, stride, i);
+        JHFinancialBar bar = bars ? bars[i] : JHFinancialBarInRange(_renderedSamples, group);
         if (!isfinite(bar.open)) continue;
-        CGFloat x = plot.origin.x + (i + count * 0.5) * slotWidth;
-        [self drawBar:bar atX:x halfWidth:MIN(10, count * slotWidth * 0.33)
+        CGFloat x = plot.origin.x + (group.location - _visibleRange.location + group.length * 0.5) * slotWidth;
+        [self drawBar:bar atX:x halfWidth:MIN(10, group.length * slotWidth * 0.33)
                 price:panels.price volume:panels.volume context:context];
     }
     [self drawOverlaysInPlot:panels.price slotWidth:slotWidth stride:indicatorStride context:context];
@@ -844,7 +908,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     if (!CGRectIsEmpty(panels.volume) && _volumeMaximum > 0) {
         [self drawAverages:_volumeAverages inPlot:panels.volume slotWidth:slotWidth stride:indicatorStride context:context];
     }
-    for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
+    for (NSUInteger i = 0; _indicatorValues && i < JHFinancialPanelCount; i++) {
         if (!CGRectIsEmpty(panels.studies[i])) {
             [self drawIndicatorPanel:&JHFinancialPanelDefinitions[i] inPlot:panels.studies[i]
                             slotWidth:slotWidth stride:indicatorStride context:context];
@@ -884,33 +948,61 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
     }
 }
 
-/// 密集视图从极值摘要绘制，常规视图保留各根的完整指标值与空位。
+/// 按原始时间顺序将一个连续区间的极值加入指标线。
+static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialExtrema extrema, BOOL connecting,
+                                              NSUInteger start, CGRect plot, CGFloat slotWidth,
+                                              double minimum, double maximum) {
+    NSUInteger first = MIN(extrema.lowIndex, extrema.highIndex), last = MAX(extrema.lowIndex, extrema.highIndex);
+    NSUInteger indices[] = {first, last};
+    for (NSUInteger i = 0; i < (first == last ? 1u : 2u); i++) {
+        NSUInteger index = indices[i];
+        double value = index == extrema.lowIndex ? extrema.low : extrema.high;
+        CGFloat x = plot.origin.x + (index - start + 0.5) * slotWidth;
+        CGFloat y = CGRectGetMaxY(plot) - JHFinancialFraction(value, minimum, maximum) * plot.size.height;
+        if (connecting) CGContextAddLineToPoint(context, x, y);
+        else CGContextMoveToPoint(context, x, y);
+        connecting = YES;
+    }
+}
+
+/// 仅拆开包含断点的密集分组，有效值连续的分组继续复用极值摘要。
 - (void)strokeIndicator:(JHFinancialIndicatorSeries *)series color:(UIColor *)color inPlot:(CGRect)plot
                slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride minimum:(double)minimum maximum:(double)maximum
                  context:(CGContextRef)context {
     if (!series) return;
-    NSUInteger start = _visibleRange.location, end = NSMaxRange(_visibleRange);
+    NSUInteger start = _visibleRange.location;
     CGContextSetLineWidth(context, 1.15);
     CGContextSetStrokeColorWithColor(context, color.CGColor);
     BOOL connecting = NO;
     const JHFinancialExtrema *buckets = stride > 1 ? [series denseExtremaInRange:_visibleRange stride:stride] : NULL;
     const double *values = series.values.bytes;
-    for (NSUInteger i = start, bucket = 0; i < end; i += stride, bucket++) {
-        JHFinancialExtrema extrema = buckets ? buckets[bucket] : (JHFinancialExtrema){values[i], values[i], i, i};
-        if (extrema.lowIndex == NSNotFound || !isfinite(extrema.low)) {
+    NSUInteger count = JHFinancialBucketCount(_visibleRange, stride);
+    for (NSUInteger bucket = 0; bucket < count; bucket++) {
+        NSRange group = JHFinancialBucketRange(_visibleRange, stride, bucket);
+        NSUInteger i = group.location, length = group.length;
+        JHFinancialExtrema extrema = buckets ? buckets[bucket] :
+            (JHFinancialExtrema){values[i], values[i], i, i, isfinite(values[i])};
+        if (!extrema.valueCount) {
             connecting = NO;
-            continue;
-        }
-        NSUInteger first = MIN(extrema.lowIndex, extrema.highIndex), last = MAX(extrema.lowIndex, extrema.highIndex);
-        NSUInteger indices[] = {first, last};
-        for (NSUInteger j = 0; j < (first == last ? 1u : 2u); j++) {
-            NSUInteger index = indices[j];
-            double value = index == extrema.lowIndex ? extrema.low : extrema.high;
-            CGFloat x = plot.origin.x + (index - start + 0.5) * slotWidth;
-            CGFloat y = CGRectGetMaxY(plot) - JHFinancialFraction(value, minimum, maximum) * plot.size.height;
-            if (connecting) CGContextAddLineToPoint(context, x, y);
-            else CGContextMoveToPoint(context, x, y);
+        } else if (extrema.valueCount == length) {
+            JHFinancialAppendIndicatorExtrema(context, extrema, connecting, start, plot, slotWidth, minimum, maximum);
             connecting = YES;
+        } else {
+            NSUInteger cursor = i, limit = i + length;
+            while (cursor < limit) {
+                if (!isfinite(values[cursor])) {
+                    connecting = NO;
+                    cursor++;
+                    continue;
+                }
+                NSUInteger runStart = cursor++;
+                while (cursor < limit && isfinite(values[cursor])) cursor++;
+                JHFinancialExtrema run = [series extremaInRange:NSMakeRange(runStart, cursor - runStart)];
+                // 同一数值的短趋势也要有长度，不能只留下一个路径起点。
+                if (run.lowIndex == run.highIndex) run.highIndex = cursor - 1;
+                JHFinancialAppendIndicatorExtrema(context, run, connecting, start, plot, slotWidth, minimum, maximum);
+                connecting = YES;
+            }
         }
     }
     CGContextStrokePath(context);
@@ -921,19 +1013,18 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
     JHFinancialIndicatorSeries *upper = [_indicatorValues seriesForLine:JHFinancialLineBollingerUpper];
     JHFinancialIndicatorSeries *lower = [_indicatorValues seriesForLine:JHFinancialLineBollingerLower];
     typedef struct { CGPoint top, bottom; } Band;
-    NSUInteger count = (_visibleRange.length - 1) / stride + 1;
+    NSUInteger count = JHFinancialBucketCount(_visibleRange, stride);
     NSMutableData *buffer = [NSMutableData dataWithLength:count * sizeof(Band)];
     Band *bands = buffer.mutableBytes;
     const JHFinancialExtrema *tops = stride > 1 ? [upper denseExtremaInRange:_visibleRange stride:stride] : NULL;
     const JHFinancialExtrema *bottoms = stride > 1 ? [lower denseExtremaInRange:_visibleRange stride:stride] : NULL;
     const double *upperValues = upper.values.bytes, *lowerValues = lower.values.bytes;
     for (NSUInteger i = 0; i < count; i++) {
-        NSUInteger offset = i * stride;
-        NSUInteger length = MIN(stride, _visibleRange.length - offset);
-        NSUInteger index = _visibleRange.location + offset;
+        NSRange group = JHFinancialBucketRange(_visibleRange, stride, i);
+        NSUInteger index = group.location;
         double top = tops ? tops[i].high : upperValues[index];
         double bottom = bottoms ? bottoms[i].low : lowerValues[index];
-        CGFloat x = plot.origin.x + (offset + length * 0.5) * slotWidth;
+        CGFloat x = plot.origin.x + (index - _visibleRange.location + group.length * 0.5) * slotWidth;
         bands[i].top = CGPointMake(x, isfinite(top) ? [self priceY:top plot:plot] : NAN);
         bands[i].bottom = CGPointMake(x, isfinite(bottom) ? [self priceY:bottom plot:plot] : NAN);
     }
@@ -967,7 +1058,7 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
 
 /// 主图指标共用价格轴和每根蜡烛的横向槽位。
 - (void)drawOverlaysInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
-    if (!(_indicators & JHFinancialOverlayFlags)) return;
+    if (!_indicatorValues || !(_indicators & JHFinancialOverlayFlags)) return;
     if (_indicators & JHFinancialIndicatorBollingerBands) [self fillBollingerInPlot:plot slotWidth:slotWidth stride:stride context:context];
     for (NSUInteger i = 0; i < JHFinancialOverlayCount; i++) {
         const JHFinancialOverlay *overlay = &JHFinancialOverlays[i];
@@ -982,15 +1073,17 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
 - (void)drawMACDHistogramInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride
                      magnitude:(double)magnitude context:(CGContextRef)context {
     JHFinancialIndicatorSeries *series = [_indicatorValues seriesForLine:JHFinancialLineHistogram];
-    NSUInteger start = _visibleRange.location, end = NSMaxRange(_visibleRange);
+    NSUInteger start = _visibleRange.location;
     CGFloat zero = CGRectGetMidY(plot);
     CGMutablePathRef positive = CGPathCreateMutable(), negative = CGPathCreateMutable();
     const JHFinancialExtrema *buckets = stride > 1 ? [series denseExtremaInRange:_visibleRange stride:stride] : NULL;
     const double *values = series.values.bytes;
-    for (NSUInteger i = start, bucket = 0; i < end; i += stride, bucket++) {
-        NSUInteger count = MIN(stride, end - i);
+    NSUInteger count = JHFinancialBucketCount(_visibleRange, stride);
+    for (NSUInteger bucket = 0; bucket < count; bucket++) {
+        NSRange group = JHFinancialBucketRange(_visibleRange, stride, bucket);
+        NSUInteger i = group.location;
         double high = buckets ? buckets[bucket].high : values[i], low = buckets ? buckets[bucket].low : values[i];
-        CGFloat width = count * slotWidth, x = plot.origin.x + (i - start) * slotWidth + width * 0.15;
+        CGFloat width = group.length * slotWidth, x = plot.origin.x + (i - start) * slotWidth + width * 0.15;
         CGFloat top = fmax(0, high / magnitude) * plot.size.height * 0.5;
         CGFloat bottom = fmax(0, -low / magnitude) * plot.size.height * 0.5;
         if (top > 0) CGPathAddRect(positive, NULL, CGRectMake(x, zero - top, width * 0.70, top));
@@ -1161,7 +1254,7 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
         BOOL compactMACD = definition->indicator == JHFinancialIndicatorMACD && plot.size.width < 190;
         NSMutableString *legend = [NSMutableString string];
         for (NSUInteger j = 0; j < definition->count; j++) {
-            double value = [_indicatorValues valueForLine:definition->lines[j] atIndex:index];
+            double value = _indicatorValues ? [_indicatorValues valueForLine:definition->lines[j] atIndex:index] : NAN;
             NSString *number = isfinite(value) ? [NSString stringWithFormat:@"%.*g", compactMACD ? 3 : 4, value] : @"–";
             NSString *name = compactMACD && j > 0 ? (j == 1 ? @"S" : @"H") : definition->names[j];
             [legend appendFormat:@"%@%@ %@", j ? @"  " : @"", name, number];
@@ -1174,7 +1267,7 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
 
 /// 价格叠加指标使用额外图例行，不挤占蜡烛或十字线的文字区域。
 - (void)drawOverlayLegendInPlot:(CGRect)plot index:(NSUInteger)index context:(CGContextRef)context {
-    if (!(_indicators & JHFinancialOverlayFlags)) return;
+    if (!_indicatorValues || !(_indicators & JHFinancialOverlayFlags)) return;
     CGFloat fontSize = self.xDescTextFontSize, height = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
     NSUInteger rows = [self overlayLegendRows];
     CGFloat x = CGRectGetMinX(plot), y = CGRectGetMinY(plot) - rows * height - 2;

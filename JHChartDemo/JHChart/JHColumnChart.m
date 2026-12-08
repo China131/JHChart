@@ -13,6 +13,54 @@
 static const NSUInteger JHColumnViewportThreshold = 64;
 static const NSUInteger JHColumnsPerTile = 16;
 
+/// 统计分类名的显式换行，普通单行标签无需做文字排版。
+static NSUInteger JHColumnCategoryLineCount(NSString *text) {
+    NSUInteger count = 0, end = 0;
+    while (end < text.length) {
+        [text getLineStart:NULL end:&end contentsEnd:NULL forRange:NSMakeRange(end, 0)];
+        count++;
+    }
+    return count;
+}
+
+/// 冻结已提交的数值，复用未变化的不可变数组，滚入新柱时仍使用相同的数据。
+static NSArray *JHColumnValues(NSArray *values, double unit, double missing, double *largest) {
+    NSMutableArray *changed = nil;
+    NSUInteger count = values.count;
+    for (NSUInteger i = 0; i < count; i++) {
+        id value = values[i], result = value;
+        BOOL numeric = [value isKindOfClass:NSNumber.class];
+        if (!numeric && [value isKindOfClass:NSArray.class]) {
+            result = JHColumnValues(value, unit, missing, largest);
+        } else {
+            double n = (numeric || [value respondsToSelector:@selector(doubleValue)]) ? [value doubleValue] : NAN;
+            if (isfinite(n)) {
+                if (largest) *largest = MAX(*largest, fabs(n));
+                if (unit != 1 || !numeric) result = @(n / unit);
+            } else {
+                result = @(missing);
+            }
+        }
+        if (result != value) {
+            if (!changed) changed = [values mutableCopy];
+            changed[i] = result;
+        }
+    }
+    return [(changed ?: values) copy];
+}
+
+/// 坐标使用缩放单位，标签还原原始量级；超出 double 上限的堆叠总量按科学计数法显示。
+static NSString *JHColumnLabel(double scaled, double unit, BOOL fixedDecimals) {
+    double value = scaled * unit;
+    if (!isfinite(value)) {
+        int exponent = (int)floor(log10(fabs(scaled)));
+        double mantissa = scaled / pow(10, exponent);
+        return [NSString stringWithFormat:@"%.5ge%+d", mantissa, exponent + (int)lrint(log10(unit))];
+    }
+    BOOL compact = fabs(value) >= 1e10 || (value != 0 && fabs(value) < 0.01);
+    return [NSString stringWithFormat:fixedDecimals && !compact ? @"%.2f" : @"%g", value];
+}
+
 typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 @interface JHColumnTile : NSObject
@@ -53,6 +101,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 @property (nonatomic,assign) CGFloat perHeight;
 
 @property (nonatomic , strong) NSMutableArray * drawLineValue;
+@property (nonatomic, copy) NSArray<NSArray *> *displayGroups;
+@property (nonatomic, copy) NSArray<NSNumber *> *displayLineValues;
+@property (nonatomic) double valueUnit;
 @property (nonatomic) BOOL hasRendered;
 @property (nonatomic) BOOL renderedHorizontally;
 @property (nonatomic, strong) NSMutableArray<JHColumnTile *> *tiles;
@@ -160,7 +211,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 单柱组允许逐组配色，多柱组按组内位置复用颜色。
 - (id)colorsForBar:(id)value row:(NSUInteger)row group:(NSUInteger)group singleColumnGroups:(BOOL)singleColumnGroups {
-    NSUInteger index = singleColumnGroups && _columnBGcolorsArr.count == _valueArr.count ? group : row;
+    NSUInteger index = singleColumnGroups && _columnBGcolorsArr.count == _displayGroups.count ? group : row;
     id colors = index < _columnBGcolorsArr.count ? _columnBGcolorsArr[index] : nil;
     if (![value isKindOfClass:NSArray.class] && [colors isKindOfClass:NSArray.class]) colors = [colors firstObject];
     return colors ?: UIColor.greenColor;
@@ -174,17 +225,42 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 }
 
 /// 按当前边距、柱和折线共同计算比例，避免 setter 调用顺序影响高度。
-- (void)updateScale {
+- (void)updateScaleWithBottomMargin:(CGFloat)bottomMargin {
     CGFloat maximum = 0;
-    for (NSArray *group in _valueArr) {
-        for (id column in group) maximum = MAX(maximum, [self totalForColumn:column]);
+    for (NSArray *group in _displayGroups) {
+        for (id column in group) {
+            if (_valueUnit > 1) {
+                // 极值异号相抵时，柱高可能为零，但每个分段的坐标仍须可表示。
+                CGPoint range = [self signedRangeForColumn:column];
+                maximum = MAX(maximum, MAX(-range.x, range.y));
+            } else {
+                maximum = MAX(maximum, [self totalForColumn:column]);
+            }
+        }
     }
     if (_isShowLineChart) {
-        for (id value in _lineValueArray) maximum = MAX(maximum, [value doubleValue]);
+        for (NSNumber *value in _displayLineValues) {
+            double amount = value.doubleValue;
+            if (isfinite(amount)) maximum = MAX(maximum, _valueUnit > 1 ? fabs(amount) : amount);
+        }
     }
-    _maxHeight = (maximum < 5 ? 5 : MAX(10, maximum)) + 4;
+    _maxHeight = maximum < 5 / _valueUnit ? 9 / _valueUnit : MAX(10 / _valueUnit, maximum) + 4 / _valueUnit;
     CGFloat labelSpace = MAX(30, ceil([UIFont systemFontOfSize:self.yDescTextFontSize].lineHeight) + 5);
-    _perHeight = MAX(0, CGRectGetHeight(self.bounds) - labelSpace - _originSize.y - self.contentInsets.top) / _maxHeight;
+    _perHeight = MAX(0, CGRectGetHeight(self.bounds) - labelSpace - bottomMargin - self.contentInsets.top) / _maxHeight;
+}
+
+/// 极大或极小的数据先用共同单位换算，避免正负跨度、堆叠总量或像素比例溢出。
+- (void)prepareColumnValues {
+    double largest = 0;
+    _displayGroups = JHColumnValues(_valueArr, 1, 0, &largest);
+    _displayLineValues = _isShowLineChart ? JHColumnValues(_lineValueArray, 1, NAN, &largest) : nil;
+    _valueUnit = 1;
+    if (largest > 1e250) _valueUnit = 1e100;
+    else if (_orientation == JHColumnChartOrientationHorizontal && largest > 0 && largest < 1e-250) _valueUnit = 1e-100;
+    if (_valueUnit != 1) {
+        _displayGroups = JHColumnValues(_displayGroups, _valueUnit, 0, NULL);
+        _displayLineValues = JHColumnValues(_displayLineValues, _valueUnit, NAN, NULL);
+    }
 }
 
 /// 绘制本次数据，空结果清除上一轮所有柱、标签和折线。
@@ -208,9 +284,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 /// 首次展示可以带动画，尺寸变化时立即应用新的坐标。
 - (void)renderChartAnimated:(BOOL)animated {
     [self clear];
+    [self prepareColumnValues];
     NSUInteger count = 0;
     BOOL singleColumnGroups = YES;
-    for (NSArray *group in _valueArr) {
+    for (NSArray *group in _displayGroups) {
         count += group.count;
         if (group.count != 1) singleColumnGroups = NO;
     }
@@ -232,8 +309,30 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         [self drawHorizontalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated];
         return;
     }
-    [self updateScale];
-    _maxWidth = _originSize.x + _drawFromOriginX + count * _columnWidth + (_valueArr.count + 1) * _typeSpace;
+    UIFont *categoryFont = [UIFont systemFontOfSize:self.xDescTextFontSize];
+    UIFont *tickFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
+    NSDictionary *tickAttributes = @{NSFontAttributeName:tickFont};
+    BOOL showsCategories = _xShowInfoText.count == _displayGroups.count;
+    CGFloat categoryLineHeight = ceil(categoryFont.lineHeight);
+    CGFloat bottom = _originSize.y;
+    if (bottom == 0 && showsCategories) {
+        NSUInteger lines = 1;
+        for (id value in _xShowInfoText) lines = MAX(lines, JHColumnCategoryLineCount([value description]));
+        bottom = MIN(CGRectGetHeight(self.bounds), lines * categoryLineHeight + 6);
+    }
+    [self updateScaleWithBottomMargin:bottom];
+    NSUInteger gridCount = _needXandYLine ? MIN(_gridLineCount, 100) : 0;
+    CGFloat pace = gridCount ? floor(_maxHeight / gridCount) : 0;
+    if (gridCount && pace == 0) pace = _maxHeight / gridCount;
+    CGFloat left = _originSize.x;
+    if (left == 0) {
+        for (NSUInteger i = 1; i <= gridCount; i++) {
+            NSString *tick = JHColumnLabel(i * pace, _valueUnit, NO);
+            left = MAX(left, ceil([tick sizeWithAttributes:tickAttributes].width) + 3);
+        }
+    }
+    CGFloat axisY = CGRectGetHeight(self.bounds) - bottom;
+    _maxWidth = left + _drawFromOriginX + count * _columnWidth + (_displayGroups.count + 1) * _typeSpace;
     self.BGScrollView.contentSize = CGSizeMake(_maxWidth, 0);
 
     if (_needXandYLine) {
@@ -245,13 +344,13 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         UIBezierPath *bezier = [UIBezierPath bezierPath];
         
         if (self.isShowYLine) {
-            [bezier moveToPoint:CGPointMake(self.originSize.x, CGRectGetHeight(self.frame) - self.originSize.y)];
-             [bezier addLineToPoint:P_M(self.originSize.x, 20)];
+            [bezier moveToPoint:P_M(left, axisY)];
+            [bezier addLineToPoint:P_M(left, 20)];
         }
         
-        [bezier moveToPoint:CGPointMake(self.originSize.x, CGRectGetHeight(self.frame) - self.originSize.y)];
+        [bezier moveToPoint:P_M(left, axisY)];
     
-        [bezier addLineToPoint:P_M(_maxWidth , CGRectGetHeight(self.frame) - self.originSize.y)];
+        [bezier addLineToPoint:P_M(_maxWidth, axisY)];
         
         
         layer.path = bezier.CGPath;
@@ -281,28 +380,22 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         
         /*        设置虚线辅助线         */
         UIBezierPath *second = [UIBezierPath bezierPath];
-        NSUInteger gridCount = MIN(_gridLineCount, 100);
-        CGFloat pace = gridCount ? floor(_maxHeight / gridCount) : 0;
-        if (gridCount && pace == 0) pace = _maxHeight / gridCount;
-        UIFont *tickFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
-        NSDictionary *tickAttributes = @{NSFontAttributeName:tickFont};
         CGFloat labelHeight = ceil(tickFont.lineHeight);
-        CGFontRef tickFontRef = gridCount ? CGFontCreateWithFontName((__bridge CFStringRef)tickFont.fontName) : NULL;
         for (NSUInteger i = 0; i < gridCount; i++) {
             CGFloat height = _perHeight * (i+1)*pace;
-            [second moveToPoint:P_M(_originSize.x, CGRectGetHeight(self.frame) - _originSize.y -height)];
-            [second addLineToPoint:P_M(_maxWidth, CGRectGetHeight(self.frame) - _originSize.y - height)];
+            CGFloat tickY = axisY - height;
+            [second moveToPoint:P_M(left, tickY)];
+            [second addLineToPoint:P_M(_maxWidth, tickY)];
             
             
             
             CATextLayer *textLayer = [CATextLayer layer];
             
             textLayer.contentsScale = [UIScreen mainScreen].scale;
-            NSString *text = [NSString stringWithFormat:@"%g", (i + 1) * pace];
+            NSString *text = JHColumnLabel((i + 1) * pace, _valueUnit, NO);
             CGFloat width = ceil([text sizeWithAttributes:tickAttributes].width);
-            CGFloat tickY = CGRectGetHeight(self.bounds) - _originSize.y - height;
-            textLayer.frame = CGRectMake(_originSize.x - width - 3, tickY - labelHeight / 2, width, labelHeight);
-            textLayer.font = tickFontRef;
+            textLayer.frame = CGRectMake(left - width - 3, tickY - labelHeight / 2, width, labelHeight);
+            textLayer.font = (__bridge CFTypeRef)tickFont;
             textLayer.fontSize = tickFont.pointSize;
             
             textLayer.string = text;
@@ -312,7 +405,6 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             [self.layerArr addObject:textLayer];
 
         }
-        if (tickFontRef) CGFontRelease(tickFontRef);
         
         CAShapeLayer *shapeLayer = [CAShapeLayer layer];
         
@@ -349,28 +441,25 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     
     
 
-    CGFloat groupX = _originSize.x + _drawFromOriginX + _typeSpace;
-    CGFloat baseline = CGRectGetHeight(self.bounds) - _originSize.y - 1;
-    UIFont *categoryFont = [UIFont systemFontOfSize:self.xDescTextFontSize];
-    UIFont *numberFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
+    CGFloat groupX = left + _drawFromOriginX + _typeSpace;
+    CGFloat baseline = axisY - 1;
     CGFloat scale = _perHeight, columnWidth = _columnWidth;
-    for (NSUInteger i = 0; i < _valueArr.count; i++) {
-        NSArray *group = [self groupForDisplay:_valueArr[i]];
+    for (NSUInteger i = 0; i < _displayGroups.count; i++) {
+        NSArray *group = _displayGroups[i];
         CGFloat groupWidth = group.count * columnWidth;
-        NSString *title = _xShowInfoText.count == _valueArr.count ? [[_xShowInfoText[i] description] copy] : nil;
+        NSString *title = showsCategories ? [[_xShowInfoText[i] description] copy] : nil;
         NSArray *colors = [self displayColorsForGroup:group index:i singleColumnGroups:singleColumnGroups];
-        if (_isShowLineChart && i < _lineValueArray.count && group.count) {
-            CGPoint point = CGPointMake(groupX + groupWidth / 2, baseline - [_lineValueArray[i] doubleValue] * scale);
+        if (_isShowLineChart && i < _displayLineValues.count && group.count && isfinite([_displayLineValues[i] doubleValue])) {
+            CGPoint point = CGPointMake(groupX + groupWidth / 2, baseline - [_displayLineValues[i] doubleValue] * scale);
             [self.drawLineValue addObject:[NSValue valueWithCGPoint:point]];
         }
         [self addTilesFrom:groupX count:group.count animated:animated render:^(JHColumnChart *chart, UIView *host, NSRange range, BOOL animate) {
             if (title && NSLocationInRange(group.count / 2, range)) {
-                CGSize size = [title boundingRectWithSize:CGSizeMake(groupWidth, CGFLOAT_MAX)
-                                                  options:NSStringDrawingUsesLineFragmentOrigin
-                                               attributes:@{NSFontAttributeName:categoryFont} context:nil].size;
+                CGFloat height = JHColumnCategoryLineCount(title) * categoryLineHeight + 1;
                 CATextLayer *label = [chart textLayerWithText:title fontSize:categoryFont.pointSize
-                                                       frame:CGRectMake(groupX, baseline + 6, groupWidth, ceil(size.height))
+                                                       frame:CGRectMake(groupX, baseline + 6, groupWidth, height)
                                                    alignment:kCAAlignmentCenter];
+                label.font = (__bridge CFTypeRef)categoryFont;
                 label.truncationMode = kCATruncationNone;
                 [chart addLayer:label toHost:host];
             }
@@ -383,12 +472,12 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                                                             valueArray:group[j] colors:colors[j]];
                 [chart addBar:bar toHost:host group:i index:j];
                 if (!animate) {
-                    [chart addValueLabel:value aboveColumn:bar font:numberFont host:host];
+                    [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
                 } else {
                     bar.frame = CGRectMake(x, baseline, columnWidth, 0);
                     [UIView animateWithDuration:1 animations:^{ bar.frame = frame; } completion:^(BOOL finished) {
                         if (finished && bar.superview == host && (host == chart.BGScrollView || host.superview == chart.BGScrollView)) {
-                            [chart addValueLabel:value aboveColumn:bar font:numberFont host:host];
+                            [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
                         }
                     }];
                 }
@@ -398,12 +487,6 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
     [self updateVisibleTilesAnimated:animated];
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
-}
-
-/// 保留已提交的堆叠数据，调用方之后改动数组时不会影响新滚入的条目。
-- (NSArray *)groupForDisplay:(NSArray *)group {
-    if (!_tiles) return group;
-    return [[NSArray alloc] initWithArray:group copyItems:YES];
 }
 
 /// 在本轮提交数据时完成颜色解析，滚动时沿用原组索引的颜色。
@@ -490,13 +573,15 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [self updateVisibleTilesAnimated:NO];
 }
 
-/// 返回同一根横条正负分段各自累加后的两端范围。
-- (CGPoint)rangeForHorizontalBar:(id)value {
-    NSArray *segments = [value isKindOfClass:NSArray.class] ? value : @[value];
+/// 分别累计同一根柱的正负分段，返回零点两侧的范围。
+- (CGPoint)signedRangeForColumn:(id)value {
+    if (![value isKindOfClass:NSArray.class]) {
+        double amount = [value doubleValue];
+        return CGPointMake(MIN(0, amount), MAX(0, amount));
+    }
     CGPoint range = CGPointZero;
-    for (id segment in segments) {
-        double amount = [segment doubleValue];
-        if (!isfinite(amount)) continue;
+    for (NSNumber *segment in value) {
+        double amount = segment.doubleValue;
         if (amount < 0) range.x += amount;
         else range.y += amount;
     }
@@ -515,19 +600,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     CGFloat categoryHeight = ceil(categoryFont.lineHeight);
     CGFloat numberHeight = ceil(numberFont.lineHeight);
     CGFloat top = 8 + numberHeight;
-    CGFloat contentHeight = top + count * _columnWidth + (_valueArr.count + 1) * _typeSpace + MAX(0, _originSize.y);
+    CGFloat contentHeight = top + count * _columnWidth + (_displayGroups.count + 1) * _typeSpace + MAX(0, _originSize.y);
     self.BGScrollView.contentSize = CGSizeMake(width, contentHeight);
 
     CGFloat minimum = 0, maximum = 0;
-    for (NSArray *group in _valueArr) {
+    for (NSArray *group in _displayGroups) {
         for (id value in group) {
-            CGPoint range = [self rangeForHorizontalBar:value];
+            CGPoint range = [self signedRangeForColumn:value];
             minimum = MIN(minimum, range.x);
             maximum = MAX(maximum, range.y);
         }
     }
     if (_isShowLineChart) {
-        for (id value in _lineValueArray) {
+        for (id value in _displayLineValues) {
             double amount = [value doubleValue];
             if (!isfinite(amount)) continue;
             minimum = MIN(minimum, amount);
@@ -546,13 +631,13 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
     CGFloat y = top + _typeSpace;
     CGFloat barHeight = _columnWidth;
-    for (NSUInteger i = 0; i < _valueArr.count; i++) {
-        NSArray *group = [self groupForDisplay:_valueArr[i]];
+    for (NSUInteger i = 0; i < _displayGroups.count; i++) {
+        NSArray *group = _displayGroups[i];
         CGFloat groupHeight = group.count * barHeight;
         NSString *title = i < _xShowInfoText.count ? [[_xShowInfoText[i] description] copy] : nil;
         NSArray *colors = [self displayColorsForGroup:group index:i singleColumnGroups:singleColumnGroups];
-        if (_isShowLineChart && i < _lineValueArray.count && group.count && isfinite([_lineValueArray[i] doubleValue])) {
-            CGPoint point = CGPointMake(zero + [_lineValueArray[i] doubleValue] * scale, y + groupHeight / 2);
+        if (_isShowLineChart && i < _displayLineValues.count && group.count && isfinite([_displayLineValues[i] doubleValue])) {
+            CGPoint point = CGPointMake(zero + [_displayLineValues[i] doubleValue] * scale, y + groupHeight / 2);
             [self.drawLineValue addObject:[NSValue valueWithCGPoint:point]];
         }
         [self addTilesFrom:y count:group.count animated:animated render:^(JHColumnChart *chart, UIView *host, NSRange range, BOOL animate) {
@@ -564,7 +649,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             }
             for (NSUInteger j = range.location; j < NSMaxRange(range); j++) {
                 id value = group[j];
-                CGPoint endpoints = [chart rangeForHorizontalBar:value];
+                CGPoint endpoints = [chart signedRangeForColumn:value];
                 CGRect frame = CGRectMake(zero + endpoints.x * scale, y + j * barHeight,
                                           (endpoints.y - endpoints.x) * scale, barHeight);
                 JHColumnItem *bar = [[JHColumnItem alloc] initWithHorizontalFrame:frame originX:zero - frame.origin.x
@@ -590,7 +675,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 测量两位小数的数值标签，用左右留白将它们和分类名分开。
 - (CGFloat)horizontalValueLabelWidth:(CGFloat)value font:(UIFont *)font {
-    NSString *text = [NSString stringWithFormat:@"%.2f", value];
+    NSString *text = JHColumnLabel(value, _valueUnit, YES);
     return ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width);
 }
 
@@ -599,10 +684,11 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                  leftLimit:(CGFloat)leftLimit host:(UIView *)host {
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat height = ceil(font.lineHeight);
-    CGFloat labelWidth = MIN(width * 0.18, [self horizontalValueLabelWidth:value font:font]);
+    NSString *text = JHColumnLabel(value, _valueUnit, YES);
+    CGFloat labelWidth = MIN(width * 0.18, ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width));
     CGFloat x = value < 0 ? CGRectGetMinX(bar) - labelWidth - 3 : CGRectGetMaxX(bar) + 3;
     x = MAX(leftLimit, MIN(x, width - labelWidth));
-    CATextLayer *label = [self textLayerWithText:[NSString stringWithFormat:@"%.2f", value] fontSize:font.pointSize
+    CATextLayer *label = [self textLayerWithText:text fontSize:font.pointSize
                                          frame:CGRectMake(x, CGRectGetMidY(bar) - height / 2, labelWidth, height)
                                      alignment:kCAAlignmentCenter];
     [self addLayer:label toHost:host];
@@ -638,7 +724,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             [grid moveToPoint:CGPointMake(x, top)];
             [grid addLineToPoint:CGPointMake(x, height)];
         }
-        NSString *text = [NSString stringWithFormat:@"%g", minimum + (maximum - minimum) * ratio];
+        NSString *text = JHColumnLabel(minimum * (1 - ratio) + maximum * ratio, _valueUnit, NO);
         CGFloat width = MIN(chartWidth, ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width));
         CGFloat labelX = MAX(0, MIN(x - width / 2, chartWidth - width));
         if (labelX < nextLabelX) continue;
@@ -677,7 +763,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 柱顶文字按相同字号测量与绘制，在静态展示时同步添加。
 - (void)addValueLabel:(CGFloat)value aboveColumn:(JHColumnItem *)column font:(UIFont *)font host:(UIView *)host {
-    NSString *text = [NSString stringWithFormat:@"%.2f", value];
+    NSString *text = JHColumnLabel(value, _valueUnit, YES);
     CGSize size = [text sizeWithAttributes:@{NSFontAttributeName:font}];
     CATextLayer *label = [CATextLayer layer];
     label.frame = CGRectMake(CGRectGetMidX(column.frame) - ceil(size.width) / 2,
@@ -743,6 +829,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _hasRendered = NO;
     _renderedHorizontally = NO;
     _tiles = nil;
+    _displayGroups = nil;
+    _displayLineValues = nil;
     _mountedRange = NSMakeRange(0, 0);
     for (UIView *tile in _visibleTiles.allValues) [tile removeFromSuperview];
     _visibleTiles = nil;

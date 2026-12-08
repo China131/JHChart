@@ -103,23 +103,32 @@ static NSArray<UIColor *> *JHRingPalette(void) {
     if (inputs && [_staticRenderingInputs isEqualToArray:inputs]) return;
 
     NSMutableArray<NSNumber *> *values = [NSMutableArray array];
-    double total = 0;
+    double total = 0, maximum = 0;
     NSUInteger visibleCount = 0;
     for (id value in _valueDataArr) {
-        double number = [value doubleValue];
+        double number = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : 0;
         number = isfinite(number) ? MAX(number, 0) : 0;
         if (number > 0) visibleCount++;
+        maximum = MAX(maximum, number);
         total += number;
         [values addObject:@(number)];
     }
-    if (total <= 0 || !isfinite(total)) {
+    if (!isfinite(total)) {
+        total = 0;
+        for (NSUInteger i = 0; i < values.count; i++) {
+            double weight = values[i].doubleValue / maximum;
+            values[i] = @(weight);
+            total += weight;
+        }
+    }
+    if (total <= 0) {
         [self clear];
         return;
     }
     _renderedValues = [values copy];
     _renderedColors = [_fillColorArray copy];
     _total = total;
-    _renderedTitles = [_segmentTitles copy];
+    _renderedTitles = _segmentTitles ? [[NSArray alloc] initWithArray:_segmentTitles copyItems:YES] : nil;
     _renderedLabelPosition = _labelPosition;
     _visibleSegmentCount = visibleCount;
     CGFloat degrees = isfinite(_segmentSpacingDegrees) ? MIN(359, MAX(0, _segmentSpacingDegrees)) : 10;
@@ -159,7 +168,7 @@ static NSArray<UIColor *> *JHRingPalette(void) {
         CGFloat needed = ceil(_visibleSegmentCount / 2.0) * [self legendRowHeight] + 4;
         plotHeight -= MIN(needed, height * 0.35);
     }
-    if (!_customOrigin) [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), plotHeight / 2)];
+    if (!_customOrigin) [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + plotHeight / 2)];
     _radius = MAX(0, MIN(width, plotHeight - 60 * k_Width_Scale) / 4);
     [self setNeedsDisplay];
     if (_radius <= 0) return;
@@ -210,7 +219,7 @@ static NSArray<UIColor *> *JHRingPalette(void) {
     CGFloat spacing = ceil(font.lineHeight) + 2;
     CGFloat height = CGRectGetHeight(self.bounds);
     NSUInteger count = MIN(indices.count, (NSUInteger)floor(height / spacing));
-    CGFloat lastY = -spacing / 2;
+    CGFloat lastY = CGRectGetMinY(self.bounds) - spacing / 2;
     CGFloat length = _radius + 30 * k_Width_Scale;
     CGFloat maxWidth = MAX(0, CGRectGetWidth(self.bounds) / 2 - 8);
     for (NSUInteger n = 0; n < count; n++) {
@@ -220,7 +229,7 @@ static NSArray<UIColor *> *JHRingPalette(void) {
         CGFloat xFactor = sin(angle), yFactor = -cos(angle);
         CGPoint begin = CGPointMake(self.chartOrigin.x + xFactor * _radius, self.chartOrigin.y + yFactor * _radius);
         CGFloat y = self.chartOrigin.y + yFactor * length;
-        y = MAX(lastY + spacing, MIN(y, height - spacing / 2 - (count - 1 - n) * spacing));
+        y = MAX(lastY + spacing, MIN(y, CGRectGetMaxY(self.bounds) - spacing / 2 - (count - 1 - n) * spacing));
         lastY = y;
         NSString *text = [self textForSegment:i];
         CGSize size = [text sizeWithAttributes:attributes];
@@ -229,8 +238,8 @@ static NSArray<UIColor *> *JHRingPalette(void) {
             size = [text sizeWithAttributes:attributes];
         }
         CGFloat x = self.chartOrigin.x + xFactor * length;
-        CGFloat tipX = right ? MIN(x + 20 * k_Width_Scale, CGRectGetWidth(self.bounds) - size.width - 3)
-                             : MAX(x - 20 * k_Width_Scale, size.width + 3);
+        CGFloat tipX = right ? MIN(x + 20 * k_Width_Scale, CGRectGetMaxX(self.bounds) - size.width - 3)
+                             : MAX(x - 20 * k_Width_Scale, CGRectGetMinX(self.bounds) + size.width + 3);
         CGPoint bend = CGPointMake(x, y), tip = CGPointMake(tipX, y);
         UIColor *color = [self colorForSegment:i];
         [self drawLineWithContext:context andStarPoint:begin andEndPoint:bend andIsDottedLine:NO andColor:color];
@@ -270,8 +279,8 @@ static NSArray<UIColor *> *JHRingPalette(void) {
     for (NSUInteger i = 0; i < _renderedValues.count; i++) {
         if (_renderedValues[i].doubleValue <= 0) continue;
         CGFloat y = plotBottom + (slot / 2) * rowHeight;
-        if (y + rowHeight > CGRectGetHeight(self.bounds)) break;
-        CGFloat x = (slot % 2) * width + 4;
+        if (y + rowHeight > CGRectGetMaxY(self.bounds)) break;
+        CGFloat x = CGRectGetMinX(self.bounds) + (slot % 2) * width + 4;
         UIColor *color = [self colorForSegment:i];
         CGContextSetFillColorWithColor(context, color.CGColor);
         CGContextFillRect(context, CGRectMake(x, y + 2, 6, 6));

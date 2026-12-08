@@ -2,6 +2,37 @@
 
 static const NSUInteger JHFinancialSummarySize = 64;
 
+/// 平移时只保留两个窗口共有的完整分组，边缘和已更新的数据重新聚合。
+NSRange JHFinancialReuseBuckets(NSMutableData *data, NSUInteger itemSize, NSRange previous,
+                                NSRange current, NSUInteger stride, NSUInteger dirtyFrom) {
+    NSUInteger count = JHFinancialBucketCount(current, stride);
+    NSUInteger newLength = count * itemSize;
+    if (NSEqualRanges(previous, current)) {
+        NSUInteger reusable = dirtyFrom >= NSMaxRange(current) ? count :
+            MAX(current.location, dirtyFrom) / stride - current.location / stride;
+        return NSMakeRange(0, reusable);
+    }
+
+    NSRange reusable = NSMakeRange(0, 0);
+    if (previous.length) {
+        NSUInteger oldStart = previous.location / stride;
+        NSUInteger newStart = current.location / stride;
+        NSUInteger first = MAX(oldStart + (previous.location % stride != 0),
+                               newStart + (current.location % stride != 0));
+        NSUInteger end = MIN(NSMaxRange(previous), NSMaxRange(current)) / stride;
+        if (dirtyFrom != NSNotFound) end = MIN(end, dirtyFrom / stride);
+        if (first < end) {
+            if (newLength > data.length) data.length = newLength;
+            uint8_t *bytes = data.mutableBytes;
+            memmove(bytes + (first - newStart) * itemSize, bytes + (first - oldStart) * itemSize,
+                    (end - first) * itemSize);
+            reusable = NSMakeRange(first - newStart, end - first);
+        }
+    }
+    if (data.length != newLength) data.length = newLength;
+    return reusable;
+}
+
 static const JHFinancialIndicators JHFinancialLineFlags[JHFinancialLineCount] = {
     JHFinancialIndicatorMACD, JHFinancialIndicatorMACD, JHFinancialIndicatorMACD, JHFinancialIndicatorRSI,
     JHFinancialIndicatorEMA, JHFinancialIndicatorEMA,
@@ -13,11 +44,13 @@ static const JHFinancialIndicators JHFinancialLineFlags[JHFinancialLineCount] = 
 
 /// 空区间用无穷上下界表示，以便直接合并有效区间。
 static JHFinancialExtrema JHFinancialEmptyExtrema(void) {
-    return (JHFinancialExtrema){INFINITY, -INFINITY, NSNotFound, NSNotFound};
+    return (JHFinancialExtrema){INFINITY, -INFINITY, NSNotFound, NSNotFound, 0};
 }
 
 /// 记录区间极值及原始时间索引，缩小后仍能按先后顺序绘图。
 static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double value, NSUInteger index) {
+    if (!isfinite(value)) return;
+    range->valueCount++;
     if (value < range->low) {
         range->low = value;
         range->lowIndex = index;
@@ -90,6 +123,7 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
     for (; i < end && i % JHFinancialSummarySize; i++) JHFinancialRecordExtrema(&extrema, values[i], i);
     for (; end - i >= JHFinancialSummarySize; i += JHFinancialSummarySize) {
         JHFinancialExtrema block = blocks[i / JHFinancialSummarySize];
+        extrema.valueCount += block.valueCount;
         if (block.low < extrema.low) { extrema.low = block.low; extrema.lowIndex = block.lowIndex; }
         if (block.high > extrema.high) { extrema.high = block.high; extrema.highIndex = block.highIndex; }
     }
@@ -97,26 +131,21 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
     return extrema;
 }
 
-/// 复用同一视口的像素分组，连续末根更新只重算受影响的组。
+/// 缓存固定索引分组，拖动或末根更新后补算变化的分组。
 - (const JHFinancialExtrema *)denseExtremaInRange:(NSRange)range stride:(NSUInteger)stride {
-    NSUInteger count = (range.length - 1) / stride + 1;
-    BOOL rebuild = !_denseExtrema || _stride != stride || !NSEqualRanges(_denseRange, range);
-    NSUInteger start = count;
-    if (rebuild) {
-        if (!_denseExtrema) _denseExtrema = [NSMutableData data];
-        _denseExtrema.length = count * sizeof(JHFinancialExtrema);
-        _denseRange = range;
-        _stride = stride;
-        start = 0;
-    } else if (_dirtyFrom < NSMaxRange(range)) {
-        start = (MAX(range.location, _dirtyFrom) - range.location) / stride;
-    }
-    JHFinancialExtrema *buckets = _denseExtrema.mutableBytes;
-    for (NSUInteger i = start; i < count; i++) {
-        NSUInteger offset = i * stride;
-        buckets[i] = [self extremaInRange:NSMakeRange(range.location + offset, MIN(stride, range.length - offset))];
-    }
+    NSRange previous = _denseExtrema && _stride == stride ? _denseRange : NSMakeRange(0, 0);
+    if (!_denseExtrema) _denseExtrema = [NSMutableData data];
+    NSRange reusable = JHFinancialReuseBuckets(_denseExtrema, sizeof(JHFinancialExtrema), previous, range, stride, _dirtyFrom);
+    _denseRange = range;
+    _stride = stride;
     _dirtyFrom = NSNotFound;
+    NSUInteger count = JHFinancialBucketCount(range, stride);
+    JHFinancialExtrema *buckets = _denseExtrema.mutableBytes;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (i == reusable.location) i = NSMaxRange(reusable);
+        if (i == count) break;
+        buckets[i] = [self extremaInRange:JHFinancialBucketRange(range, stride, i)];
+    }
     return buckets;
 }
 

@@ -26,9 +26,9 @@ static double JHHeatmapValue(id value) {
 
 /// 钳制颜色范围，允许包含跨度超出浮点上限的正负组合。
 static double JHHeatmapColorFraction(double value, double lower, double upper) {
+    if (value < lower) return 0;
+    if (value > upper) return 1;
     if (lower == upper) return 0.5;
-    if (value <= lower) return 0;
-    if (value >= upper) return 1;
     double width = upper - lower;
     return isfinite(width) ? (value - lower) / width : (value / 2 - lower / 2) / (upper / 2 - lower / 2);
 }
@@ -53,7 +53,10 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 @property (nonatomic, copy) NSCalendar *civilCalendar;
 @property (nonatomic, strong) NSDate *firstWeek;
 @property (nonatomic) NSRange calendarDays;
-@property (nonatomic, copy) NSData *renderedValues;
+@property (nonatomic) BOOL usesCalendarXLabels;
+@property (nonatomic) BOOL usesCalendarYLabels;
+@property (nonatomic, copy) NSArray<NSData *> *renderedRows;
+@property (nonatomic) BOOL hasMissingTails;
 @property (nonatomic, copy) NSArray<NSString *> *renderedXLabels;
 @property (nonatomic, copy) NSArray<NSString *> *renderedYLabels;
 @property (nonatomic) NSUInteger rowCount;
@@ -88,13 +91,27 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _showsColorScale = YES;
 }
 
-/// 替换网格输入时移除原来的周列映射。
+/// 切回矩阵时清除自动日期标签，保留调用方自行设置的标签。
 - (void)setValues:(NSArray<NSArray *> *)values {
     _values = [values copy];
+    if (_usesCalendarXLabels) self.xLabels = nil;
+    if (_usesCalendarYLabels) self.yLabels = nil;
     _placementCalendar = nil;
     _civilCalendar = nil;
     _firstWeek = nil;
     _calendarDays = NSMakeRange(0, 0);
+}
+
+/// 显式赋值的列标签可继续用于普通矩阵。
+- (void)setXLabels:(NSArray<NSString *> *)xLabels {
+    _xLabels = [xLabels copy];
+    _usesCalendarXLabels = NO;
+}
+
+/// 显式赋值的行标签可继续用于普通矩阵。
+- (void)setYLabels:(NSArray<NSString *> *)yLabels {
+    _yLabels = [yLabels copy];
+    _usesCalendarYLabels = NO;
 }
 
 /// 用民用日期确定周列，夏令时和国际日期变更线不会改变格子的星期位置。
@@ -105,6 +122,8 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     self.values = nil;
     self.xLabels = nil;
     self.yLabels = nil;
+    if (!startDate || !endDate || !isfinite(startDate.timeIntervalSinceReferenceDate) ||
+        !isfinite(endDate.timeIntervalSinceReferenceDate)) return;
     NSDate *start = [calendar startOfDayForDate:startDate], *end = [calendar startOfDayForDate:endDate];
     if ([start compare:end] == NSOrderedDescending) {
 #if DEBUG
@@ -138,23 +157,32 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 
     NSMutableDictionary<NSDate *, NSDate *> *latest = [NSMutableDictionary dictionary];
     for (NSDate *date in values) {
-        if (!isfinite(JHHeatmapValue(values[date]))) continue;
+        if (!isfinite(date.timeIntervalSinceReferenceDate) || !isfinite(JHHeatmapValue(values[date]))) continue;
         NSDate *day = [calendar startOfDayForDate:date];
         if ([day compare:start] == NSOrderedAscending || [day compare:end] == NSOrderedDescending) continue;
         if (!latest[day] || [latest[day] compare:date] == NSOrderedAscending) latest[day] = date;
     }
-    for (NSUInteger i = offset; i <= (NSUInteger)days; i++) {
-        NSDate *civilDay = [civilCalendar dateByAddingUnit:NSCalendarUnitDay value:(NSInteger)i toDate:firstWeek options:0];
+    for (NSDate *day in latest) {
+        NSDate *civilDay = [civilCalendar dateFromComponents:JHHeatmapDayComponents(calendar, day)];
+        if (!civilDay) continue;
+        NSInteger index = [civilCalendar components:NSCalendarUnitDay fromDate:firstWeek toDate:civilDay options:0].day;
+        if (index >= (NSInteger)offset && index <= days) grid[index % 7][index / 7] = values[latest[day]];
+    }
+    // 稀疏日历仅转换有值的日期和月份边界，不逐日往返两个时区。
+    formatter.dateFormat = @"MMM";
+    NSDate *civilDay = civilStart;
+    while ([civilDay compare:civilEnd] != NSOrderedDescending) {
         NSDate *day = JHHeatmapLocalDay(calendar, civilCalendar, civilDay);
-        if (!day) continue;
-        NSDate *date = latest[day];
-        grid[i % 7][i / 7] = date ? (id)values[date] : NSNull.null;
-        if (i == offset || [calendar component:NSCalendarUnitDay fromDate:day] == 1) {
-            NSInteger month = [calendar component:NSCalendarUnitMonth fromDate:day];
-            if (month >= 1 && month <= (NSInteger)formatter.shortMonthSymbols.count) {
-                labels[i / 7] = formatter.shortMonthSymbols[month - 1];
-            }
+        if (day) {
+            NSInteger index = [civilCalendar components:NSCalendarUnitDay fromDate:firstWeek toDate:civilDay options:0].day;
+            labels[index / 7] = [formatter stringFromDate:day];
         }
+        NSDate *monthStart = nil;
+        NSTimeInterval interval = 0;
+        if (![civilCalendar rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:&interval forDate:civilDay]) break;
+        NSDate *next = [monthStart dateByAddingTimeInterval:interval];
+        if ([next compare:civilDay] != NSOrderedDescending) break;
+        civilDay = next;
     }
     NSMutableArray *weekdays = [NSMutableArray arrayWithCapacity:7];
     NSArray *symbols = formatter.veryShortWeekdaySymbols;
@@ -162,6 +190,8 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     self.values = grid;
     self.xLabels = labels;
     self.yLabels = weekdays;
+    _usesCalendarXLabels = YES;
+    _usesCalendarYLabels = YES;
     _placementCalendar = [calendar copy];
     _civilCalendar = civilCalendar;
     _firstWeek = firstWeek;
@@ -177,7 +207,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     return JHHeatmapLocalDay(_placementCalendar, _civilCalendar, civilDay);
 }
 
-/// 缓存连续的色阶数据，重绘时无需重新解析每个单元格的对象。
+/// 每行只缓存实际输入。标签或较长的行可以扩展网格，但不创建填充值。
 - (void)showAnimation {
     _rowCount = MAX(_values.count, _yLabels.count);
     _columnCount = _xLabels.count;
@@ -186,19 +216,23 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
         [self clear];
         return;
     }
-    NSMutableData *data = [NSMutableData dataWithLength:_rowCount * _columnCount * sizeof(double)];
-    double *grid = data.mutableBytes;
+    NSMutableArray<NSData *> *rows = [NSMutableArray arrayWithCapacity:_values.count];
+    _hasMissingTails = _values.count < _rowCount;
     double lower = INFINITY, upper = -INFINITY;
-    for (NSUInteger row = 0; row < _rowCount; row++) {
-        NSArray *values = row < _values.count ? _values[row] : nil;
-        for (NSUInteger column = 0; column < _columnCount; column++) {
-            double value = column < values.count ? JHHeatmapValue(values[column]) : NAN;
-            grid[row * _columnCount + column] = value;
+    for (NSArray *values in _values) {
+        NSUInteger count = values.count;
+        _hasMissingTails |= count < _columnCount;
+        NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(double)];
+        double *row = data.mutableBytes;
+        for (NSUInteger column = 0; column < count; column++) {
+            double value = JHHeatmapValue(values[column]);
+            row[column] = value;
             if (isfinite(value)) {
                 lower = fmin(lower, value);
                 upper = fmax(upper, value);
             }
         }
+        [rows addObject:data];
     }
     _colorMinimum = isfinite(lower) ? lower : 0;
     _colorMaximum = isfinite(upper) ? upper : 1;
@@ -209,7 +243,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
             _colorMaximum = end;
         }
     }
-    _renderedValues = data;
+    _renderedRows = rows;
     _renderedXLabels = [_xLabels copy];
     _renderedYLabels = [_yLabels copy];
     _renderedCalendar = _placementCalendar != nil;
@@ -218,7 +252,8 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 
 /// 移除已经提交的网格与色阶。
 - (void)clear {
-    _renderedValues = nil;
+    _renderedRows = nil;
+    _hasMissingTails = NO;
     _renderedXLabels = nil;
     _renderedYLabels = nil;
     _rowCount = _columnCount = 0;
@@ -239,9 +274,31 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     return CGRectMake(bounds.origin.x + insets.left, bounds.origin.y + insets.top, width, height);
 }
 
+/// 按列裁剪以保留间隙，每行末尾的隐式缺失单元格合并填充。
+- (void)drawMissingTailsInPlot:(CGRect)plot cellWidth:(CGFloat)cellWidth cellHeight:(CGFloat)cellHeight
+                       gutter:(CGFloat)gutter context:(CGContextRef)context {
+    CGContextSaveGState(context);
+    CGContextBeginPath(context);
+    for (NSUInteger column = 0; column < _columnCount; column++) {
+        CGContextAddRect(context, CGRectMake(plot.origin.x + cellWidth * column, plot.origin.y,
+                                              cellWidth - gutter, plot.size.height));
+    }
+    CGContextClip(context);
+    CGContextSetFillColorWithColor(context, _missingColor.CGColor);
+    for (NSUInteger row = 0; row < _rowCount; row++) {
+        NSUInteger count = row < _renderedRows.count ? _renderedRows[row].length / sizeof(double) : 0;
+        if (count == _columnCount) continue;
+        // 从前一格的右边缘开始，避免首个缺失格的左边缘重复抗锯齿。
+        CGFloat x = plot.origin.x + cellWidth * count - gutter;
+        CGContextFillRect(context, CGRectMake(x, plot.origin.y + cellHeight * row,
+                                              CGRectGetMaxX(plot) - x, cellHeight - gutter));
+    }
+    CGContextRestoreGState(context);
+}
+
 /// 按色阶绘制网格。同一行的相邻边缘使用相同表达式计算，防止累积舍入误差。
 - (void)drawRect:(CGRect)rect {
-    if (!_renderedValues) return;
+    if (!_renderedRows) return;
     CGRect plot = [self gridRect];
     if (CGRectIsEmpty(plot)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -249,10 +306,14 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     JHHeatmapColor upper = JHHeatmapColorComponents(_maximumColor, (JHHeatmapColor){{0.07, 0.32, 0.62, 1}});
     CGFloat cellWidth = plot.size.width / _columnCount, cellHeight = plot.size.height / _rowCount;
     CGFloat gutter = MIN(1, MIN(cellWidth, cellHeight) / 4);
-    const double *grid = _renderedValues.bytes;
-    for (NSUInteger row = 0; row < _rowCount; row++) {
-        for (NSUInteger column = 0; column < _columnCount; column++) {
-            double value = grid[row * _columnCount + column];
+    if (_hasMissingTails) {
+        [self drawMissingTailsInPlot:plot cellWidth:cellWidth cellHeight:cellHeight gutter:gutter context:context];
+    }
+    for (NSUInteger row = 0; row < _renderedRows.count; row++) {
+        NSData *data = _renderedRows[row];
+        const double *values = data.bytes;
+        for (NSUInteger column = 0; column < data.length / sizeof(double); column++) {
+            double value = values[column];
             if (isfinite(value)) {
                 double fraction = JHHeatmapColorFraction(value, _colorMinimum, _colorMaximum);
                 JHHeatmapColor color = JHHeatmapInterpolate(lower, upper, fraction);

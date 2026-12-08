@@ -2,6 +2,23 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// 以完整数据源的索引为分组起点，只裁剪可见窗口两端。
+static inline NSUInteger JHFinancialBucketCount(NSRange range, NSUInteger stride) {
+    return range.length ? (NSMaxRange(range) - 1) / stride - range.location / stride + 1 : 0;
+}
+
+/// 返回指定分组与可见窗口的交集。
+static inline NSRange JHFinancialBucketRange(NSRange range, NSUInteger stride, NSUInteger bucket) {
+    NSUInteger start = (range.location / stride + bucket) * stride;
+    NSUInteger end = start + MIN(stride, NSMaxRange(range) - start);
+    start = MAX(range.location, start);
+    return NSMakeRange(start, end - start);
+}
+
+/// 调整缓存并返回当前窗口中可以直接复用的连续分组。
+NSRange JHFinancialReuseBuckets(NSMutableData *data, NSUInteger itemSize, NSRange previous,
+                                NSRange current, NSUInteger stride, NSUInteger dirtyFrom);
+
 typedef NS_ENUM(NSUInteger, JHFinancialLine) {
     JHFinancialLineMACD, JHFinancialLineSignal, JHFinancialLineHistogram, JHFinancialLineRSI,
     JHFinancialLineEMA20, JHFinancialLineEMA50,
@@ -15,6 +32,7 @@ typedef NS_ENUM(NSUInteger, JHFinancialLine) {
 typedef struct {
     double low, high;
     NSUInteger lowIndex, highIndex;
+    NSUInteger valueCount;
 } JHFinancialExtrema;
 
 @interface JHFinancialIndicatorSeries : NSObject

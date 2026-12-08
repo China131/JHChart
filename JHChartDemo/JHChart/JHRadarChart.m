@@ -8,6 +8,11 @@
 
 #import "JHRadarChart.h"
 
+/// 无读数的维度不参与数据多边形或点击提示。
+static double JHRadarValue(id value) {
+    return [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
+}
+
 @interface JHRadarChart ()
 
 @property (nonatomic,assign)CGFloat chartRadius;
@@ -136,13 +141,20 @@
         NSArray *values = _valueDataArray[series];
         if (!values.count) continue;
         CGMutablePathRef path = CGPathCreateMutable();
-        for (NSUInteger i = 0; i < values.count; i++) {
-            CGFloat fraction = MIN([values[i] doubleValue], (double)self.perfectNumber) / self.perfectNumber;
-            CGPoint direction = axes[i % count];
+        for (NSUInteger i = 0; i < MIN(count, values.count); i++) {
+            double value = JHRadarValue(values[i]);
+            if (!isfinite(value)) continue;
+            CGFloat fraction = MIN(value, self.perfectNumber) / self.perfectNumber;
+            CGPoint direction = axes[i];
             CGFloat x = origin.x + direction.x * _chartRadius * fraction;
             CGFloat y = origin.y + direction.y * _chartRadius * fraction;
-            if (i == 0) CGPathMoveToPoint(path, NULL, x, y);
+            if (!isfinite(x) || !isfinite(y)) continue;
+            if (CGPathIsEmpty(path)) CGPathMoveToPoint(path, NULL, x, y);
             else CGPathAddLineToPoint(path, NULL, x, y);
+        }
+        if (CGPathIsEmpty(path)) {
+            CGPathRelease(path);
+            continue;
         }
         CGPathCloseSubpath(path);
         UIColor *fill = series < _valueDrawFillColorArray.count ? _valueDrawFillColorArray[series] : UIColor.clearColor;
@@ -166,14 +178,14 @@
 - (void)addLabelForAxis:(NSUInteger)index direction:(CGPoint)direction {
     NSString *text = _valueDescArray[index];
     CGFloat widthLimit = MIN(100, CGRectGetWidth(self.bounds));
-    CGSize textSize = [self sizeOfStringWithMaxSize:CGSizeMake(widthLimit, 20)
-                                           textFont:self.descTextFont.pointSize aimString:text];
+    UIFont *font = self.descTextFont ?: [UIFont systemFontOfSize:14];
+    CGSize textSize = [text sizeWithAttributes:@{NSFontAttributeName:font}];
     CGFloat width = MIN(widthLimit, ceil(textSize.width));
-    CGFloat height = MIN(20, CGRectGetHeight(self.bounds));
+    CGFloat height = MIN(MAX(20, ceil(font.lineHeight)), CGRectGetHeight(self.bounds));
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)];
-    label.font = self.descTextFont;
+    label.font = font;
     CGFloat x = self.chartOrigin.x + (_chartRadius + width / 2 + 5) * direction.x;
-    CGFloat y = self.chartOrigin.y + (_chartRadius + 15) * direction.y;
+    CGFloat y = self.chartOrigin.y + (_chartRadius + height / 2 + 5) * direction.y;
     x = MIN(CGRectGetMaxX(self.bounds) - width / 2, MAX(CGRectGetMinX(self.bounds) + width / 2, x));
     y = MIN(CGRectGetMaxY(self.bounds) - height / 2, MAX(CGRectGetMinY(self.bounds) + height / 2, y));
     label.center = CGPointMake(x, y);
@@ -215,7 +227,7 @@
 
 /// 根据配置决定是否重建网格，数据更新始终刷新曲面和点击快照。
 - (void)showAnimation {
-    if (!_valueDescArray.count || self.perfectNumber <= 0) {
+    if (!_valueDescArray.count || !isfinite(self.perfectNumber) || self.perfectNumber <= 0) {
         [self clear];
         return;
     }
@@ -229,7 +241,9 @@
         [self drawRadarGrid];
     }
     if (_showsAxisValuesOnTap) {
-        _displayedValues = [[NSArray alloc] initWithArray:self.valueDataArray ?: @[] copyItems:YES];
+        NSMutableArray *rows = [NSMutableArray arrayWithCapacity:_valueDataArray.count];
+        for (NSArray *row in _valueDataArray) [rows addObject:[[NSArray alloc] initWithArray:row copyItems:YES]];
+        _displayedValues = rows;
     }
     [self drawRadarSeries];
 }
@@ -245,7 +259,7 @@
     if (!_showsAxisValuesOnTap || index >= _axisLabels.count) return;
     NSMutableArray<NSString *> *values = [NSMutableArray array];
     for (NSArray *row in _displayedValues) {
-        if (index < row.count) [values addObject:[row[index] description]];
+        if (index < row.count && isfinite(JHRadarValue(row[index]))) [values addObject:[row[index] description]];
     }
     if (!values.count) {
         [_axisValueLabel removeFromSuperview];

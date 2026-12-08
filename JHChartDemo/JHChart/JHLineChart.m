@@ -79,33 +79,43 @@ static NSUInteger JHLinePointCount(NSData *points) {
     return points.length / sizeof(CGPoint);
 }
 
-/// 预先转换刻度值，跳过代表基线的首刻度。
+/// 缓存严格递增的刻度前缀，跳过代表基线的首刻度。
 static NSData *JHLineTickMagnitudes(NSArray *ticks, double minimum) {
     NSUInteger start = ticks.count && [ticks.firstObject doubleValue] == minimum ? 1 : 0;
     NSMutableData *data = [NSMutableData dataWithLength:(ticks.count - start) * sizeof(double)];
     double *magnitudes = data.mutableBytes;
+    double previous = minimum;
     for (NSUInteger i = start; i < ticks.count; i++) {
-        magnitudes[i - start] = fabs([ticks[i] doubleValue]);
+        double next = fabs([ticks[i] doubleValue]);
+        if (!isfinite(next) || next <= previous) {
+            // 合法前缀仍然可以插值，结束标记禁止在错误的刻度上外推。
+            magnitudes[i - start] = NAN;
+            data.length = (i - start + 1) * sizeof(double);
+            break;
+        }
+        magnitudes[i - start] = previous = next;
     }
     return data;
 }
 
-/// 在相邻刻度间插值，末段保持原有的外推规则。
+/// 二分定位刻度区间后插值，超出有效刻度表时沿末段外推。
 static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacing, NSData *ticks) {
     double magnitude = minimum > 0 ? MAX(minimum, value) : fabs(value);
-    double previous = minimum;
     const double *magnitudes = ticks.bytes;
     NSUInteger count = ticks.length / sizeof(double);
-    for (NSUInteger i = 0; i < count; i++) {
-        double next = magnitudes[i];
-        if (next <= previous) return 0;
-        if (magnitude <= next || i + 1 == count) {
-            CGFloat height = (i + (magnitude - previous) / (next - previous)) * spacing;
-            return value < 0 ? -height : height;
-        }
-        previous = next;
+    if (!count) return 0;
+    BOOL truncated = isnan(magnitudes[count - 1]);
+    if (truncated) count--;
+    if (!count || (truncated && magnitude > magnitudes[count - 1])) return 0;
+    NSUInteger first = 0, last = count - 1;
+    while (first < last) {
+        NSUInteger middle = first + (last - first) / 2;
+        if (magnitude > magnitudes[middle]) first = middle + 1;
+        else last = middle;
     }
-    return 0;
+    double previous = first ? magnitudes[first - 1] : minimum;
+    CGFloat height = (first + (magnitude - previous) / (magnitudes[first] - previous)) * spacing;
+    return value < 0 ? -height : height;
 }
 
 @interface JHLineMarkerCache : NSObject
@@ -266,6 +276,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 @property (nonatomic) NSUInteger renderGeneration;
 @property (nonatomic) CGRect renderedBounds;
 @property (nonatomic) BOOL customYScale;
+@property (nonatomic) BOOL drawingAxes;
 @property (assign , nonatomic) BOOL  isEndAnimation ;
 @property (nonatomic,strong) NSMutableArray * layerArr;
 @end
@@ -317,6 +328,17 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     _showPointDescription = YES;
     [self configChartXAndYLength];
     [self configChartOrigin];
+}
+
+/// 改变线宽后重绘坐标轴。非正数或非有限值恢复默认宽度。
+- (void)setLineWidth:(CGFloat)lineWidth {
+    _lineWidth = isfinite(lineWidth) && lineWidth > 0 ? lineWidth : 0.5;
+    [self setNeedsDisplay];
+}
+
+/// 轴线、刻度和网格使用配置值，参考线与选中引导线保留通用线宽。
+- (CGFloat)chartStrokeWidth {
+    return _drawingAxes ? _lineWidth : 0.3;
 }
 
 /**
@@ -523,32 +545,11 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
  */
 - (void)configChartOrigin{
     
-    switch (_lineChartQuadrantType) {
-        case JHLineChartQuadrantTypeFirstQuardrant:
-        {
-            self.chartOrigin = CGPointMake(self.contentInsets.left, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
-        }
-            break;
-        case JHLineChartQuadrantTypeFirstAndSecondQuardrant:
-        {
-            self.chartOrigin = CGPointMake(self.contentInsets.left + _xLength / 2, CGRectGetHeight(self.bounds) - self.contentInsets.bottom);
-        }
-            break;
-        case JHLineChartQuadrantTypeFirstAndFouthQuardrant:
-        {
-            self.chartOrigin = CGPointMake(self.contentInsets.left, self.contentInsets.top+_yLength/2);
-        }
-            break;
-        case JHLineChartQuadrantTypeAllQuardrant:
-        {
-             self.chartOrigin = CGPointMake(self.contentInsets.left+_xLength/2, self.contentInsets.top+_yLength/2);
-        }
-            break;
-            
-        default:
-            break;
-    }
-    
+    CGFloat x = CGRectGetMinX(self.bounds) + self.contentInsets.left;
+    CGFloat y = CGRectGetMaxY(self.bounds) - self.contentInsets.bottom;
+    if ([self hasNegativeX]) x += _xLength / 2;
+    if ([self hasNegativeY]) y = CGRectGetMinY(self.bounds) + self.contentInsets.top + _yLength / 2;
+    self.chartOrigin = CGPointMake(x, y);
 }
 
 
@@ -565,7 +566,8 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 /// 绘制一侧的纵轴刻度。双轴即使没有网格也保留右侧短刻线。
 - (void)drawYTicks:(NSArray *)ticks right:(BOOL)right descending:(BOOL)descending context:(CGContextRef)context {
     if (!ticks.count) return;
-    CGFloat x = right ? self.contentInsets.left + _xLength : self.chartOrigin.x;
+    CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left;
+    CGFloat x = right ? left + _xLength : self.chartOrigin.x;
     CGFloat spacing = [self spacingForTicks:ticks];
     NSUInteger offset = [ticks.firstObject doubleValue] == [self scaleMinimum] ? 0 : 1;
     CGFloat labelSpacing = ceil([UIFont systemFontOfSize:self.yDescTextFontSize].lineHeight) + 2;
@@ -586,8 +588,8 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         CGPoint point = CGPointMake(x, y);
         if (_showYLevelLine && !right) {
             if (!originTick) {
-                [self drawLineWithContext:context andStarPoint:CGPointMake(self.contentInsets.left, y)
-                     andEndPoint:CGPointMake(self.contentInsets.left + _xLength, y) andIsDottedLine:_yGridLinesDashed andColor:self.xAndYLineColor];
+                [self drawLineWithContext:context andStarPoint:CGPointMake(left, y)
+                     andEndPoint:CGPointMake(left + _xLength, y) andIsDottedLine:_yGridLinesDashed andColor:self.xAndYLineColor];
             }
         } else {
             [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(x + (right ? -3 : 3), y)
@@ -657,7 +659,9 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 /// 绘制坐标轴、刻度及当前绘制轮次的点说明。
 - (void)drawRect:(CGRect)rect {
     CGContextRef context = UIGraphicsGetCurrentContext();
-    CGFloat left = self.contentInsets.left, top = self.contentInsets.top, right = left + _xLength;
+    CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left, right = left + _xLength;
+    CGFloat top = CGRectGetMinY(self.bounds) + self.contentInsets.top;
+    _drawingAxes = YES;
     [self drawLineWithContext:context andStarPoint:CGPointMake(left, self.chartOrigin.y) andEndPoint:CGPointMake(right, self.chartOrigin.y)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
     if (_showYLine) {
@@ -673,9 +677,10 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     if ([self hasRightAxis] || [self hasNegativeY]) {
         [self drawYTicks:[self ticksForSide:1] right:[self hasRightAxis] descending:[self hasNegativeY] context:context];
     }
+    _drawingAxes = NO;
     [self drawReferenceLineInContext:context];
-    if (_topDescription.length && top > 0) {
-        [self drawText:_topDescription context:context atPoint:CGRectMake(left, 0, MAX(0, _xLength), top)
+    if (_topDescription.length && self.contentInsets.top > 0) {
+        [self drawText:_topDescription context:context atPoint:CGRectMake(left, CGRectGetMinY(self.bounds), MAX(0, _xLength), self.contentInsets.top)
              WithColor:_xAndYNumberColor font:[UIFont systemFontOfSize:self.xDescTextFontSize]];
     }
     if (_isEndAnimation) [self drawPositionLineWithContext:context];
@@ -692,7 +697,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     if (!ticks.count || fabs(value) > fabs([ticks.lastObject doubleValue])) return;
     CGFloat height = JHLineHeightForValue(value, minimum, [self spacingForTicks:ticks], JHLineTickMagnitudes(ticks, minimum));
     CGFloat y = self.chartOrigin.y - height;
-    CGFloat left = self.contentInsets.left, right = left + _xLength;
+    CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left, right = left + _xLength;
     UIColor *color = _referenceLineColor ?: UIColor.redColor;
     [self drawLineWithContext:context andStarPoint:CGPointMake(left, y)
                   andEndPoint:CGPointMake(right, y) andIsDottedLine:YES andColor:color];

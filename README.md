@@ -1,11 +1,11 @@
-# JHChart 2.0.0
+# JHChart 2.1.0
 
 [![CI Status](http://img.shields.io/travis/简豪/JHChart.svg?style=flat)](https://travis-ci.org/简豪/JHChart)
 [![Version](https://img.shields.io/github/v/release/China131/JHChart)](https://github.com/China131/JHChart/releases)
 [![License](https://img.shields.io/cocoapods/l/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 [![Platform](https://img.shields.io/cocoapods/p/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 
-Browse the [2.0.0 chart examples and previews](#new-chart-types-in-200).
+Version 2.1.0 adds live K-line updates, history pagination and technical indicators. Browse the [chart examples and previews](#new-chart-types-in-200).
 
 ![some nice chart](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/JHChart.png)
 
@@ -28,7 +28,7 @@ A simple, feature rich and customizable iOS development chart library.
 ### Swift Package Manager
 
 In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`.
-Select **Up to Next Major Version**, enter `2.0.0`, and add the **JHChart** product to your app target.
+Select **Up to Next Major Version**, enter `2.1.0`, and add the **JHChart** product to your app target.
 The package supports iOS 12 and later and Mac Catalyst 14 and later. It requires Swift tools 5.5 or later.
 
 ```swift
@@ -45,10 +45,10 @@ chart.showAnimation()
 
 ### CocoaPods
 
-Install version 2.0.0 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
+Install version 2.1.0 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
 
 ```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.0.0'
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.1.0'
 ```
 
 CocoaPods Trunk is [read-only](https://blog.cocoapods.org/CocoaPods-Specs-Repo/) and lists JHChart up to version 1.2.3.
@@ -57,6 +57,14 @@ You can also add the `JHChartDemo/JHChart` folder to your project, or use a loca
 
 ```ruby
 pod 'JHChart', :path => '../JHChart'
+```
+
+### Development version
+
+All examples below work with version 2.1.0. To track development on `master`, select **Branch** in Xcode or use this CocoaPods declaration.
+
+```ruby
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :branch => 'master'
 ```
 
 ## Detailed usage
@@ -300,6 +308,8 @@ Supply samples in chronological order. By default the visible range follows the 
 
 ##### Live updates, history and moving averages
 
+The rest of the K-line examples require the [development version](#development-version).
+
 ```objc
 chart.showsLatestPrice = YES;
 chart.priceMovingAveragePeriods = @[@7, @25, @99];  // Closing price
@@ -362,7 +372,7 @@ chart.vwapTimeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
 | OBV | Indicator panel | Adds or subtracts volume by the direction of the close, starting at zero in the loaded history. |
 | DMI / ADX | Indicator panel | 14-period Wilder +DI, −DI and ADX. |
 
-The Demo’s indicator menu includes MACD and RSI alongside these additions. Replacing an open candle updates its indicator values without replaying historical candles. Changing indicators or prepending history rebuilds the relevant series. At dense zoom levels the renderer reuses grouped minima and maxima while the crosshair can still read individual samples.
+The Demo’s indicator menu includes MACD and RSI alongside these additions. Replacing an open candle updates its indicator values without replaying historical candles. When switching indicators or loading a long history, candles remain available while the chart recalculates the indicators in the background. The indicator lines appear when recalculation completes. At dense zoom levels the renderer reuses candle and indicator groups as the viewport moves, and the crosshair can still read individual samples.
 
 [JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
 

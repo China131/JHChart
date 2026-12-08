@@ -42,7 +42,11 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 @property (nonatomic, strong) NSMutableArray<JHPieItemsView *> *layersArr;
 @property (nonatomic, strong) NSArray<NSNumber *> *endAngles;
 @property (nonatomic, copy) NSArray *displayValues;
+@property (nonatomic, copy) NSArray *displayTitles;
+@property (nonatomic, copy) NSArray *displayColors;
+@property (nonatomic) BOOL displaysLegend;
 @property (nonatomic) double allValueCount;
+@property (nonatomic) double valueUnit;
 @property (nonatomic) NSInteger saveIndex;
 @property (nonatomic) CGFloat chartArcLength;
 @property (nonatomic) NSUInteger legendRowCount;
@@ -74,21 +78,21 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 
 /// 返回扇区和图例共用的颜色。
 - (UIColor *)colorAtIndex:(NSUInteger)index {
-    NSArray *colors = _colorArr.count == _displayValues.count ? _colorArr : JHPiePalette();
+    NSArray *colors = _displayColors.count == _displayValues.count ? _displayColors : JHPiePalette();
     return colors[index % colors.count];
 }
 
 /// 保留原始数量的精度，使用绘制时的总量生成提示。
 - (NSString *)descriptionAtIndex:(NSUInteger)index {
     id value = _displayValues[index];
-    NSString *name = index < _descArr.count ? _descArr[index] : @"";
+    NSString *name = index < _displayTitles.count ? _displayTitles[index] : @"";
     return [NSString stringWithFormat:@"%@ 数量:%@ 占比:%.1f%%", name, value,
-            [value doubleValue] / _allValueCount * 100];
+            ([value doubleValue] / _valueUnit) / _allValueCount * 100];
 }
 
 /// 绘制与当前扇区对应的图例。
 - (void)drawRect:(CGRect)rect {
-    if (!_legendRowCount || !_showDescripotion || _descArr.count != _displayValues.count) return;
+    if (!_legendRowCount) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     UIFont *font = [UIFont fontWithName:@"CourierNewPSMT" size:8] ?: [UIFont systemFontOfSize:8];
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
@@ -99,8 +103,8 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     NSUInteger count = _displayValues.count > slots ? slots - 1 : _displayValues.count;
     CGFloat columnWidth = CGRectGetWidth(self.bounds) / 2;
     for (NSUInteger i = 0; i <= count && i < _displayValues.count; i++) {
-        CGFloat x = 10 + columnWidth * (i % 2);
-        CGFloat y = 16 + _chartArcLength * 2 + 20 * (i / 2);
+        CGFloat x = CGRectGetMinX(self.bounds) + 10 + columnWidth * (i % 2);
+        CGFloat y = CGRectGetMinY(self.bounds) + 16 + _chartArcLength * 2 + 20 * (i / 2);
         CGRect textRect = CGRectMake(x, y, MAX(0, columnWidth - 14), ceil(font.lineHeight));
         NSString *text;
         if (i == count) {
@@ -115,8 +119,8 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }
 }
 
-/// 仅移除图表创建的视图，并取消上次选中状态和串行动画回调。
-- (void)clear {
+/// 取消上一轮选中和动画，布局变化时仍可使用已提交的数据。
+- (void)removePieViews {
     _staticRenderingInputs = nil;
     for (JHPieItemsView *slice in _layersArr) {
         slice.delegate = nil;
@@ -129,10 +133,17 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     _saveIndex = NSNotFound;
     _legendRowCount = 0;
     _animatingSlice = nil;
-    _displayValues = nil;
     _endAngles = nil;
-    _allValueCount = 0;
     [self setNeedsDisplay];
+}
+
+/// 清空已显示的快照，下一次布局不会恢复旧扇区。
+- (void)clear {
+    [self removePieViews];
+    _displayValues = nil;
+    _displayTitles = nil;
+    _displayColors = nil;
+    _allValueCount = 0;
 }
 
 /// 只推进仍属于这一轮绘制的扇区动画。
@@ -156,47 +167,53 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 /// 按数值的累计占比建立扇区，直径同时受可用宽高限制。
 - (void)showAnimation {
     NSTimeInterval duration = self.animationDuration;
-    NSArray *inputs = duration <= 0 ? [self staticPieInputs] : nil;
+    NSArray *values = _valueArr ? [[NSArray alloc] initWithArray:_valueArr copyItems:YES] : @[];
+    NSArray *titles = _descArr ? [[NSArray alloc] initWithArray:_descArr copyItems:YES] : @[];
+    NSArray *colors = [_colorArr copy] ?: @[];
+    NSArray *inputs = duration <= 0 ? @[[NSValue valueWithCGRect:self.bounds], @(_showDescripotion),
+                                        self.traitCollection, values, titles, colors] : nil;
     if (inputs && _saveIndex == NSNotFound && [_staticRenderingInputs isEqualToArray:inputs] &&
         CGPointEqualToPoint(self.chartOrigin, _pieForeView.center)) return;
 
-    [self renderValues:_valueArr duration:duration];
+    _displayValues = values;
+    _displayTitles = titles;
+    _displayColors = colors;
+    _displaysLegend = _showDescripotion;
+    _allValueCount = 0;
+    _valueUnit = 1;
+    double maximum = 0;
+    for (id value in values) {
+        double amount = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
+        if (!isfinite(amount) || amount < 0) {
+            NSLog(@"JHPieChart: invalid slice value %@", value);
+            [self clear];
+            return;
+        }
+        maximum = MAX(maximum, amount);
+        _allValueCount += amount;
+    }
+    if (!isfinite(_allValueCount)) {
+        _valueUnit = maximum;
+        _allValueCount = 0;
+        for (id value in values) _allValueCount += [value doubleValue] / _valueUnit;
+    }
+    [self renderPieWithDuration:duration];
     if (_pieForeView) _staticRenderingInputs = inputs;
 }
 
-/// 静态扇区可以复用，但尺寸、图例、颜色与数字字符串的变化仍会重绘。
-- (NSArray *)staticPieInputs {
-    return @[[NSValue valueWithCGRect:self.bounds], @(_showDescripotion), self.traitCollection,
-             _valueArr ? [[NSArray alloc] initWithArray:_valueArr copyItems:YES] : @[],
-             _descArr ? [[NSArray alloc] initWithArray:_descArr copyItems:YES] : @[], [_colorArr copy] ?: @[]];
-}
-
-/// 调整尺寸时沿用已提交的数值，重建扇区和点击区域。
+/// 调整尺寸时沿用已提交的快照，重建扇区和点击区域。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (_allValueCount > 0 && !CGRectEqualToRect(_renderedBounds, self.bounds)) {
-        [self renderValues:_displayValues duration:0];
-    }
+    if (_allValueCount > 0 && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderPieWithDuration:0];
 }
 
-/// 绘制指定数值快照，可在重排时立即完成。
-- (void)renderValues:(NSArray *)values duration:(NSTimeInterval)duration {
-    NSArray *snapshot = [values copy];
-    [self clear];
+/// 使用同一份已提交的值、名称和颜色绘制扇区和图例。
+- (void)renderPieWithDuration:(NSTimeInterval)duration {
+    [self removePieViews];
     _renderedBounds = self.bounds;
-    _displayValues = snapshot;
-    for (id value in _displayValues) {
-        double amount = [value doubleValue];
-        if (!isfinite(amount) || amount < 0) {
-            NSLog(@"JHPieChart: invalid slice value %@", value);
-            _allValueCount = 0;
-            return;
-        }
-        _allValueCount += amount;
-    }
     if (_allValueCount <= 0 || !isfinite(_allValueCount)) return;
 
-    NSUInteger rows = _showDescripotion && _descArr.count == _displayValues.count ? (_descArr.count + 1) / 2 : 0;
+    NSUInteger rows = _displaysLegend && _displayTitles.count == _displayValues.count ? (_displayTitles.count + 1) / 2 : 0;
     CGFloat maxDiameter = MIN(CGRectGetWidth(self.bounds) - 20, CGRectGetHeight(self.bounds) - 20);
     if (maxDiameter <= 0) return;
     CGFloat minimumDiameter = MIN(maxDiameter, 64);
@@ -204,12 +221,12 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     _legendRowCount = MIN(rows, (NSUInteger)floor(MAX(0, legendRoom) / 20));
     CGFloat diameter = MIN(maxDiameter, CGRectGetHeight(self.bounds) - 20 - _legendRowCount * 20);
     _chartArcLength = diameter / 2;
-    self.chartOrigin = CGPointMake(CGRectGetMidX(self.bounds), 10 + _chartArcLength);
+    self.chartOrigin = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + 10 + _chartArcLength);
     NSMutableArray *angles = [NSMutableArray array];
     double sum = 0, start = 0;
     BOOL ordered = _animationType == JHPieChartAnimationByOrder && duration > 0;
     for (NSUInteger i = 0; i < _displayValues.count; i++) {
-        sum += [_displayValues[i] doubleValue];
+        sum += [_displayValues[i] doubleValue] / _valueUnit;
         double end = sum / _allValueCount * (2 * M_PI);
         [angles addObject:@(end)];
         JHPieItemsView *slice = [[JHPieItemsView alloc] initWithFrame:CGRectMake(0, 0, _chartArcLength, _chartArcLength)

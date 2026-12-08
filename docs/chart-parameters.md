@@ -53,7 +53,7 @@ Draws one or more lines and optional area fills, including absolute and percenta
 | `valueArr` | `NSArray *` | `nil` | Array of series arrays aligned to X labels. Each sample is a number or numeric string. `NSNull` and non-finite values leave gaps. |
 | `lineType` | `JHLineChartType` | `JHChartLineEveryValueForEveryX` | Legacy setting. Both this value and `JHChartLineValueNotForEveryX` use the same index-based renderer. The legacy initializer is `initWithFrame:andLineChartType:`. |
 | `lineChartQuadrantType` | `JHLineChartQuadrantType` | `JHLineChartQuadrantTypeFirstQuardrant` | Selects allowed sides of the axes. `JHLineChartQuadrantTypeFirstAndSecondQuardrant` adds negative X, `JHLineChartQuadrantTypeFirstAndFouthQuardrant` adds negative Y, and `JHLineChartQuadrantTypeAllQuardrant` adds both. |
-| `lineWidth` | `CGFloat` | `0.5` | Legacy property. The renderer uses a fixed 0.3-point axis stroke. Set `animationPathWidth` to change the data line width. |
+| `lineWidth` | `CGFloat` | `0.5` | Width of the axes, tick marks and grid lines in points. Nonpositive and non-finite values restore the default. Use `animationPathWidth` for the data line. |
 | `animationPathWidth` | `CGFloat` | Uses `2` when nonpositive | Width of the data line, including static drawing. |
 | `valueLineColorArr` | Color array | First series red, other series orange | Stroke color per series. Missing entries use orange. |
 | `pointColorArr` | Color array | Orange | Marker fill per series. Missing entries use orange. |
@@ -120,7 +120,7 @@ Tap a slice to highlight it and see its value and share. Tap it again to clear t
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `valueArr` | `NSArray *` | `nil` | Nonnegative numbers or numeric strings in slice order. The total must be positive and finite. |
+| `valueArr` | `NSArray *` | `nil` | Finite nonnegative numbers or numeric strings in slice order. At least one value must be positive. |
 | `descArr` | String array | `nil` | Slice names. Supply a name for every value to display the legend. |
 | `colorArr` | Color array | Built-in palette | Slice colors in input order. Supply one per value to replace the palette. |
 | `positionChangeLengthWhenClick` | `CGFloat` | `0` | Outward displacement or radius increase for the selected slice, depending on the click mode. |
@@ -136,7 +136,7 @@ The ring center follows the available plot area unless `chartOrigin` is set expl
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `valueDataArr` | `NSArray *` | `nil` | Numbers or numeric strings in segment order. Negative and non-finite values are treated as zero. A positive finite total is required. |
+| `valueDataArr` | `NSArray *` | `nil` | Numbers or numeric strings in segment order. Negative and non-finite values are treated as zero. At least one value must be positive. |
 | `fillColorArray` | Color array | Built-in palette | Segment colors in input order. Missing entries use the built-in palette. |
 | `ringWidth` | `CGFloat` | `40` | Thickness of the ring stroke. |
 | `segmentTitles` | `NSArray<NSString *> *` | `nil` | Optional names in segment order. Segments without names can still display their percentage. |
@@ -156,8 +156,8 @@ Supports grouped and stacked bars in either orientation. Each outer entry is a g
 | `gridLineCount` | `NSUInteger` | `5` | Requests value-axis guides, capped at 100. Set `0` to omit the guides. |
 | `columnBGcolorsArr` | Color or nested color array | Green fallback | Colors by bar position within a group. When every group contains one bar and there is one color entry per group, colors are assigned by group. Use nested color arrays for individual stack segments. |
 | `delegate` | `id<JHColumnChartDelegate>`, weak | `nil` | Receives bar taps. |
-| `valueArr` | `NSArray<NSArray *> *` | `nil` | Groups of bars. Use numbers or numeric strings for scalar values and segment values. |
-| `xShowInfoText` | `NSArray *` | `nil` | Category labels in group order. In vertical mode, supply one label per group. |
+| `valueArr` | `NSArray<NSArray *> *` | `nil` | Groups of bars. Use numbers or numeric strings for scalar values and segment values. Missing and non-finite entries occupy zero space and preserve the original segment indexes. |
+| `xShowInfoText` | `NSArray *` | `nil` | Category labels in group order. In vertical mode, supply one label per group. The default bottom margin accommodates explicit line breaks. |
 | `bgVewBackgoundColor` | `UIColor *` | `nil` | Background of the internal scroll view. |
 | `typeSpace` | `CGFloat` | `15` when unset or nonpositive | Gap between groups. |
 | `columnWidth` | `CGFloat` | `30` when unset or nonpositive | Bar thickness, measured vertically in horizontal mode. |
@@ -165,7 +165,7 @@ Supports grouped and stacked bars in either orientation. Each outer entry is a g
 | `colorForXYLine` | `UIColor *` | Black fallback | Axis stroke color. |
 | `drawTextColorForX_Y` | `UIColor *` | Black fallback | Axis and category label color. Also used for horizontal bar values and as the fallback for vertical bar values. |
 | `dashColor` | `UIColor *` | Dark gray fallback | Dashed guide color. |
-| `originSize` | `CGPoint` | `CGPointZero` | Left and bottom offsets in vertical mode. Horizontal mode uses them as a requested left margin and extra bottom space. |
+| `originSize` | `CGPoint` | `CGPointZero` | Left and bottom margins in vertical mode. A zero component reserves room automatically for its axis labels. Horizontal mode uses these values as a requested left margin and extra bottom space. |
 | `drawFromOriginX` | `CGFloat` | `0` | Extra offset from the axis to the first vertical bar group. |
 | `isShowYLine` | `BOOL` | `YES` | Shows the vertical axis stroke. |
 | `isShowLineChart` | `BOOL` | `NO` | Overlays a line through the groups using the value scale. |
@@ -222,13 +222,13 @@ Use one value per dimension in every series. Set `chartOrigin` explicitly to ove
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `showsAxisValuesOnTap` | `BOOL` | `NO` | Displays all series values for the tapped dimension label. |
-| `valueDataArray` | `NSArray<NSArray *> *` | `nil` | One numeric array per series, in dimension order. |
+| `valueDataArray` | `NSArray<NSArray *> *` | `nil` | One numeric array per series, in dimension order. Missing or non-finite readings and values beyond the last dimension are skipped. |
 | `valueDescArray` | `NSArray<NSString *> *` | `nil` | Dimension labels in axis order. Supply three or more dimensions. |
 | `layerCount` | `NSInteger` | `3` | Number of concentric grid polygons. |
 | `layerFillColor` | `UIColor *` | 50% gray at 30% opacity | Grid polygon fill. |
 | `layerBoardColor` | `UIColor *` | 50% gray at 30% opacity | Grid polygon outline. |
 | `speraLineColor` | `UIColor *` | White | Radial spoke color. |
-| `perfectNumber` | `CGFloat` | `100` | Positive full-scale value. Larger values draw at the outer edge. |
+| `perfectNumber` | `CGFloat` | `100` | Positive finite full-scale value. Larger values draw at the outer edge. |
 | `descTextFont` | `UIFont *` | System, `14` | Dimension label font. |
 | `descTextColor` | `UIColor *` | Dark gray | Dimension label color. |
 | `valueDrawFillColorArray` | `NSArray<UIColor *> *` | Clear fallback | Fill color per series. |
@@ -258,7 +258,7 @@ Draws a value matrix or a calendar with one column per week. Default insets are 
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `values` | `NSArray<NSArray *> *` | `nil` | Rows of numeric values. `NSNull`, non-finite values and absent cells use the missing color. Assigning this property switches the chart to matrix mode. |
+| `values` | `NSArray<NSArray *> *` | `nil` | Rows of numeric values. `NSNull`, non-finite values and absent cells use the missing color. Assigning this property switches the chart to matrix mode and clears automatically generated calendar labels. |
 | `xLabels` | `NSArray<NSString *> *` | `nil` | Column labels. The calendar method populates the week headings. |
 | `yLabels` | `NSArray<NSString *> *` | `nil` | Row labels. The calendar method populates weekday labels. |
 | `colorDomain` | `NSArray<NSNumber *> *` | Inferred from finite data | Optional `@[minimum, maximum]` with finite, nondecreasing endpoints. Values outside the domain use its nearest endpoint color. |
@@ -300,6 +300,8 @@ Factories return `nil` for invalid bounds or when no usable observations are ava
 
 Displays candlesticks or OHLC bars with panning, pinch zoom, volume, and a shared crosshair. Tap to select a candle. Long-press and slide to inspect adjacent candles. Default insets are `(24, 46, 22, 12)`. Use the view and update methods on the main thread.
 
+Live updates, history pagination, moving averages and indicators require the [development version](../README.md#development-version).
+
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `samples` | `NSArray<JHFinancialSample *> *` | `nil` | Samples in ascending open-time order, all from the same trading interval. Set this property and call `showAnimation` to commit the snapshot. The getter returns an immutable snapshot. |
@@ -316,13 +318,13 @@ Displays candlesticks or OHLC bars with panning, pinch zoom, volume, and a share
 | `delegate` | `id<JHFinancialChartDelegate>`, weak | `nil` | Receives sample selections and supplies older pages. |
 | `priceMovingAveragePeriods` | `NSArray<NSNumber *> *` | `@[]` | Simple moving averages of close prices, with positive integer periods in candles. Duplicate and invalid periods are skipped. A line starts once its full window is available. |
 | `volumeMovingAveragePeriods` | `NSArray<NSNumber *> *` | `@[]` | Same period rules as price averages, applied to candle volumes in the volume panel. |
-| `indicators` | `JHFinancialIndicators` bitmask | `JHFinancialIndicatorNone` | Combine indicator flags with the bitwise OR operator. |
+| `indicators` | `JHFinancialIndicators` bitmask | `JHFinancialIndicatorNone` | Combine indicator flags with the bitwise OR operator. With long histories, recalculation runs in the background and indicator lines appear when it completes. |
 | `vwapTimeZone` | `NSTimeZone *` | UTC | Sets the calendar-day boundary for VWAP. The VWAP starts from the first loaded candle of each day. |
 | `hasMoreHistory` | `BOOL` | `YES` | Allows history requests at the oldest loaded candle. Set `NO` when the source is exhausted. |
 | `visibleRange` | `NSRange` | Follows the latest 60 candles | On write, `location = NSNotFound` follows the latest data, and `length = 0` displays all data. The getter returns the resolved, clamped visible range. Gestures update that range too. |
 | `selectedSampleIndex` | `NSUInteger`, read-only | `NSNotFound` | Index of the selected candle in the complete loaded array. `NSNotFound` indicates no selection. |
 
-Use `initWithDate:open:high:low:close:volume:` to create a `JHFinancialSample`. Its read-only fields are `date`, `open`, `high`, `low`, `close` and `volume`. The date is the candle's opening time. The initializer returns `nil` for a missing date, non-finite numbers, high below low, open or close outside the low/high range, or negative volume.
+Use `initWithDate:open:high:low:close:volume:` to create a `JHFinancialSample`. Its read-only fields are `date`, `open`, `high`, `low`, `close` and `volume`. The date is the candle's opening time. The initializer returns `nil` for a missing or non-finite opening timestamp, non-finite prices or volume, high below low, open or close outside the low/high range, or negative volume.
 
 | Indicator flag | Placement | Calculation |
 | --- | --- | --- |
@@ -341,7 +343,7 @@ Use `initWithDate:open:high:low:close:volume:` to create a `JHFinancialSample`. 
 | --- | --- |
 | `resetWithSamples:` | Commits a new symbol or period, follows its latest 60 candles, clears selection, enables history and invalidates outstanding history callbacks. |
 | `upsertSample:` | Replaces the last candle when its open time matches, or appends a newer candle. Returns `NO` for an earlier time or while a replacement snapshot is awaiting commit. An already committed empty chart can receive its first candle. |
-| `prependSamples:` | Inserts a strictly ascending page of older candles and returns the count inserted. An overlapping tail is skipped. The visible candles and selection are preserved. |
+| `prependSamples:` | Inserts a strictly ascending page of older candles and returns the count inserted. An overlapping tail is skipped. The visible candles, selection and configured window size are preserved. For long histories, indicators are temporarily blank while recalculation runs in the background. |
 | `scrollToLatest` | Returns to the latest candles and resumes following updates at the current zoom level. |
 | `selectSampleAtIndex:` | Selects the original candle at a visible index. Pass `NSNotFound` or an index outside the viewport to clear the selection. |
 

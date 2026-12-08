@@ -42,7 +42,7 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
     _xDescTextFontSize = _yDescTextFontSize = 8;
     _xAndYLineColor = UIColor.darkGrayColor;
     _contentInsets = UIEdgeInsetsMake(10, 20, 10, 10);
-    _chartOrigin = CGPointMake(_contentInsets.left, CGRectGetHeight(self.bounds) - _contentInsets.bottom);
+    _chartOrigin = CGPointMake(CGRectGetMinX(self.bounds) + _contentInsets.left, CGRectGetMaxY(self.bounds) - _contentInsets.bottom);
     _animationDuration = 2;
 }
 
@@ -126,6 +126,11 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
 
 
 
+/// 通用辅助线的默认线宽，折线图可在绘制坐标轴时提供单独设置。
+- (CGFloat)chartStrokeWidth {
+    return 0.3;
+}
+
 /**
  *  绘制线段
  *
@@ -146,7 +151,7 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
     CGContextAddLineToPoint(context, end.x, end.y);
     
     
-    CGContextSetLineWidth(context, 0.3);
+    CGContextSetLineWidth(context, [self chartStrokeWidth]);
     
     
     [color setStroke];

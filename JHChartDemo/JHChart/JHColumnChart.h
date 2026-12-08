@@ -87,7 +87,7 @@ typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
 @property (nonatomic, strong) UIColor * dashColor;
 
 /**
- *  The starting point, can be understood as the origin of the left and bottom margins
+ *  Left and bottom margins. A zero component in vertical mode reserves space automatically for its axis labels.
  */
 @property (nonatomic, assign) CGPoint originSize;
 
