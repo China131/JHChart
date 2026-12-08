@@ -41,6 +41,8 @@ chart.valueArr = [[12, 18, 15]]
 chart.showAnimation()
 ```
 
+[JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+
 ### CocoaPods
 
 Install version 2.0.0 from the GitHub tag. The CocoaPods specification declares iOS 8.0 as its minimum deployment target.
@@ -58,6 +60,8 @@ pod 'JHChart', :path => '../JHChart'
 ```
 
 ## Detailed usage
+
+[Chart parameter reference](docs/chart-parameters.md)
 
 ### New chart types in 2.0.0
 
@@ -95,6 +99,8 @@ chart.levelColorArray = @[
 
 Bubble area encodes the corresponding entry in `bubbleSizeArray`. Use `maxRadius` to cap the largest bubble. Omit `xLineDataArray` for automatic X ticks and assign `nil` to `bubbleSizeArray` to return to scatter points.
 
+[JHScatterChart parameters](docs/chart-parameters.md#jhscatterchart)
+
 #### Stacked area and 100% stacked area
 
 | Stacked area | 100% stacked area |
@@ -130,6 +136,8 @@ chart.showYLevelLine = YES;
 
 Percent mode normalizes positive and negative totals separately. Choose a quadrant that includes negative Y values to draw negative bands. Explicit Y ticks and reference lines use percentage points in percent mode.
 
+[JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+
 #### Histogram
 
 <img src="docs/previews/histogram.png" width="366" alt="Histogram of sample counts across six numeric bins">
@@ -144,6 +152,8 @@ chart.binEdges = @[@30, @40, @50, @60, @70, @80, @90];
 ```
 
 Omit `binEdges` for automatic equal-width bins. Intervals include the left edge, and the last interval also includes its right edge. Read `resolvedBinEdges` and `binCounts` after drawing. For unequal bin widths, `showsProbabilityDensity` makes each bar’s area proportional to its sample share.
+
+[JHHistogramChart parameters](docs/chart-parameters.md#jhhistogramchart)
 
 #### Matrix heatmap
 
@@ -164,6 +174,8 @@ chart.colorDomain = @[@0, @60];
 ```
 
 Use the same `colorDomain` to compare heatmaps on a common scale. Use `NSNull` for missing cells.
+
+[JHHeatmapChart parameters](docs/chart-parameters.md#jhheatmapchart)
 
 #### Calendar heatmap
 
@@ -196,6 +208,8 @@ chart.colorDomain = @[@0, @60];
 
 Each column represents a week in the supplied calendar and time zone. Call `dateForRow:column:` to look up the date for a grid position.
 
+[JHHeatmapChart parameters](docs/chart-parameters.md#jhheatmapchart)
+
 #### Range area, range column and error bars
 
 | Range area | Range column | Error bars |
@@ -222,6 +236,8 @@ chart.samples = @[
 
 An estimate is optional. An `NSNull` sample preserves its category position and breaks a range area into separate bands.
 
+[JHIntervalChart parameters](docs/chart-parameters.md#jhintervalchart)
+
 #### Box plot
 
 <img src="docs/previews/box-plot.png" width="366" alt="Box plots for four sample groups with outliers above and below the whiskers">
@@ -241,6 +257,8 @@ chart.samples = @[
 ```
 
 `boxWithValues:` calculates quartiles and 1.5×IQR whiskers. Pass precomputed statistics with `boxFrom:lowerQuartile:median:upperQuartile:to:outliers:`.
+
+[JHIntervalChart parameters](docs/chart-parameters.md#jhintervalchart)
 
 #### Candlestick and OHLC
 
@@ -278,6 +296,8 @@ chart.showsVolume = YES;
 
 Supply samples in chronological order. By default the visible range follows the last 60 samples. Drag to browse, pinch to zoom, and tap either panel for a crosshair and OHLCV values. Set `visibleRange` to control the window programmatically.
 
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
+
 ##### Live updates, history and moving averages
 
 ```objc
@@ -299,6 +319,8 @@ Set `chart.delegate` and implement `financialChart:loadHistoryBeforeDate:complet
 
 Use `resetWithSamples:` when the interval or symbol changes. It returns to the latest 60 candles and invalidates pending history callbacks from the chart. Keep the feed subscription tied to the active symbol and interval in the calling app. Moving averages use only full windows in the loaded data. At very wide zoom levels, neighboring candles are drawn together with their high, low and peak per-candle volume preserved. The crosshair still selects an original sample. The Demo uses simulated updates and provides a period selector and a button to return to the latest candle.
 
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
+
 ##### Indicator panels and scrubbing
 
 <img src="docs/previews/kline-indicators.png" width="390" alt="Candlestick, volume, MACD and RSI panels with a shared crosshair and price and date labels">
@@ -312,6 +334,8 @@ chart.priceDecimalPlaces = 2;
 MACD (12, 26, 9) uses SMA-seeded exponential averages and a histogram of the MACD line minus the signal line. Wilder RSI (14) uses a fixed 0–100 scale with guides at 30 and 70. Both start once their first full windows are available. The indicator panels share the price chart’s time axis, viewport and crosshair.
 
 Long-press any panel, then slide to read adjacent candles. Release to keep the last selection. Use `showsCrosshairLabels` to add price and time badges, percentage change from open to close, and the high–low range as a percentage of the opening price. Set `priceDecimalPlaces` to `-1` for automatic formatting.
+
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
 
 ##### Additional trading indicators
 
@@ -339,6 +363,8 @@ chart.vwapTimeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
 | DMI / ADX | Indicator panel | 14-period Wilder +DI, −DI and ADX. |
 
 The Demo’s indicator menu includes MACD and RSI alongside these additions. Replacing an open candle updates its indicator values without replaying historical candles. Changing indicators or prepending history rebuilds the relevant series. At dense zoom levels the renderer reuses grouped minima and maxima while the crosshair can still read individual samples.
+
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
 
 ##### K-line examples
 
@@ -378,6 +404,8 @@ static JHFinancialChart *KlineExample(CGRect frame, NSTimeInterval interval) {
 }
 ```
 
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
+
 ###### Intraday live view
 
 <img src="docs/previews/kline-example-intraday.png" width="390" alt="15-minute K-line example with latest price, EMA, VWAP, volume averages and MACD">
@@ -394,6 +422,8 @@ chart.visibleRange = NSMakeRange(NSNotFound, 60);
 ```
 
 Call `upsertSample:` on the main thread for each update from the active feed. Send the original candle opening time to replace it, or a later opening time to append a new candle. A **Back to latest** button can call `scrollToLatest` after the user browses history.
+
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
 
 ###### Trend and volatility review
 
@@ -423,6 +453,8 @@ Add the loader to the same controller. This sample loader generates at most 120 
 }
 ```
 
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
+
 ###### Volume and momentum inspection
 
 <img src="docs/previews/kline-example-volume.png" width="390" alt="Daily candlestick, volume, RSI, KDJ and OBV panels with a shared crosshair and selected-candle readout">
@@ -439,6 +471,8 @@ NSRange visible = chart.visibleRange;
 if (visible.length >= 12) [chart selectSampleAtIndex:NSMaxRange(visible) - 12];
 [self.view addSubview:chart];
 ```
+
+[JHFinancialChart parameters](docs/chart-parameters.md#jhfinancialchart)
 
 #### Waterfall chart
 
@@ -457,6 +491,8 @@ chart.totalIndexes = totals;
 
 A marked subtotal is drawn from zero and leaves the running balance available for subsequent changes.
 
+[JHWaterfallChart parameters](docs/chart-parameters.md#jhwaterfallchart)
+
 #### Funnel chart
 
 <img src="docs/previews/funnel.png" width="366" alt="A five-stage funnel from visitors to paid orders">
@@ -470,6 +506,8 @@ chart.values = @[@1200, @870, @480, @350, @240];
 ```
 
 Stages appear in the supplied order. Percentages show each stage’s value relative to the first stage.
+
+[JHFunnelChart parameters](docs/chart-parameters.md#jhfunnelchart)
 
 #### Gauge
 
@@ -492,6 +530,8 @@ chart.bands = @[
 ```
 
 Each band begins at the preceding band’s upper bound or at the gauge minimum. The default scale is 0 to 100.
+
+[JHGaugeChart parameters](docs/chart-parameters.md#jhgaugechart)
 
 #### Gantt chart
 
@@ -517,6 +557,8 @@ chart.predecessorsByTaskIndex = @{@1: [NSIndexSet indexSetWithIndex:0],
 ```
 
 Equal start and end dates draw a milestone. Dependencies use zero-based indexes and run from the predecessor’s finish to the successor’s start.
+
+[JHGanttChart parameters](docs/chart-parameters.md#jhganttchart)
 
 #### Treemap and sunburst
 
@@ -548,6 +590,8 @@ chart.root = [[JHHierarchyNode alloc] initWithTitle:@"Sales" children:@[electron
 
 Only leaves need weights. Branches sum their children’s weights. Treemap rectangles encode weights by area, and sunburst sectors encode them by angle. Use `maximumDepth` to limit visible levels, and `nodeAtPoint:` or the selection delegate to identify a node.
 
+[JHHierarchyChart parameters](docs/chart-parameters.md#jhhierarchychart)
+
 #### Sankey diagram
 
 <img src="docs/previews/sankey.png" width="366" alt="Sankey diagram showing visitors flowing from source to page to order or exit">
@@ -569,6 +613,8 @@ chart.links = @[
 ```
 
 Node indexes are zero-based. Link widths use a common scale across columns, and selections retain the original input indexes. The directed graph must be acyclic. Read `layoutError` after drawing to detect a cycle or an out-of-range endpoint.
+
+[JHSankeyChart parameters](docs/chart-parameters.md#jhsankeychart)
 
 #### Geographic map chart
 
@@ -602,6 +648,8 @@ chart.colorDomain = @[@0, @100];
 
 A `nil` identifier property uses `feature.id`. The chart renders WGS84 Polygon and MultiPolygon features offline, including holes. Mercator is the default projection, and equirectangular projection is also available. Split features that cross the antimeridian in the GeoJSON.
 
+[JHMapChart parameters](docs/chart-parameters.md#jhmapchart)
+
 ### Community-requested options in 1.3.0
 
 Set these options before calling `showAnimation` to draw or refresh the chart.
@@ -620,6 +668,8 @@ line.referenceLineTitle = @"Resting rate";
 [line showAnimation];
 ```
 
+[JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+
 **Bar charts.** Set `orientation` to `JHColumnChartOrientationHorizontal` to place categories on the left and values on the horizontal axis. Each outer array is a group and each nested array inside a group is a stacked bar. Positive and negative segments extend from the same zero axis; the existing delegate still reports group, bar and segment indexes. `gridLineCount` configures the value-axis guides in either orientation. [#33](https://github.com/China131/JHChart/issues/33) · [#36](https://github.com/China131/JHChart/issues/36) · [PR #52](https://github.com/China131/JHChart/pull/52)
 
 ```objc
@@ -630,11 +680,19 @@ column.gridLineCount = 4;
 [column showAnimation];
 ```
 
+[JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
+
 **Tables.** Set `automaticallySizesRows = YES` to wrap text and grow body rows. Call `heightFromThisDataSource` after setting the table width and data. Implement one or more methods on `JHTableChartDelegate`: `tableChartDidSelectTitle:`, `tableChart:didSelectColumnTitleAtIndex:`, or `tableChart:didSelectCellAtRow:column:subRow:value:`. The latter returns zero-based indexes and the original cell value. [#56](https://github.com/China131/JHChart/issues/56) · [PR #46](https://github.com/China131/JHChart/pull/46)
+
+[JHTableChart parameters](docs/chart-parameters.md#jhtablechart)
 
 **Ring charts.** Supply `segmentTitles` in data order. Choose `JHRingChartLabelPositionBelow` for a legend below the ring or `JHRingChartLabelPositionHidden` for just the ring. Set `segmentSpacingDegrees = 0` for a continuous ring and use `centerText` for a caption in the hole. [#55](https://github.com/China131/JHChart/issues/55) · [PR #64](https://github.com/China131/JHChart/pull/64)
 
+[JHRingChart parameters](docs/chart-parameters.md#jhringchart)
+
 **Radar charts.** Set `showsAxisValuesOnTap = YES` to show all series values when a dimension label is tapped. [#43](https://github.com/China131/JHChart/issues/43)
+
+[JHRadarChart parameters](docs/chart-parameters.md#jhradarchart)
 
 ### JHLineChart
 **Description: JHLineChart can create a variety of data sources linear charts, including broken lines and curves, can be based on the data source to determine whether the multiple linear table. And, according to the needs of the interval fill color. At the same time the table supports the different needs of different quadrant, here is just set the first quadrant of the sample, the other quadrant of the use of the same method.**
@@ -642,14 +700,24 @@ column.gridLineCount = 4;
 
 - first quardrant.
 ![折线图1](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/折线图demo-1.png)    
+
+  [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+
 - first and second quardrant.
 ![折线图2](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/折线图demo2.png)
+
+  [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
+
 - first and fouth quardrant.
 ![折线图2](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/折线图demo3.png)  
+
+  [JHLineChart parameters](docs/chart-parameters.md#jhlinechart)
 
 *** 
 ### JHScatterChart
 ![折线图1](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/散点图demo1.png) 
+
+[JHScatterChart parameters](docs/chart-parameters.md#jhscatterchart)
 
 
 
@@ -661,22 +729,37 @@ column.gridLineCount = 4;
 
 - ColumnChart for group
 ![柱状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/柱状图demo1.png)
+
+  [JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
+
 - Nomal ColumnChart
 ![柱状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/柱状图demo2.png)
+
+  [JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
+
 - ColumnChart with lineChart
 ![柱状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/柱状图demo3.png)
+
+  [JHColumnChart parameters](docs/chart-parameters.md#jhcolumnchart)
+
 ***
 
 ## JHPieChart
 **Description: JHPieChart can be based on your data source and view size settings, automatically generate the appropriate size, and there is a hint of animation pie chart. When you click on a piece of pie chart, the animation shows the current cake block information.** 
 
 ![饼状图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/饼状图demo1.png)
+
+[JHPieChart parameters](docs/chart-parameters.md#jhpiechart)
+
 ***
 ## JHRingChart
 **Description: JHRingChart according to your data source, automatically calculate the proportion of relevant data, the animation shows a ring graph, and from each loop to elicit relevant information tips**
 
 
 ![环形图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/环状图demo1.png)
+
+[JHRingChart parameters](docs/chart-parameters.md#jhringchart)
+
 ***
 
 ## JHTableChart
@@ -685,12 +768,21 @@ column.gridLineCount = 4;
 
 
 ![表格图](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/表格图demo-1.png)
+
+[JHTableChart parameters](docs/chart-parameters.md#jhtablechart)
+
 ***
 ### JHRadarChart
 **Description: JHRadarChart can according to your incoming data description and calculation of drawing data, and pruning, the advantages and disadvantages of each attribute can reflect the image of the**
 
 
 ![some nice chart](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/雷达图demo1.png) 
+
+[JHRadarChart parameters](docs/chart-parameters.md#jhradarchart)
+
+### JHWaveChart
+
+[JHWaveChart parameters](docs/chart-parameters.md#jhwavechart)
 
 ### 联系方式
 * 邮箱：JHSilktree@icloud.com
