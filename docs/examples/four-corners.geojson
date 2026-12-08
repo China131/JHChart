@@ -1,0 +1,41 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "UT",
+      "properties": { "name": "Utah" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-114.05, 37], [-109.05, 37], [-109.05, 41], [-111.05, 41], [-111.05, 42], [-114.05, 42], [-114.05, 37]]]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "CO",
+      "properties": { "name": "Colorado" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-109.05, 37], [-102.05, 37], [-102.05, 41], [-109.05, 41], [-109.05, 37]]]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "AZ",
+      "properties": { "name": "Arizona" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-114.05, 37], [-114.73, 32.72], [-111.08, 31.33], [-109.05, 31.33], [-109.05, 37], [-114.05, 37]]]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "NM",
+      "properties": { "name": "New Mexico" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[-109.05, 37], [-109.05, 31.33], [-106.62, 31.33], [-106.62, 32], [-103, 32], [-103, 37], [-109.05, 37]]]
+      }
+    }
+  ]
+}

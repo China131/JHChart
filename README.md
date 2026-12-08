@@ -5,6 +5,8 @@
 [![License](https://img.shields.io/cocoapods/l/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 [![Platform](https://img.shields.io/cocoapods/p/JHChart.svg?style=flat)](http://cocoapods.org/pods/JHChart)
 
+Browse the [2.0.0 chart examples and previews](#new-chart-types-in-200).
+
 ![some nice chart](https://raw.githubusercontent.com/China131/JHChart/master/JHChartDemo/GIFResource/JHChart.png)
 
 Well, I admit that there are a lot of other graphics libraries on the GitHub. But, because of my project needs, most of the library can not fully meet my needs. So I took out a little free time, I wrote a chart library. Initial plan to write only a few lines (my project needs), did not expect the release to GitHub after a number of friends told me that they need more styles.I don't want to tell them I just intend to do it here, so it's a bit of a development to the present 0.1.1 version, basically meet the needs of users before. Of course, the follow-up will continue to update, add more features.
@@ -59,147 +61,384 @@ pod 'JHChart', :path => '../JHChart'
 
 ### New chart types in 2.0.0
 
-#### Bubble and stacked area charts
+Each preview is rendered by JHChart using the example data below. Import JHChart with `@import JHChart;` for Swift Package Manager, `#import <JHChart/JHChartHeader.h>` for CocoaPods, or `#import "JHChartHeader.h"` for copied sources. Use one Objective-C example at a time inside a view controller method. All examples use this frame inside the controller’s view.
 
 ```objc
-scatter.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(-2, 1)],
-                           [NSValue valueWithCGPoint:CGPointMake(3, 4)]];
-scatter.bubbleSizeArray = @[@4, @9];
-[scatter showAnimation];
-
-line.xLineDataArr = @[@"Jan", @"Feb", @"Mar"];
-line.valueArr = @[@[@2, @4, @5], @[@3, @2, @7]];
-line.contentFill = YES;
-line.areaStacking = JHLineChartAreaStackingAbsolute;
-[line showAnimation];
+CGRect frame = CGRectMake(12, 60, CGRectGetWidth(self.view.bounds) - 24, 264);
 ```
 
-Bubble areas represent the corresponding entry in `bubbleSizeArray`. Use `maxRadius` to set the largest radius and omit `xLineDataArray` for automatic X ticks. Assign `nil` to `bubbleSizeArray` to return to the scatter style.
+#### Bubble chart
 
-Use `JHLineChartAreaStackingPercent` to show each series as a share of its column total. Positive and negative totals are calculated separately. Set a quadrant with negative Y values to display negative bands. In percent mode, explicit Y ticks and reference lines use percentage points.
-
-#### Histogram
+<img src="docs/previews/bubble.png" width="366" alt="Bubble chart with four circles sized by their values">
 
 ```objc
-JHHistogramChart *histogram = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
-histogram.samples = @[@1, @1.5, @2, @3.3, @4];
-histogram.binEdges = @[@0, @2, @4]; // Optional. Omit this to calculate equal-width bins.
-[histogram showAnimation];
-```
-
-Intervals include the left edge and exclude the right edge, except for the last interval, which includes both. Read `resolvedBinEdges` and `binCounts` after calling `showAnimation`. With unequal bin widths, set `showsProbabilityDensity` to make each bar’s area proportional to its sample share.
-
-#### Matrix and calendar heatmaps
-
-```objc
-JHHeatmapChart *heatmap = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
-heatmap.values = @[@[@10, @25, @31], @[@5, NSNull.null, @17]];
-heatmap.xLabels = @[@"Morning", @"Noon", @"Evening"];
-heatmap.yLabels = @[@"Mon", @"Tue"];
-[heatmap showAnimation];
-```
-
-Set `colorDomain` to `@[minimum, maximum]` to compare charts on a common color scale. For calendar data, call `setCalendarValues:fromDate:throughDate:calendar:` before `showAnimation`. Each column is a week in the supplied calendar and time zone. Use `dateForRow:column:` to look up the date for a grid position.
-
-#### Range area, range column, error bars and box plots
-
-```objc
-JHIntervalChart *interval = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
-interval.style = JHIntervalChartStyleRangeArea;
-interval.xLabels = @[@"Jan", @"Feb", @"Mar"];
-interval.samples = @[[JHIntervalSample rangeFrom:12 to:18 estimate:15],
-                     [JHIntervalSample rangeFrom:11 to:22 estimate:16],
-                     [JHIntervalSample rangeFrom:14 to:21 estimate:19]];
-[interval showAnimation];
-```
-
-The same samples work with `JHIntervalChartStyleRangeColumn` and `JHIntervalChartStyleErrorBar`. An estimate is optional. `NSNull` preserves the category position and breaks a range area into separate bands. For `JHIntervalChartStyleBoxPlot`, create samples with `boxWithValues:` to compute quartiles and 1.5×IQR whiskers, or pass precomputed statistics using `boxFrom:lowerQuartile:median:upperQuartile:to:outliers:`.
-
-#### Candlestick and OHLC
-
-```objc
-JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320, 260)];
-JHFinancialSample *sample = [[JHFinancialSample alloc] initWithDate:[NSDate date]
-                                                            open:98 high:105 low:96 close:103 volume:2100];
-chart.samples = @[sample];
-chart.style = JHFinancialChartStyleCandlestick; // or JHFinancialChartStyleOHLC
+JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:frame];
+chart.contentInsets = UIEdgeInsetsMake(20, 38, 28, 16);
+chart.maxRadius = 28;
+chart.valueDataArray = @[
+    [NSValue valueWithCGPoint:CGPointMake(-2, -3)],
+    [NSValue valueWithCGPoint:CGPointMake(0, 1)],
+    [NSValue valueWithCGPoint:CGPointMake(2, 1)],
+    [NSValue valueWithCGPoint:CGPointMake(6, 3)]
+];
+chart.bubbleSizeArray = @[@3, @4, @9, @16];
+chart.levelEnable = YES;
+chart.levelValueArray = @[@0, @2];
+chart.levelColorArray = @[
+    [UIColor colorWithRed:0.85 green:0.30 blue:0.24 alpha:0.8],
+    [UIColor colorWithRed:0.16 green:0.46 blue:0.76 alpha:0.8],
+    [UIColor colorWithRed:0.13 green:0.60 blue:0.48 alpha:0.8]
+];
+[self.view addSubview:chart];
 [chart showAnimation];
 ```
 
-Pass samples in chronological order. By default the visible range follows the last 60 samples. Drag horizontally to browse history, pinch to zoom, and tap either panel to show the crosshair and OHLCV values. Set `visibleRange` for a programmatic window and `showsVolume` to control the volume panel.
+Bubble area encodes the corresponding entry in `bubbleSizeArray`. Use `maxRadius` to cap the largest bubble. Omit `xLineDataArray` for automatic X ticks and assign `nil` to `bubbleSizeArray` to return to scatter points.
 
-#### Waterfall, funnel and gauge
+#### Stacked area and 100% stacked area
+
+| Stacked area | 100% stacked area |
+| --- | --- |
+| <img src="docs/previews/stacked-area.png" width="366" alt="Three series stacked by their absolute values"> | <img src="docs/previews/percent-stacked-area.png" width="366" alt="The same three series normalized to percentages"> |
 
 ```objc
-waterfall.values = @[@150, @-58, NSNull.null, @-37, @12, NSNull.null];
+JHLineChart *chart = [[JHLineChart alloc] initWithFrame:frame];
+chart.contentInsets = UIEdgeInsetsMake(20, 38, 24, 16);
+chart.xLineDataArr = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May", @"Jun"];
+chart.valueArr = @[@[@12, @18, @17, @25, @20, @29],
+                   @[@15, @14, @19, @21, @26, @18],
+                   @[@7, @12, @11, @15, @19, @22]];
+NSArray<UIColor *> *colors = @[
+    [UIColor colorWithRed:0.13 green:0.36 blue:0.70 alpha:1],
+    [UIColor colorWithRed:0.07 green:0.52 blue:0.42 alpha:1],
+    [UIColor colorWithRed:0.75 green:0.35 blue:0.10 alpha:1]
+];
+chart.valueLineColorArr = colors;
+chart.contentFillColorArr = @[[colors[0] colorWithAlphaComponent:0.36],
+                              [colors[1] colorWithAlphaComponent:0.36],
+                              [colors[2] colorWithAlphaComponent:0.36]];
+chart.contentFill = YES;
+chart.areaStacking = JHLineChartAreaStackingAbsolute;
+// To show shares, use JHLineChartAreaStackingPercent.
+chart.hasPoint = NO;
+chart.showPointDescription = NO;
+chart.showValueLeadingLine = NO;
+chart.showYLevelLine = YES;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Percent mode normalizes positive and negative totals separately. Choose a quadrant that includes negative Y values to draw negative bands. Explicit Y ticks and reference lines use percentage points in percent mode.
+
+#### Histogram
+
+<img src="docs/previews/histogram.png" width="366" alt="Histogram of sample counts across six numeric bins">
+
+```objc
+JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:frame];
+chart.samples = @[@36, @41, @42, @45, @48, @50, @50, @52, @53, @54, @56,
+                  @58, @59, @60, @62, @64, @65, @66, @67, @71, @75, @81];
+chart.binEdges = @[@30, @40, @50, @60, @70, @80, @90];
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Omit `binEdges` for automatic equal-width bins. Intervals include the left edge, and the last interval also includes its right edge. Read `resolvedBinEdges` and `binCounts` after drawing. For unequal bin widths, `showsProbabilityDensity` makes each bar’s area proportional to its sample share.
+
+#### Matrix heatmap
+
+<img src="docs/previews/matrix-heatmap.png" width="366" alt="Matrix heatmap of activity by weekday and hour, with one missing cell">
+
+```objc
+JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:frame];
+chart.xLabels = @[@"08:00", @"10:00", @"12:00", @"14:00", @"16:00", @"18:00"];
+chart.yLabels = @[@"Mon", @"Tue", @"Wed", @"Thu", @"Fri"];
+chart.values = @[@[@10, @28, @37, @53, @39, @12],
+                 @[@15, @33, @45, @57, @34, @16],
+                 @[@9, @40, NSNull.null, @60, @44, @13],
+                 @[@12, @34, @39, @49, @37, @14],
+                 @[@17, @29, @32, @42, @32, @21]];
+chart.colorDomain = @[@0, @60];
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Use the same `colorDomain` to compare heatmaps on a common scale. Use `NSNull` for missing cells.
+
+#### Calendar heatmap
+
+<img src="docs/previews/calendar-heatmap.png" width="366" alt="Calendar heatmap arranged in week columns starting on Monday">
+
+```objc
+JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:frame];
+NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+calendar.locale = [NSLocale localeWithLocaleIdentifier:@"en_US"];
+calendar.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+calendar.firstWeekday = 2;
+
+NSDateComponents *components = [NSDateComponents new];
+components.year = 2026;
+components.month = 9;
+components.day = 1;
+NSDate *start = [calendar dateFromComponents:components];
+NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:55 toDate:start options:0];
+NSMutableDictionary<NSDate *, NSNumber *> *daily = [NSMutableDictionary dictionary];
+for (NSInteger day = 0; day < 56; day++) {
+    if (day % 9 == 0) continue;
+    NSDate *date = [calendar dateByAddingUnit:NSCalendarUnitDay value:day toDate:start options:0];
+    daily[date] = @((day * day + 11 * day + 5) % 61);
+}
+chart.colorDomain = @[@0, @60];
+[chart setCalendarValues:daily fromDate:start throughDate:end calendar:calendar];
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Each column represents a week in the supplied calendar and time zone. Call `dateForRow:column:` to look up the date for a grid position.
+
+#### Range area, range column and error bars
+
+| Range area | Range column | Error bars |
+| --- | --- | --- |
+| <img src="docs/previews/range-area.png" width="280" alt="Filled band showing monthly lower and upper bounds"> | <img src="docs/previews/range-column.png" width="280" alt="Vertical columns spanning the same monthly intervals"> | <img src="docs/previews/error-bars.png" width="280" alt="Error bars with estimates for the same monthly intervals"> |
+
+```objc
+JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:frame];
+chart.style = JHIntervalChartStyleRangeArea;
+// For range columns, use JHIntervalChartStyleRangeColumn.
+// For error bars, use JHIntervalChartStyleErrorBar.
+chart.xLabels = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May", @"Jun"];
+chart.samples = @[
+    [JHIntervalSample rangeFrom:8 to:19 estimate:12],
+    [JHIntervalSample rangeFrom:12 to:24 estimate:16],
+    [JHIntervalSample rangeFrom:13 to:26 estimate:19],
+    [JHIntervalSample rangeFrom:11 to:22 estimate:17],
+    [JHIntervalSample rangeFrom:16 to:33 estimate:26],
+    [JHIntervalSample rangeFrom:17 to:37 estimate:29]
+];
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+An estimate is optional. An `NSNull` sample preserves its category position and breaks a range area into separate bands.
+
+#### Box plot
+
+<img src="docs/previews/box-plot.png" width="366" alt="Box plots for four sample groups with outliers above and below the whiskers">
+
+```objc
+JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:frame];
+chart.style = JHIntervalChartStyleBoxPlot;
+chart.xLabels = @[@"A", @"B", @"C", @"D"];
+chart.samples = @[
+    [JHIntervalSample boxWithValues:@[@11, @14, @15, @16, @18, @18, @20, @37]],
+    [JHIntervalSample boxWithValues:@[@8, @13, @15, @19, @21, @23, @25]],
+    [JHIntervalSample boxWithValues:@[@11, @12, @16, @22, @25, @25, @29, @32]],
+    [JHIntervalSample boxWithValues:@[@2, @18, @20, @22, @23, @27, @28, @30]]
+];
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+`boxWithValues:` calculates quartiles and 1.5×IQR whiskers. Pass precomputed statistics with `boxFrom:lowerQuartile:median:upperQuartile:to:outliers:`.
+
+#### Candlestick and OHLC
+
+| Candlestick | OHLC |
+| --- | --- |
+| <img src="docs/previews/candlestick.png" width="366" alt="Candlestick price chart with a volume panel"> | <img src="docs/previews/ohlc.png" width="366" alt="Open, high, low and close bars with the same volume panel"> |
+
+```objc
+JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:frame];
+chart.style = JHFinancialChartStyleCandlestick;
+// For OHLC bars, use JHFinancialChartStyleOHLC.
+NSDateFormatter *formatter = [NSDateFormatter new];
+formatter.dateFormat = @"MM-dd";
+formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+chart.dateFormatter = formatter;
+
+NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800]; // Sep 1, 2026 UTC
+NSArray<NSNumber *> *closes = @[@99, @102, @101, @103, @100, @97, @95, @97,
+                                @101, @103, @107, @105, @109, @112, @110, @114];
+NSMutableArray<JHFinancialSample *> *samples = [NSMutableArray array];
+for (NSUInteger i = 0; i < closes.count; i++) {
+    double open = i == 0 ? 96 : closes[i - 1].doubleValue;
+    double close = closes[i].doubleValue;
+    double high = MAX(open, close) + 1 + i % 3;
+    double low = MIN(open, close) - 1 - i % 2;
+    NSDate *date = [start dateByAddingTimeInterval:i * 86400];
+    [samples addObject:[[JHFinancialSample alloc] initWithDate:date open:open high:high
+                                                         low:low close:close volume:80 + (i * 37) % 180]];
+}
+chart.samples = samples;
+chart.showsVolume = YES;
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Supply samples in chronological order. By default the visible range follows the last 60 samples. Drag to browse, pinch to zoom, and tap either panel for a crosshair and OHLCV values. Set `visibleRange` to control the window programmatically.
+
+#### Waterfall chart
+
+<img src="docs/previews/waterfall.png" width="366" alt="Waterfall showing revenue, costs, subtotals and net balance">
+
+```objc
+JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:frame];
+chart.xLabels = @[@"Sales", @"Cost", @"Gross", @"Fees", @"Other", @"Net"];
+chart.values = @[@150, @-58, NSNull.null, @-37, @12, NSNull.null];
 NSMutableIndexSet *totals = [NSMutableIndexSet indexSetWithIndex:2];
 [totals addIndex:5];
-waterfall.totalIndexes = totals;
-[waterfall showAnimation];
-
-funnel.stageLabels = @[@"Visitors", @"Cart", @"Checkout", @"Paid"];
-funnel.values = @[@1200, @480, @350, @240];
-[funnel showAnimation];
-
-gauge.value = 76;
-gauge.unit = @"%";
-gauge.bands = @[[[JHGaugeBand alloc] initWithUpperBound:70 color:UIColor.orangeColor],
-                [[JHGaugeBand alloc] initWithUpperBound:100 color:UIColor.greenColor]];
-[gauge showAnimation];
+chart.totalIndexes = totals;
+[self.view addSubview:chart];
+[chart showAnimation];
 ```
 
-`JHWaterfallChart` draws a marked subtotal from zero without resetting the running balance. `JHFunnelChart` keeps the supplied stage order and shows conversion relative to the first stage. `JHGaugeChart` uses the configured minimum and maximum for both its color bands and needle.
+A marked subtotal is drawn from zero and leaves the running balance available for subsequent changes.
 
-#### Gantt
+#### Funnel chart
+
+<img src="docs/previews/funnel.png" width="366" alt="A five-stage funnel from visitors to paid orders">
 
 ```objc
-gantt.tasks = @[[[JHGanttTask alloc] initWithTitle:@"Build" startDate:start endDate:handoff progress:0.6],
-                [[JHGanttTask alloc] initWithTitle:@"Release" startDate:handoff endDate:handoff progress:0]];
-gantt.predecessorsByTaskIndex = @{@1: [NSIndexSet indexSetWithIndex:0]};
-[gantt showAnimation];
+JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:frame];
+chart.stageLabels = @[@"Visits", @"Views", @"Cart", @"Checkout", @"Paid"];
+chart.values = @[@1200, @870, @480, @350, @240];
+[self.view addSubview:chart];
+[chart showAnimation];
 ```
 
-`JHGanttChart` draws one task per row. Progress uses the first portion of the task bar. A task with equal start and end dates is a milestone. Dependencies use zero-based task indexes and run from the predecessor’s finish to the successor’s start.
+Stages appear in the supplied order. Percentages show each stage’s value relative to the first stage.
+
+#### Gauge
+
+<img src="docs/previews/gauge.png" width="366" alt="Three-band gauge showing 76 percent">
+
+```objc
+JHGaugeChart *chart = [[JHGaugeChart alloc] initWithFrame:frame];
+chart.value = 76;
+chart.unit = @"%";
+chart.bands = @[
+    [[JHGaugeBand alloc] initWithUpperBound:45
+                                    color:[UIColor colorWithRed:0.78 green:0.29 blue:0.24 alpha:1]],
+    [[JHGaugeBand alloc] initWithUpperBound:70
+                                    color:[UIColor colorWithRed:0.82 green:0.53 blue:0.14 alpha:1]],
+    [[JHGaugeBand alloc] initWithUpperBound:100
+                                    color:[UIColor colorWithRed:0.14 green:0.55 blue:0.42 alpha:1]]
+];
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Each band begins at the preceding band’s upper bound or at the gauge minimum. The default scale is 0 to 100.
+
+#### Gantt chart
+
+<img src="docs/previews/gantt.png" width="366" alt="Gantt timeline with task progress, dependencies and a launch milestone">
+
+```objc
+JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:frame];
+NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800]; // Sep 1, 2026 UTC
+NSDate *designEnd = [start dateByAddingTimeInterval:4 * 86400];
+NSDate *buildEnd = [start dateByAddingTimeInterval:10 * 86400];
+NSDate *launch = [start dateByAddingTimeInterval:15 * 86400];
+chart.tasks = @[
+    [[JHGanttTask alloc] initWithTitle:@"Design" startDate:start endDate:designEnd progress:1],
+    [[JHGanttTask alloc] initWithTitle:@"Build" startDate:designEnd endDate:buildEnd progress:0.65],
+    [[JHGanttTask alloc] initWithTitle:@"Test" startDate:buildEnd endDate:launch progress:0.20],
+    [[JHGanttTask alloc] initWithTitle:@"Launch" startDate:launch endDate:launch progress:0]
+];
+chart.predecessorsByTaskIndex = @{@1: [NSIndexSet indexSetWithIndex:0],
+                                  @2: [NSIndexSet indexSetWithIndex:1],
+                                  @3: [NSIndexSet indexSetWithIndex:2]};
+[self.view addSubview:chart];
+[chart showAnimation];
+```
+
+Equal start and end dates draw a milestone. Dependencies use zero-based indexes and run from the predecessor’s finish to the successor’s start.
 
 #### Treemap and sunburst
 
+| Treemap | Sunburst |
+| --- | --- |
+| <img src="docs/previews/treemap.png" width="366" alt="Sales categories as weighted nested rectangles"> | <img src="docs/previews/sunburst.png" width="366" alt="The same sales categories as weighted sectors in concentric rings"> |
+
 ```objc
-JHHierarchyNode *phones = [[JHHierarchyNode alloc] initWithTitle:@"Phones" weight:42];
-JHHierarchyNode *tablets = [[JHHierarchyNode alloc] initWithTitle:@"Tablets" weight:18];
-JHHierarchyNode *devices = [[JHHierarchyNode alloc] initWithTitle:@"Devices" children:@[phones, tablets]];
-hierarchy.root = devices;
-hierarchy.style = JHHierarchyChartStyleSunburst; // or JHHierarchyChartStyleTreemap
-[hierarchy showAnimation];
+JHHierarchyChart *chart = [[JHHierarchyChart alloc] initWithFrame:frame];
+chart.style = JHHierarchyChartStyleTreemap;
+// For the radial view, use JHHierarchyChartStyleSunburst.
+JHHierarchyNode *electronics = [[JHHierarchyNode alloc] initWithTitle:@"Electronics" children:@[
+    [[JHHierarchyNode alloc] initWithTitle:@"Phones" weight:42],
+    [[JHHierarchyNode alloc] initWithTitle:@"Tablets" weight:18],
+    [[JHHierarchyNode alloc] initWithTitle:@"Audio" weight:10]
+]];
+JHHierarchyNode *home = [[JHHierarchyNode alloc] initWithTitle:@"Home" children:@[
+    [[JHHierarchyNode alloc] initWithTitle:@"Lighting" weight:12],
+    [[JHHierarchyNode alloc] initWithTitle:@"Textiles" weight:10]
+]];
+JHHierarchyNode *books = [[JHHierarchyNode alloc] initWithTitle:@"Books" children:@[
+    [[JHHierarchyNode alloc] initWithTitle:@"Fiction" weight:5],
+    [[JHHierarchyNode alloc] initWithTitle:@"History" weight:3]
+]];
+chart.root = [[JHHierarchyNode alloc] initWithTitle:@"Sales" children:@[electronics, home, books]];
+[self.view addSubview:chart];
+[chart showAnimation];
 ```
 
-Only leaves need explicit weights. Each branch takes the sum of its children. Rectangles encode relative weight by area, and sunburst rings encode it by angle. Use `maximumDepth` to limit visible levels and `nodeAtPoint:` or the selection delegate to identify the node.
+Only leaves need weights. Branches sum their children’s weights. Treemap rectangles encode weights by area, and sunburst sectors encode them by angle. Use `maximumDepth` to limit visible levels, and `nodeAtPoint:` or the selection delegate to identify a node.
 
 #### Sankey diagram
 
+<img src="docs/previews/sankey.png" width="366" alt="Sankey diagram showing visitors flowing from source to page to order or exit">
+
 ```objc
-sankey.nodeTitles = @[@"Visitors", @"Cart", @"Paid", @"Left"];
-sankey.links = @[[[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:1 value:100],
-                 [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:2 value:30],
-                 [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:3 value:70]];
-[sankey showAnimation];
+JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:frame];
+chart.nodeTitles = @[@"Search", @"Share", @"Home", @"Sale", @"Order", @"Exit"];
+chart.links = @[
+    [[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:2 value:80],
+    [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:2 value:28],
+    [[JHSankeyLink alloc] initWithSourceIndex:1 targetIndex:3 value:50],
+    [[JHSankeyLink alloc] initWithSourceIndex:2 targetIndex:4 value:28],
+    [[JHSankeyLink alloc] initWithSourceIndex:2 targetIndex:5 value:80],
+    [[JHSankeyLink alloc] initWithSourceIndex:3 targetIndex:4 value:22],
+    [[JHSankeyLink alloc] initWithSourceIndex:3 targetIndex:5 value:28]
+];
+[self.view addSubview:chart];
+[chart showAnimation];
 ```
 
-`JHSankeyChart` lays out a directed acyclic graph. Link widths use a common scale across columns, and selections retain their original input indexes. Read `layoutError` after submitting if a graph might contain a cycle or an out-of-range endpoint.
+Node indexes are zero-based. Link widths use a common scale across columns, and selections retain the original input indexes. The directed graph must be acyclic. Read `layoutError` after drawing to detect a cycle or an out-of-range endpoint.
 
 #### Geographic map chart
 
+<img src="docs/previews/choropleth.png" width="366" alt="Four Corners choropleth with a color scale and one missing region">
+
+Add the example GeoJSON to your application target’s bundle resources. [four-corners.geojson](docs/examples/four-corners.geojson)
+
 ```objc
-NSError *error = nil;
-NSArray<JHMapRegion *> *regions = [JHMapRegion regionsFromGeoJSONData:data identifierProperty:@"code" error:&error];
-if (regions) {
-    map.regions = regions;
-    map.valuesByRegion = @{@"UT": @42, @"CO": @78};
-    map.colorDomain = @[@0, @100];
-    [map showAnimation];
+NSURL *url = [[NSBundle mainBundle] URLForResource:@"four-corners" withExtension:@"geojson"];
+NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+if (!data) {
+    NSLog(@"Could not load four-corners.geojson from app resources.");
+    return;
 }
+
+NSError *error = nil;
+NSArray<JHMapRegion *> *regions = [JHMapRegion regionsFromGeoJSONData:data
+                                                 identifierProperty:nil error:&error];
+if (!regions) {
+    NSLog(@"Could not parse map regions: %@", error.localizedDescription);
+    return;
+}
+
+JHMapChart *chart = [[JHMapChart alloc] initWithFrame:frame];
+chart.regions = regions;
+chart.valuesByRegion = @{@"UT": @42, @"CO": @78, @"AZ": @55};
+chart.colorDomain = @[@0, @100];
+[self.view addSubview:chart];
+[chart showAnimation];
 ```
 
-`JHMapChart` renders an offline choropleth from WGS84 GeoJSON Polygon and MultiPolygon features, including holes. An identifier property of `nil` uses `feature.id`. The default projection is Mercator, with equirectangular projection also available. Features that cross the antimeridian should be split in the GeoJSON. The Demo uses simplified outlines of the Four Corners states.
+A `nil` identifier property uses `feature.id`. The chart renders WGS84 Polygon and MultiPolygon features offline, including holes. Mercator is the default projection, and equirectangular projection is also available. Split features that cross the antimeridian in the GeoJSON.
 
 ### Community-requested options in 1.3.0
 
