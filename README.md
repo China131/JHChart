@@ -4,17 +4,198 @@
 
 JHChart is a UIKit data visualization library for Swift and Objective-C. It includes real-time candlestick (K-line) and OHLC stock charts with technical indicators, plus line, bar, pie and heatmap charts.
 
-JHChart 是原生 iOS 图表库，支持 Swift 和 Objective-C。可绘制股票 K 线、分时图、折线图、柱状图、饼图和热力图。
-
 [![Latest release](https://img.shields.io/github/v/release/China131/JHChart?label=release)](https://github.com/China131/JHChart/releases/latest)
 [![Swift Package Manager](https://img.shields.io/badge/SwiftPM-supported-F05138)](#swift-package-manager)
 [![MIT license](https://img.shields.io/github/license/China131/JHChart)](LICENSE)
 
-[Installation](#installation) · [Quick start](#quick-start) · [Chart examples](#detailed-usage) · [Demo app](#run-the-demo-app) · [API reference](docs/chart-parameters.md)
+[Chart gallery](#detailed-usage) · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [API reference](docs/chart-parameters.md)
 
-| Candlestick | Stacked area | Calendar heatmap |
-| :---: | :---: | :---: |
-| <a href="docs/chart-examples.md#indicator-panels-and-scrubbing"><img src="docs/previews/kline-indicators.png" width="158" alt="iOS candlestick chart with MACD, RSI, volume and a crosshair"></a> | <a href="docs/chart-examples.md#stacked-area-and-100-stacked-area"><img src="docs/previews/stacked-area.png" width="270" alt="Stacked area chart showing three data series"></a> | <a href="docs/chart-examples.md#calendar-heatmap"><img src="docs/previews/calendar-heatmap.png" width="270" alt="Calendar heatmap showing daily activity"></a> |
+## Detailed usage
+
+[K-line and OHLC](#k-line-examples) · [Line and area](#line-and-area-charts) · [Bar and wave](#bar-charts-and-waveforms) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps)
+
+### K-line examples
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/candlestick.png" width="224" alt=""><br>Candlestick</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/ohlc.png" width="224" alt=""><br>OHLC bars</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#indicator-panels-and-scrubbing"><img src="docs/previews/en/kline-indicators.png" width="224" alt=""><br>MACD and RSI</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#additional-trading-indicators"><img src="docs/previews/en/kline-all-indicators.png" width="224" alt=""><br>Trading indicators</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#price-lines-and-markers"><img src="docs/previews/en/kline-annotations.png" width="224" alt=""><br>Price lines and markers</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#intraday-live-view"><img src="docs/previews/en/kline-example-intraday.png" width="224" alt=""><br>Intraday view</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#trend-and-volatility-review"><img src="docs/previews/en/kline-example-trend.png" width="224" alt=""><br>Trend and volatility</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#volume-and-momentum-inspection"><img src="docs/previews/en/kline-example-volume.png" width="224" alt=""><br>Volume and RSI</a>
+    </td>
+  </tr>
+</table>
+
+The financial chart supports live candle updates, history pagination, date navigation, linear and logarithmic price scales, and indicators such as MACD, RSI, Bollinger Bands and VWAP. [Financial chart parameters](docs/chart-parameters.md#jhfinancialchart)
+
+### Line and area charts
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first.png" width="224" alt=""><br>Line chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first-second.png" width="224" alt=""><br>Filled line chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first-fourth.png" width="224" alt=""><br>Signed line chart</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-all-quadrants.png" width="224" alt=""><br>Four-quadrant line chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#stacked-area-and-100-stacked-area"><img src="docs/previews/en/stacked-area.png" width="224" alt=""><br>Stacked area</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#stacked-area-and-100-stacked-area"><img src="docs/previews/en/percent-stacked-area.png" width="224" alt=""><br>100% stacked area</a>
+    </td>
+  </tr>
+</table>
+
+### Bar charts and waveforms
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-single.png" width="224" alt=""><br>Column chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-grouped.png" width="224" alt=""><br>Grouped columns</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-line.png" width="224" alt=""><br>Columns with line</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#community-requested-options-in-130"><img src="docs/previews/en/horizontal-bars.png" width="224" alt=""><br>Stacked bars</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhwavechart"><img src="docs/previews/en/wave-positive.png" width="224" alt=""><br>Positive waveform</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhwavechart"><img src="docs/previews/en/wave-signed.png" width="224" alt=""><br>Signed waveform</a>
+    </td>
+  </tr>
+</table>
+
+### Statistics and heatmaps
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhscatterchart"><img src="docs/previews/en/scatter.png" width="224" alt=""><br>Scatter plot</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#bubble-chart"><img src="docs/previews/en/bubble.png" width="224" alt=""><br>Bubble chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#histogram"><img src="docs/previews/en/histogram.png" width="224" alt=""><br>Histogram</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/range-area.png" width="224" alt=""><br>Range area</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/range-column.png" width="224" alt=""><br>Range columns</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/error-bars.png" width="224" alt=""><br>Error bars</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#box-plot"><img src="docs/previews/en/box-plot.png" width="224" alt=""><br>Box plot</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#matrix-heatmap"><img src="docs/previews/en/matrix-heatmap.png" width="224" alt=""><br>Matrix heatmap</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#calendar-heatmap"><img src="docs/previews/en/calendar-heatmap.png" width="224" alt=""><br>Calendar heatmap</a>
+    </td>
+  </tr>
+</table>
+
+### Dashboard charts
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhpiechart"><img src="docs/previews/en/pie.png" width="224" alt=""><br>Pie chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhringchart"><img src="docs/previews/en/ring.png" width="224" alt=""><br>Ring chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhradarchart"><img src="docs/previews/en/radar.png" width="224" alt=""><br>Radar chart</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#gauge"><img src="docs/previews/en/gauge.png" width="224" alt=""><br>Gauge</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhtablechart"><img src="docs/previews/en/table.png" width="224" alt=""><br>Table</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#waterfall-chart"><img src="docs/previews/en/waterfall.png" width="224" alt=""><br>Waterfall chart</a>
+    </td>
+  </tr>
+</table>
+
+### Flows, schedules and maps
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#funnel-chart"><img src="docs/previews/en/funnel.png" width="224" alt=""><br>Funnel chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#sankey-diagram"><img src="docs/previews/en/sankey.png" width="224" alt=""><br>Sankey diagram</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#gantt-chart"><img src="docs/previews/en/gantt.png" width="224" alt=""><br>Gantt chart</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#treemap-and-sunburst"><img src="docs/previews/en/treemap.png" width="224" alt=""><br>Treemap</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#treemap-and-sunburst"><img src="docs/previews/en/sunburst.png" width="224" alt=""><br>Sunburst chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#geographic-map-chart"><img src="docs/previews/en/choropleth.png" width="224" alt=""><br>GeoJSON map</a>
+    </td>
+  </tr>
+</table>
 
 ## Installation
 
@@ -62,27 +243,11 @@ func addLineChart(to container: UIView) {
 
 [Swift view controller with Auto Layout](docs/chart-examples.md#swift-line-chart) · [Objective-C line chart](docs/chart-examples.md#jhlinechart) · [Line chart parameters](docs/chart-parameters.md#jhlinechart)
 
-## Detailed usage
-
-| Use case | Chart examples |
-| --- | --- |
-| Time series and comparisons | [Line](docs/chart-examples.md#jhlinechart), [bar and column](docs/chart-examples.md#jhcolumnchart), [stacked area](docs/chart-examples.md#stacked-area-and-100-stacked-area), [waveform](docs/chart-examples.md#jhwavechart) |
-| Data distributions | [Scatter](docs/chart-examples.md#jhscatterchart), [bubble](docs/chart-examples.md#bubble-chart), [histogram](docs/chart-examples.md#histogram), [box plot](docs/chart-examples.md#box-plot), [range and error bars](docs/chart-examples.md#range-area-range-column-and-error-bars) |
-| Dashboards | [Pie](docs/chart-examples.md#jhpiechart), [ring](docs/chart-examples.md#jhringchart), [radar](docs/chart-examples.md#jhradarchart), [gauge](docs/chart-examples.md#gauge), [table](docs/chart-examples.md#jhtablechart) |
-| Flows and hierarchies | [Funnel](docs/chart-examples.md#funnel-chart), [waterfall](docs/chart-examples.md#waterfall-chart), [Sankey](docs/chart-examples.md#sankey-diagram), [treemap and sunburst](docs/chart-examples.md#treemap-and-sunburst) |
-| Schedules, activity and maps | [Gantt](docs/chart-examples.md#gantt-chart), [matrix heatmap](docs/chart-examples.md#matrix-heatmap), [calendar heatmap](docs/chart-examples.md#calendar-heatmap), [GeoJSON choropleth](docs/chart-examples.md#geographic-map-chart) |
-
-### K-line examples
-
-The financial chart supports live candle updates, history pagination, date navigation, linear and logarithmic price scales, price lines and trade markers. Display volume and technical indicators such as moving averages, MACD, RSI, Bollinger Bands and VWAP.
-
-[Candlestick and OHLC](docs/chart-examples.md#candlestick-and-ohlc) · [Intraday, trend and volume setups](docs/chart-examples.md#k-line-examples) · [Financial chart parameters](docs/chart-parameters.md#jhfinancialchart)
-
 ## Run the Demo App
 
-Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app includes 35 runnable screens. In **K 线图**, open **组合示例** to try intraday, trend and volume views with locally generated market data.
+Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app includes 35 runnable screens. The candlestick demo includes intraday, trend and volume presets with simulated market data.
 
-The previews were captured from the demo on an iPhone 15 simulator. [Demo implementations and sample data](JHChartDemo/JHShowController.m)
+The gallery uses the demo chart configurations with English labels. [Demo implementations and sample data](JHChartDemo/JHShowController.m)
 
 ## Version history
 
@@ -96,8 +261,8 @@ Report reproducible issues on GitHub. Include the JHChart and iOS versions, the 
 
 JHChart is available under the MIT license. [License text](LICENSE)
 
-### 联系方式
+### Contact
 
-- 邮箱：JHSilktree@icloud.com
-- 简书：[不睡觉的鸟](https://www.jianshu.com/users/f9333c379b76/latest_articles)
-- 博客：[Silktree](https://www.cnblogs.com/ToBeTheOne/)
+- Email JHSilktree@icloud.com
+- [Jianshu](https://www.jianshu.com/users/f9333c379b76/latest_articles)
+- [Silktree blog](https://www.cnblogs.com/ToBeTheOne/)
