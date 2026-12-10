@@ -36,7 +36,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 }
 @end
 
-@interface JHChart() <AXChart>
+@interface JHChart () <AXChart>
 @property (nonatomic, strong) AXChartDescriptor *generatedChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0));
 @property (nonatomic, strong) UITapGestureRecognizer *inspectionTap;
 @property (nonatomic, strong) UILongPressGestureRecognizer *inspectionPress;
@@ -44,10 +44,8 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 @property (nonatomic, strong) UILabel *inspectionLabel;
 @property (nonatomic) CGRect inspectionBounds;
 @property (nonatomic) BOOL presentationPending;
-
-
-
 @end
+
 @implementation JHChart
 
 @synthesize accessibilityChartDescriptor = _accessibilityChartDescriptor;
@@ -141,6 +139,8 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     }
 }
 
+#pragma mark - Rendering lifecycle
+
 /// 子类提交自己的绘制内容。
 - (void)showAnimation {}
 
@@ -192,6 +192,8 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 - (void)cancelChartAppearanceOnLayer:(CALayer *)layer {
     [layer removeAnimationForKey:JHChartAppearanceAnimation];
 }
+
+#pragma mark - Data inspection
 
 /// 识别器只在调用方启用通用读数时安装。
 - (void)setDataInspectionEnabled:(BOOL)enabled {
@@ -251,28 +253,39 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     return bounds;
 }
 
-/// 优先在触点上方展示读数，并把整个读数限制在可见区域内。
-- (void)displayDataSelection:(JHChartDataSelection *)selection nearPoint:(CGPoint)point {
-    if (!_inspectionLabel) {
-        _inspectionLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _inspectionLabel.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.94];
-        _inspectionLabel.textColor = UIColor.whiteColor;
-        _inspectionLabel.font = [UIFont systemFontOfSize:12];
-        _inspectionLabel.textAlignment = NSTextAlignmentCenter;
-        _inspectionLabel.numberOfLines = 0;
-        _inspectionLabel.userInteractionEnabled = NO;
-        _inspectionLabel.accessibilityIdentifier = @"chart-data-readout";
-        _inspectionLabel.layer.cornerRadius = 5;
-        _inspectionLabel.clipsToBounds = YES;
-        [self addSubview:_inspectionLabel];
-    }
+/// 创建通用读数标签，后续选择沿用同一视图。
+- (UILabel *)makeInspectionLabel {
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
+    label.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.94];
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:12];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 0;
+    label.userInteractionEnabled = NO;
+    label.accessibilityIdentifier = @"chart-data-readout";
+    label.layer.cornerRadius = 5;
+    label.clipsToBounds = YES;
+    return label;
+}
+
+/// 以稳定的字段顺序格式化本地化读数。
+static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     if (selection.title.length) [lines addObject:selection.title];
     for (NSString *key in [selection.readings.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         NSString *value = [NSString localizedStringWithFormat:@"%.8g", selection.readings[key].doubleValue];
         [lines addObject:[NSString stringWithFormat:@"%@  %@", NSLocalizedString(key, nil), value]];
     }
-    _inspectionLabel.text = [lines componentsJoinedByString:@"\n"];
+    return [lines componentsJoinedByString:@"\n"];
+}
+
+/// 优先在触点上方展示读数，并把整个读数限制在可见区域内。
+- (void)displayDataSelection:(JHChartDataSelection *)selection nearPoint:(CGPoint)point {
+    if (!_inspectionLabel) {
+        _inspectionLabel = [self makeInspectionLabel];
+        [self addSubview:_inspectionLabel];
+    }
+    _inspectionLabel.text = JHChartReadoutText(selection);
     CGRect visibleBounds = [self visibleReadoutBounds];
     if (CGRectIsEmpty(visibleBounds) || visibleBounds.size.width <= 8 || visibleBounds.size.height <= 8) {
         _inspectionLabel.hidden = YES;
@@ -296,144 +309,93 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     _inspectionLabel.hidden = YES;
 }
 
+#pragma mark - Drawing helpers
+
 /// 通用辅助线的默认线宽，折线图可在绘制坐标轴时提供单独设置。
 - (CGFloat)chartStrokeWidth {
     return 0.3;
 }
 
-/**
- *  绘制线段
- *
- *  @param context  图形绘制上下文
- *  @param start    起点
- *  @param end      终点
- *  @param isDotted 是否是虚线
- *  @param color    线段颜色
- */
-- (void)drawLineWithContext:(CGContextRef )context andStarPoint:(CGPoint )start andEndPoint:(CGPoint)end andIsDottedLine:(BOOL)isDotted andColor:(UIColor *)color{
-    
-    
+/// 以图表线宽绘制线段，并恢复调用方的描边状态。
+- (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
+            andIsDottedLine:(BOOL)isDotted andColor:(UIColor *)color {
     CGContextSaveGState(context);
     CGContextSetLineDash(context, 0, NULL, 0);
-    //    移动到点
     CGContextMoveToPoint(context, start.x, start.y);
-    //    连接到
     CGContextAddLineToPoint(context, end.x, end.y);
-    
-    
     CGContextSetLineWidth(context, [self chartStrokeWidth]);
-    
-    
     [color setStroke];
-    
+
     if (isDotted) {
-        CGFloat ss[] = {1.5,2};
-        
-        CGContextSetLineDash(context, 0, ss, 2);
+        const CGFloat dashLengths[] = {1.5, 2};
+        CGContextSetLineDash(context, 0, dashLengths, 2);
     }
     CGContextMoveToPoint(context, end.x, end.y);
-    
     CGContextDrawPath(context, kCGPathFillStroke);
     CGContextRestoreGState(context);
 }
 
-
-/**
- *  绘制文字
- *
- *  @param text    文字内容
- *  @param context 图形绘制上下文
- *  @param rect    绘制点
- *  @param color   绘制颜色
- */
-- (void)drawText:(NSString *)text andContext:(CGContextRef )context atPoint:(CGPoint )rect WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize{
-
-
-    [[NSString stringWithFormat:@"%@",text] drawAtPoint:rect withAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fontSize],NSForegroundColorAttributeName:color}];
-
+/// 使用指定字号和颜色在起点绘制单行文字。
+- (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
+       WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
+    NSDictionary *attributes = @{NSFontAttributeName:[UIFont systemFontOfSize:fontSize],
+                                 NSForegroundColorAttributeName:color};
+    [[NSString stringWithFormat:@"%@", text] drawAtPoint:point withAttributes:attributes];
     [color setFill];
-
     CGContextDrawPath(context, kCGPathFill);
-
 }
 
-
-- (void)drawText:(NSString *)text context:(CGContextRef )context atPoint:(CGRect )rect WithColor:(UIColor *)color font:(UIFont*)font{
-    
-    
-//    [[NSString stringWithFormat:@"%@",text] drawAtPoint:rect withAttributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:color}];
-    
-    [[NSString stringWithFormat:@"%@",text] drawInRect:rect withAttributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:color}];
-    
+/// 使用给定字体在矩形区域绘制文字。
+- (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect
+       WithColor:(UIColor *)color font:(UIFont *)font {
+    NSDictionary *attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:color};
+    [[NSString stringWithFormat:@"%@", text] drawInRect:rect withAttributes:attributes];
     [color setFill];
-
-    
     CGContextDrawPath(context, kCGPathFill);
-    
-}
-/**
- *  判断文本宽度
- *
- *  @param text 文本内容
- *
- *  @return 文本宽度
- */
-- (CGFloat)getTextWithWhenDrawWithText:(NSString *)text{
-    
-    CGSize size = [[NSString stringWithFormat:@"%@",text] boundingRectWithSize:CGSizeMake(100, 15) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:7]} context:nil].size;
-    
-    return size.width;
 }
 
+/// 使用兼容接口的默认字号和尺寸限制测量文本宽度。
+- (CGFloat)getTextWithWhenDrawWithText:(NSString *)text {
+    NSDictionary *attributes = @{NSFontAttributeName:[UIFont systemFontOfSize:7]};
+    CGRect bounds = [[NSString stringWithFormat:@"%@", text] boundingRectWithSize:CGSizeMake(100, 15)
+                                               options:NSStringDrawingUsesLineFragmentOrigin
+                                            attributes:attributes context:nil];
+    return bounds.size.width;
+}
 
-/**
- *  绘制长方形
- *
- *  @param color  填充颜色
- *  @param p      开始点
- *  @param contex 图形上下文
- */
-- (void)drawQuartWithColor:(UIColor *)color andBeginPoint:(CGPoint)p andContext:(CGContextRef)contex{
-    
-    CGContextAddRect(contex, CGRectMake(p.x, p.y, 10, 10));
+/// 从给定起点绘制兼容接口使用的固定尺寸色块。
+- (void)drawQuartWithColor:(UIColor *)color andBeginPoint:(CGPoint)point andContext:(CGContextRef)context {
+    CGContextAddRect(context, CGRectMake(point.x, point.y, 10, 10));
     [color setFill];
     [color setStroke];
-    CGContextDrawPath(contex, kCGPathFillStroke);
-    
-    
+    CGContextDrawPath(context, kCGPathFillStroke);
 }
 
-
-- (void)drawPointWithRedius:(CGFloat)redius andColor:(UIColor *)color andPoint:(CGPoint)p andContext:(CGContextRef)contex{
-    
-    CGContextAddArc(contex, p.x, p.y, redius, 0, M_PI * 2, YES);
+/// 以指定半径绘制圆形标记。
+- (void)drawPointWithRedius:(CGFloat)radius andColor:(UIColor *)color andPoint:(CGPoint)point
+                  andContext:(CGContextRef)context {
+    CGContextAddArc(context, point.x, point.y, radius, 0, M_PI * 2, YES);
     [color setFill];
-    CGContextDrawPath(contex, kCGPathFill);
-    
+    CGContextDrawPath(context, kCGPathFill);
 }
 
-/**
- *  返回字符串的占用尺寸
- *
- *  @param maxSize   最大尺寸
- *  @param fontSize  字号大小
- *  @param aimString 目标字符串
- *
- *  @return 占用尺寸
- */
-- (CGSize)sizeOfStringWithMaxSize:(CGSize)maxSize textFont:(CGFloat)fontSize aimString:(NSString *)aimString{
-    
-    
-    return [[NSString stringWithFormat:@"%@",aimString] boundingRectWithSize:maxSize options:NSStringDrawingUsesFontLeading|NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingTruncatesLastVisibleLine attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]} context:nil].size;
-    
+/// 按字号与可用空间测量文字，保留换行及末行截断规则。
+- (CGSize)sizeOfStringWithMaxSize:(CGSize)maxSize textFont:(CGFloat)fontSize aimString:(NSString *)text {
+    NSStringDrawingOptions options = NSStringDrawingUsesFontLeading | NSStringDrawingUsesLineFragmentOrigin |
+        NSStringDrawingTruncatesLastVisibleLine;
+    NSDictionary *attributes = @{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]};
+    return [[NSString stringWithFormat:@"%@", text] boundingRectWithSize:maxSize
+                                              options:options attributes:attributes context:nil].size;
 }
 
--(void)dealloc{
+/// 调试构建记录图表视图的释放。
+- (void)dealloc {
 #if DEBUG
-    NSLog(@"%@ has dealloc",NSStringFromClass([self class]));
+    NSLog(@"%@ has dealloc", NSStringFromClass([self class]));
 #endif
 }
 
+#pragma mark - Accessibility
 
 /// 标题或数据变化后，在无障碍系统下次查询时重建描述。
 - (void)invalidateGeneratedDescriptor {

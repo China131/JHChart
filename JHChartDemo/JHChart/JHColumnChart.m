@@ -408,7 +408,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
 }
 
-/// 首次展示可以带动画，尺寸变化时立即应用新的坐标。
+/// 准备显示快照与可复用瓦片，再交给对应方向绘制。
 - (void)renderChartAnimated:(BOOL)animated reuseData:(BOOL)reuseData {
     NSArray *groups = reuseData ? _displayGroups : nil;
     NSArray *overlay = reuseData ? _displayLineValues : nil;
@@ -446,8 +446,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         self.BGScrollView.contentSize = CGSizeZero;
         return;
     }
-    _columnWidth = (_columnWidth <= 0 ? 30 : _columnWidth);
-    _typeSpace = (_typeSpace <= 0 ? 15 : _typeSpace);
+    _columnWidth = _columnWidth <= 0 ? 30 : _columnWidth;
+    _typeSpace = _typeSpace <= 0 ? 15 : _typeSpace;
     self.BGScrollView.backgroundColor = _bgVewBackgoundColor;
     if (count >= JHColumnViewportThreshold) {
         _tiles = tiles ?: [NSMutableArray array];
@@ -458,10 +458,18 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         _detachedTiles.totalCostLimit = JHColumnDetachedLayerBudget;
     }
     if (_renderedHorizontally) {
-        [self drawHorizontalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated reusableTiles:canReuseTiles
-                                 oldLine:oldLine origin:oldOrigin scale:oldScale];
-        return;
+        [self drawHorizontalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated
+                            reusableTiles:canReuseTiles oldLine:oldLine origin:oldOrigin scale:oldScale];
+    } else {
+        [self drawVerticalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated
+                          reusableTiles:canReuseTiles oldLine:oldLine origin:oldOrigin scale:oldScale];
     }
+}
+
+/// 计算竖向柱图的边距和坐标，供坐标轴、瓦片和折线共同使用。
+- (void)drawVerticalBarsWithCount:(NSUInteger)count singleColumnGroups:(BOOL)singleColumnGroups animated:(BOOL)animated
+                   reusableTiles:(BOOL)canReuseTiles oldLine:(NSArray<NSValue *> *)oldLine
+                          origin:(CGFloat)oldOrigin scale:(CGFloat)oldScale {
     UIFont *categoryFont = [UIFont systemFontOfSize:self.xDescTextFontSize];
     UIFont *tickFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
     NSDictionary *tickAttributes = @{NSFontAttributeName:tickFont};
@@ -475,146 +483,27 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
     [self updateScaleWithBottomMargin:bottom];
     NSUInteger gridCount = _needXandYLine ? MIN(_gridLineCount, 100) : 0;
-    CGFloat pace = gridCount ? floor(_maxHeight / gridCount) : 0;
-    if (gridCount && pace == 0) pace = _maxHeight / gridCount;
+    CGFloat tickStep = gridCount ? floor(_maxHeight / gridCount) : 0;
+    if (gridCount && tickStep == 0) tickStep = _maxHeight / gridCount;
     CGFloat left = _originSize.x;
     if (left == 0) {
         for (NSUInteger i = 1; i <= gridCount; i++) {
-            NSString *tick = JHColumnLabel(i * pace, _valueUnit, NO);
+            NSString *tick = JHColumnLabel(i * tickStep, _valueUnit, NO);
             left = MAX(left, ceil([tick sizeWithAttributes:tickAttributes].width) + 3);
         }
     }
     CGFloat axisY = CGRectGetHeight(self.bounds) - bottom;
     _categoryOrigin = left + _drawFromOriginX;
-    if (!tiles) _tileOrigin = _categoryOrigin;
+    if (!canReuseTiles) _tileOrigin = _categoryOrigin;
     CGFloat columnWidth = _columnWidth * self.categoryScale;
     CGFloat groupSpacing = _typeSpace * self.categoryScale;
     _maxWidth = _categoryOrigin + count * columnWidth + (_displayGroups.count + 1) * groupSpacing;
     self.BGScrollView.contentSize = CGSizeMake(_maxWidth, 0);
 
     if (_needXandYLine) {
-        if (_pinsValueAxis) {
-            CALayer *axis = [CALayer layer];
-            axis.frame = CGRectMake(0, 0, left + 1, CGRectGetHeight(self.bounds));
-            axis.backgroundColor = (_bgVewBackgoundColor ?: self.backgroundColor ?: UIColor.whiteColor).CGColor;
-            axis.zPosition = 3;
-            [self.layer addSublayer:axis];
-            _pinnedAxis = axis;
-            if (self.isShowYLine) {
-                CAShapeLayer *rule = [CAShapeLayer layer];
-                UIBezierPath *line = [UIBezierPath bezierPath];
-                [line moveToPoint:CGPointMake(left, axisY)];
-                [line addLineToPoint:CGPointMake(left, 20)];
-                rule.path = line.CGPath;
-                rule.strokeColor = (_colorForXYLine ?: UIColor.blackColor).CGColor;
-                [axis addSublayer:rule];
-            }
-        }
-        
-        CAShapeLayer *layer = [CAShapeLayer layer];
-        
-        [self.layerArr addObject:layer];
-        
-        UIBezierPath *bezier = [UIBezierPath bezierPath];
-        
-        if (self.isShowYLine && !_pinsValueAxis) {
-            [bezier moveToPoint:P_M(left, axisY)];
-            [bezier addLineToPoint:P_M(left, 20)];
-        }
-        
-        [bezier moveToPoint:P_M(left, axisY)];
-    
-        [bezier addLineToPoint:P_M(_maxWidth, axisY)];
-        
-        
-        layer.path = bezier.CGPath;
-        
-        layer.strokeColor = (_colorForXYLine==nil?([UIColor blackColor].CGColor):_colorForXYLine.CGColor);
-        
-        
-        CABasicAnimation *basic = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
-        
-        
-        basic.duration = [self effectiveAnimationDuration] * (self.isShowYLine ? 0.75 : 0.375);
-        
-        basic.fromValue = @(0);
-        
-        basic.toValue = @(1);
-        
-        basic.autoreverses = NO;
-        
-        basic.fillMode = kCAFillModeForwards;
-        
-        
-        if (animated) [layer addAnimation:basic forKey:nil];
-        
-        [self.BGScrollView.layer addSublayer:layer];
-        
-//        _maxHeight += 4;
-        
-        /*        设置虚线辅助线         */
-        UIBezierPath *second = [UIBezierPath bezierPath];
-        CGFloat labelHeight = ceil(tickFont.lineHeight);
-        for (NSUInteger i = 0; i < gridCount; i++) {
-            CGFloat height = _perHeight * (i+1)*pace;
-            CGFloat tickY = axisY - height;
-            [second moveToPoint:P_M(left, tickY)];
-            [second addLineToPoint:P_M(_maxWidth, tickY)];
-            
-            
-            
-            CATextLayer *textLayer = [CATextLayer layer];
-            
-            textLayer.contentsScale = [UIScreen mainScreen].scale;
-            NSString *text = JHColumnLabel((i + 1) * pace, _valueUnit, NO);
-            CGFloat width = ceil([text sizeWithAttributes:tickAttributes].width);
-            textLayer.frame = CGRectMake(left - width - 3, tickY - labelHeight / 2, width, labelHeight);
-            textLayer.font = (__bridge CFTypeRef)tickFont;
-            textLayer.fontSize = tickFont.pointSize;
-            
-            textLayer.string = text;
-            
-            textLayer.foregroundColor = (_drawTextColorForX_Y==nil?[UIColor blackColor].CGColor:_drawTextColorForX_Y.CGColor);
-            [(_pinnedAxis ?: _BGScrollView.layer) addSublayer:textLayer];
-            [self.layerArr addObject:textLayer];
-
-        }
-        
-        CAShapeLayer *shapeLayer = [CAShapeLayer layer];
-        
-        shapeLayer.path = second.CGPath;
-        
-        shapeLayer.strokeColor = (_dashColor==nil?([UIColor darkGrayColor].CGColor):_dashColor.CGColor);
-        
-        shapeLayer.lineWidth = 0.5;
-        
-        [shapeLayer setLineDashPattern:@[@(3),@(3)]];
-        
-        CABasicAnimation *basic2 = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
-        
-        
-        basic2.duration = [self effectiveAnimationDuration] * 0.75;
-        
-        basic2.fromValue = @(0);
-        
-        basic2.toValue = @(1);
-        
-        basic2.autoreverses = NO;
-        
-        
-        
-        basic2.fillMode = kCAFillModeForwards;
-        
-        if (animated) [shapeLayer addAnimation:basic2 forKey:nil];
-        
-        [self.BGScrollView.layer addSublayer:shapeLayer];
-        [self.layerArr addObject:shapeLayer];
-        
+        [self drawVerticalAxesAtX:left baseline:axisY tickCount:gridCount tickStep:tickStep
+                         tickFont:tickFont animated:animated];
     }
-    
-    
-    
-
     if (canReuseTiles) {
         [self mountRescaledTilesWithOldLine:oldLine origin:oldOrigin scale:oldScale];
         return;
@@ -670,6 +559,78 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
     [self updateVisibleTilesAnimated:animated];
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
+}
+
+/// 绘制竖向柱图的轴线、刻度和网格，并按需固定左侧数值轴。
+- (void)drawVerticalAxesAtX:(CGFloat)axisX baseline:(CGFloat)baseline tickCount:(NSUInteger)tickCount
+                  tickStep:(CGFloat)tickStep tickFont:(UIFont *)tickFont animated:(BOOL)animated {
+    UIColor *axisColor = _colorForXYLine ?: UIColor.blackColor;
+    CGPoint axisOrigin = CGPointMake(axisX, baseline);
+    UIBezierPath *axes = [UIBezierPath bezierPath];
+    if (_pinsValueAxis) {
+        CALayer *pinnedAxis = [CALayer layer];
+        pinnedAxis.frame = CGRectMake(0, 0, axisX + 1, CGRectGetHeight(self.bounds));
+        pinnedAxis.backgroundColor = (_bgVewBackgoundColor ?: self.backgroundColor ?: UIColor.whiteColor).CGColor;
+        pinnedAxis.zPosition = 3;
+        [self.layer addSublayer:pinnedAxis];
+        _pinnedAxis = pinnedAxis;
+    }
+    if (self.isShowYLine) {
+        UIBezierPath *valueAxis = _pinsValueAxis ? [UIBezierPath bezierPath] : axes;
+        [valueAxis moveToPoint:axisOrigin];
+        [valueAxis addLineToPoint:CGPointMake(axisX, 20)];
+        if (_pinsValueAxis) {
+            CAShapeLayer *rule = [CAShapeLayer layer];
+            rule.path = valueAxis.CGPath;
+            rule.strokeColor = axisColor.CGColor;
+            [_pinnedAxis addSublayer:rule];
+        }
+    }
+    [axes moveToPoint:axisOrigin];
+    [axes addLineToPoint:CGPointMake(_maxWidth, baseline)];
+    CAShapeLayer *axisLayer = [CAShapeLayer layer];
+    axisLayer.path = axes.CGPath;
+    axisLayer.strokeColor = axisColor.CGColor;
+    if (animated) [self animateVerticalRule:axisLayer fraction:self.isShowYLine ? 0.75 : 0.375];
+    [self addLayer:axisLayer toHost:_BGScrollView];
+
+    UIBezierPath *grid = [UIBezierPath bezierPath];
+    CGFloat labelHeight = ceil(tickFont.lineHeight);
+    NSDictionary *attributes = @{NSFontAttributeName:tickFont};
+    for (NSUInteger tick = 1; tick <= tickCount; tick++) {
+        CGFloat tickY = baseline - _perHeight * tick * tickStep;
+        [grid moveToPoint:CGPointMake(axisX, tickY)];
+        [grid addLineToPoint:CGPointMake(_maxWidth, tickY)];
+
+        NSString *text = JHColumnLabel(tick * tickStep, _valueUnit, NO);
+        CGFloat width = ceil([text sizeWithAttributes:attributes].width);
+        CATextLayer *label = [CATextLayer layer];
+        label.frame = CGRectMake(axisX - width - 3, tickY - labelHeight / 2, width, labelHeight);
+        label.contentsScale = UIScreen.mainScreen.scale;
+        label.font = (__bridge CFTypeRef)tickFont;
+        label.fontSize = tickFont.pointSize;
+        label.string = text;
+        label.foregroundColor = (_drawTextColorForX_Y ?: UIColor.blackColor).CGColor;
+        [(_pinnedAxis ?: _BGScrollView.layer) addSublayer:label];
+        [self.layerArr addObject:label];
+    }
+    CAShapeLayer *gridLayer = [CAShapeLayer layer];
+    gridLayer.path = grid.CGPath;
+    gridLayer.strokeColor = (_dashColor ?: UIColor.darkGrayColor).CGColor;
+    gridLayer.lineWidth = 0.5;
+    gridLayer.lineDashPattern = @[@3, @3];
+    if (animated) [self animateVerticalRule:gridLayer fraction:0.75];
+    [self addLayer:gridLayer toHost:_BGScrollView];
+}
+
+/// 轴线和网格共用相同的描边动画，仅使用不同的时长比例。
+- (void)animateVerticalRule:(CAShapeLayer *)rule fraction:(CGFloat)fraction {
+    CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
+    animation.duration = [self effectiveAnimationDuration] * fraction;
+    animation.fromValue = @0;
+    animation.toValue = @1;
+    animation.fillMode = kCAFillModeForwards;
+    [rule addAnimation:animation forKey:nil];
 }
 
 /// 分类缩放复用分块计划，仅重建可见柱和折线的投影坐标。
