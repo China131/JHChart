@@ -12,7 +12,7 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 
 ## Detailed usage
 
-[Common charts](#common-charts) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms) · [Financial charts](#k-line-examples)
+[Common charts](#common-charts) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
 
 Select any preview for its setup and sample data. The newest examples are available on `master`. [Install the development version](#development-version)
 
@@ -66,6 +66,51 @@ Select any preview for its setup and sample data. The newest examples are availa
 </table>
 
 The demo covers basic charts in UIKit and includes a SwiftUI integration example. Line, bar, pie, and candlestick charts provide VoiceOver audio graphs on iOS 15 and later. [SwiftUI example](JHChartDemo/JHSwiftUIExample.swift) · [VoiceOver configuration](docs/chart-parameters.md#interactive-chart-extensions)
+
+### K-line examples
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/candlestick.png" width="224" alt=""><br>Candlestick</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/ohlc.png" width="224" alt=""><br>OHLC bars</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#indicator-panels-and-scrubbing"><img src="docs/previews/en/kline-indicators.png" width="224" alt=""><br>MACD and RSI</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#additional-trading-indicators"><img src="docs/previews/en/kline-all-indicators.png" width="224" alt=""><br>Trading indicators</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#price-lines-and-markers"><img src="docs/previews/en/kline-annotations.png" width="224" alt=""><br>Price lines and markers</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#intraday-live-view"><img src="docs/previews/en/kline-example-intraday.png" width="224" alt=""><br>Intraday view</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#trend-and-volatility-review"><img src="docs/previews/en/kline-example-trend.png" width="224" alt=""><br>Trend and volatility</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#volume-and-momentum-inspection"><img src="docs/previews/en/kline-example-volume.png" width="224" alt=""><br>Volume and RSI</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#volume-profile"><img src="docs/previews/en/volume-profile.png" width="224" alt=""><br>Volume profile</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#order-book-depth"><img src="docs/previews/en/order-book-depth.png" width="224" alt=""><br>Order book depth</a>
+    </td>
+  </tr>
+</table>
+
+The financial chart supports live candle updates, history pagination, date navigation, linear and logarithmic price scales, and indicators such as MACD, RSI, Bollinger Bands and VWAP. [Financial chart parameters](docs/chart-parameters.md#jhfinancialchart)
 
 ### Line and area charts
 
@@ -202,51 +247,6 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
     </td>
   </tr>
 </table>
-
-### K-line examples
-
-<table>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/candlestick.png" width="224" alt=""><br>Candlestick</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/ohlc.png" width="224" alt=""><br>OHLC bars</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#indicator-panels-and-scrubbing"><img src="docs/previews/en/kline-indicators.png" width="224" alt=""><br>MACD and RSI</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#additional-trading-indicators"><img src="docs/previews/en/kline-all-indicators.png" width="224" alt=""><br>Trading indicators</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#price-lines-and-markers"><img src="docs/previews/en/kline-annotations.png" width="224" alt=""><br>Price lines and markers</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#intraday-live-view"><img src="docs/previews/en/kline-example-intraday.png" width="224" alt=""><br>Intraday view</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#trend-and-volatility-review"><img src="docs/previews/en/kline-example-trend.png" width="224" alt=""><br>Trend and volatility</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#volume-and-momentum-inspection"><img src="docs/previews/en/kline-example-volume.png" width="224" alt=""><br>Volume and RSI</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#volume-profile"><img src="docs/previews/en/volume-profile.png" width="224" alt=""><br>Volume profile</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#order-book-depth"><img src="docs/previews/en/order-book-depth.png" width="224" alt=""><br>Order book depth</a>
-    </td>
-  </tr>
-</table>
-
-The financial chart supports live candle updates, history pagination, date navigation, linear and logarithmic price scales, and indicators such as MACD, RSI, Bollinger Bands and VWAP. [Financial chart parameters](docs/chart-parameters.md#jhfinancialchart)
 
 ## Installation
 
