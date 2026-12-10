@@ -8,7 +8,7 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 [![Swift Package Manager](https://img.shields.io/badge/SwiftPM-supported-F05138)](#swift-package-manager)
 [![MIT license](https://img.shields.io/github/license/China131/JHChart)](LICENSE)
 
-[Chart gallery](#detailed-usage) · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [API reference](docs/chart-parameters.md)
+[Chart gallery](#detailed-usage) · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [Interactions and animations](docs/chart-interactions.md) · [API reference](docs/chart-parameters.md)
 
 ## Detailed usage
 

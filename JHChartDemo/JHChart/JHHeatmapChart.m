@@ -1,4 +1,5 @@
 #import "JHHeatmapChart.h"
+#import "JHChartRenderingInternal.h"
 
 typedef struct { CGFloat components[4]; } JHHeatmapColor;
 
@@ -63,6 +64,10 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 @property (nonatomic) BOOL usesCalendarXLabels;
 @property (nonatomic) BOOL usesCalendarYLabels;
 @property (nonatomic, copy) NSArray<NSData *> *renderedRows;
+@property (nonatomic, copy) NSCalendar *renderedPlacementCalendar;
+@property (nonatomic, copy) NSCalendar *renderedCivilCalendar;
+@property (nonatomic, strong) NSDate *renderedFirstWeek;
+@property (nonatomic) NSRange renderedCalendarDays;
 @property (nonatomic) BOOL hasMissingTails;
 @property (nonatomic, copy) NSArray<NSString *> *renderedXLabels;
 @property (nonatomic, copy) NSArray<NSString *> *renderedYLabels;
@@ -261,12 +266,21 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _renderedXLabels = [_xLabels copy];
     _renderedYLabels = [_yLabels copy];
     _renderedCalendar = _placementCalendar != nil;
+    _renderedPlacementCalendar = _placementCalendar;
+    _renderedCivilCalendar = _civilCalendar;
+    _renderedFirstWeek = _firstWeek;
+    _renderedCalendarDays = _calendarDays;
     [self setNeedsDisplay];
+    [self presentChartContent:_rowCount > 0 && _columnCount > 0];
 }
 
 /// 移除已经提交的网格与色阶。
 - (void)clear {
+    [super clear];
     _renderedRows = nil;
+    _renderedPlacementCalendar = nil;
+    _renderedCivilCalendar = nil;
+    _renderedFirstWeek = nil;
     _hasMissingTails = NO;
     _renderedXLabels = nil;
     _renderedYLabels = nil;
@@ -459,6 +473,37 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
         [self drawText:high andContext:context atPoint:CGPointMake(CGRectGetMaxX(legend) - size.width, y)
              WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
     }
+}
+
+/// 使用网格绘制的行列和间隔，缺失格保留坐标而不填入零值。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    CGRect plot = [self gridRect];
+    NSUInteger row = JHChartSlotAtPoint(point, plot, _rowCount, YES);
+    NSUInteger col = JHChartSlotAtPoint(point, plot, _columnCount, NO);
+    if (row == NSNotFound || col == NSNotFound) return nil;
+    CGFloat width = plot.size.width / _columnCount, height = plot.size.height / _rowCount;
+    CGFloat gutter = MIN(1, MIN(width, height) / 4);
+    if (point.x >= plot.origin.x + (col + 1) * width - gutter ||
+        point.y >= plot.origin.y + (row + 1) * height - gutter) return nil;
+    NSString *x = col < _renderedXLabels.count ? _renderedXLabels[col] : [@(col + 1) stringValue];
+    NSString *y = row < _renderedYLabels.count ? _renderedYLabels[row] : [@(row + 1) stringValue];
+    NSString *title = [NSString stringWithFormat:@"%@ · %@", x, y];
+    if (_renderedCalendar) {
+        NSUInteger index = col * 7 + row;
+        if (!NSLocationInRange(index, _renderedCalendarDays)) return nil;
+        NSDate *day = [_renderedCivilCalendar dateByAddingUnit:NSCalendarUnitDay value:index toDate:_renderedFirstWeek options:0];
+        NSDate *date = JHHeatmapLocalDay(_renderedPlacementCalendar, _renderedCivilCalendar, day);
+        if (!date) return nil;
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.timeZone = _renderedPlacementCalendar.timeZone;
+        formatter.dateStyle = NSDateFormatterMediumStyle;
+        title = [formatter stringFromDate:date];
+    }
+    NSData *data = row < _renderedRows.count ? _renderedRows[row] : nil;
+    const double *values = data.bytes;
+    double value = col < data.length / sizeof(double) ? values[col] : NAN;
+    return [[JHChartDataSelection alloc] initWithIndex:row secondaryIndex:col title:title
+        readings:isfinite(value) ? @{@"Value":@(value)} : @{}];
 }
 
 @end

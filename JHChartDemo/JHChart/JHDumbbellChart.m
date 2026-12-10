@@ -1,4 +1,5 @@
 #import "JHDumbbellChart.h"
+#import "JHChartRenderingInternal.h"
 
 @implementation JHDumbbellItem
 /// 保存两个端点原始身份，不根据它们的大小重排。
@@ -48,10 +49,12 @@
     _displayIndexes = indexes;
     _readout.hidden = YES;
     [self setNeedsDisplay];
+    [self presentChartContent:_displayItems.count > 0];
 }
 
 /// 清除数据与上次点击的差值提示。
 - (void)clear {
+    [super clear];
     _displayItems = nil;
     _displayIndexes = nil;
     _readout.hidden = YES;

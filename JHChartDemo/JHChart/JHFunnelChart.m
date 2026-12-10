@@ -1,4 +1,5 @@
 #import "JHFunnelChart.h"
+#import "JHChartRenderingInternal.h"
 
 /// 没有指定阶段配色时复用默认的可区分配色。
 static NSArray<UIColor *> *JHFunnelPalette(void) {
@@ -59,11 +60,15 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     NSArray *labels = _stageLabels ? [[NSArray alloc] initWithArray:_stageLabels copyItems:YES] : @[];
     NSArray *appearance = [self currentFunnelAppearance];
     if (self.class == JHFunnelChart.class && [_renderedValues isEqualToData:prepared] &&
-        [_renderedLabels isEqualToArray:labels] && [_renderedAppearance isEqualToArray:appearance]) return;
+        [_renderedLabels isEqualToArray:labels] && [_renderedAppearance isEqualToArray:appearance]) {
+        [self presentChartContent:_maximum > 0];
+        return;
+    }
     _renderedValues = prepared;
     _renderedLabels = labels;
     _maximum = maximum;
     [self setNeedsDisplay];
+    [self presentChartContent:_maximum > 0];
 }
 
 /// 只有阶段和影响显示的属性都相同时才复用现有画面。
@@ -75,6 +80,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 
 /// 清除已显示的图形和阶段说明。
 - (void)clear {
+    [super clear];
     _renderedValues = nil;
     _renderedLabels = nil;
     _renderedAppearance = nil;
@@ -141,6 +147,19 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
         [self drawText:text context:context atPoint:CGRectMake(rect.origin.x, CGRectGetMidY(rect) - height / 2, rect.size.width, height)
              WithColor:self.xAndYLineColor font:font];
     }
+}
+
+/// 阶段行与画布共享划分，读数沿用本次提交的值和名称。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    NSUInteger index = JHChartSlotAtPoint(point, UIEdgeInsetsInsetRect(self.bounds, self.contentInsets),
+                                          _renderedValues.length / sizeof(double), YES);
+    const double *values = _renderedValues.bytes;
+    if (index == NSNotFound || !isfinite(values[index])) return nil;
+    NSMutableDictionary *readings = [@{@"Value":@(values[index])} mutableCopy];
+    double conversion = values[0] > 0 ? (values[index] / values[0]) * 100 : NAN;
+    if (isfinite(conversion)) readings[@"Conversion %"] = @(conversion);
+    NSString *title = index < _renderedLabels.count ? _renderedLabels[index] : [@(index + 1) stringValue];
+    return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound title:title readings:readings];
 }
 
 @end

@@ -1,4 +1,5 @@
 #import "JHGanttChart.h"
+#import "JHChartRenderingInternal.h"
 
 @implementation JHGanttTask
 
@@ -96,6 +97,7 @@ typedef struct {
     _firstTime = first;
     _lastTime = last;
     [self setNeedsDisplay];
+    [self presentChartContent:_renderedTasks.count > 0];
 }
 
 /// 默认日期格式按展示粒度、地区和时区复用，变化时重新建立。
@@ -117,6 +119,7 @@ typedef struct {
 
 /// 清空显示内容，保留最后传入的配置。
 - (void)clear {
+    [super clear];
     _renderedTasks = nil;
     _renderedPredecessors = nil;
     _renderedFormatter = nil;

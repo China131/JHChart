@@ -1,4 +1,5 @@
 #import "JHIntervalChart.h"
+#import "JHChartRenderingInternal.h"
 
 /// 在排序后的样本之间线性插值，最小值和最大值分别对应 0 和 1。
 static double JHIntervalQuantile(NSArray<NSNumber *> *sorted, double fraction) {
@@ -173,6 +174,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 
 /// 清理已提交的数据及图层，保留调用方配置。
 - (void)clear {
+    [super clear];
     [self removeGeometryLayers];
     _renderedSamples = nil;
     _renderedLabels = nil;
@@ -189,6 +191,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 
 /// 一次性计算可见数据的轴域。箱线图的轴同时包含胡须和离群点。
 - (void)showAnimation {
+    [self clearDataSelection];
     _renderedSamples = [_samples copy];
     _renderedStyle = _style;
     _renderedLineColor = _lineColor;
@@ -220,7 +223,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     _renderedLabels = labels;
     _yMinimum = lower;
     _yMaximum = upper;
-    [self renderWithDuration:self.animationDuration];
+    [self renderWithDuration:[self effectiveAnimationDuration]];
 }
 
 /// 容器在零尺寸时也可接受数据，待布局后生成同一份数据的几何。
@@ -453,6 +456,20 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     [self drawHorizontalTicks:_renderedLabels origin:origin width:plot.size.width labelOffset:5 position:^CGFloat(NSUInteger index) {
         return [self xAtIndex:index];
     } context:context];
+}
+
+/// 区间图统一按类别交付上下界及可用统计量。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    NSUInteger index = JHChartSlotAtPoint(point, [self plotRect], _renderedSamples.count, NO);
+    if (index == NSNotFound) return nil;
+    JHIntervalSample *sample = [self sampleAtIndex:index];
+    if (!sample) return nil;
+    NSMutableDictionary *readings = [@{@"Lower":@(sample.lowerValue), @"Upper":@(sample.upperValue)} mutableCopy];
+    if (isfinite(sample.estimate)) readings[_renderedStyle == JHIntervalChartStyleBoxPlot ? @"Median" : @"Estimate"] = @(sample.estimate);
+    if (isfinite(sample.lowerQuartile)) readings[@"Q1"] = @(sample.lowerQuartile);
+    if (isfinite(sample.upperQuartile)) readings[@"Q3"] = @(sample.upperQuartile);
+    return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound
+        title:_renderedLabels[index] readings:readings];
 }
 
 @end

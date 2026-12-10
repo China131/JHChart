@@ -1,4 +1,5 @@
 #import "JHMapChart.h"
+#import "JHChartRenderingInternal.h"
 
 NSString *const JHMapChartErrorDomain = @"JHMapChart";
 static const CGFloat JHMapBorderWidth = 0.8;
@@ -299,10 +300,12 @@ static double JHMapLinearColorComponent(double component) {
     _colorMinimum = minimum;
     _colorMaximum = maximum;
     [self setNeedsDisplay];
+    [self presentChartContent:_shapes.count > 0];
 }
 
 /// 清除已投影的区域与图例，输入可再次提交。
 - (void)clear {
+    [super clear];
     _shapes = nil;
     _projectedRegions = nil;
     _projectedBounds = CGRectNull;

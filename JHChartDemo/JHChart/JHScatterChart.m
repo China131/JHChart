@@ -7,6 +7,7 @@
 //
 
 #import "JHScatterChart.h"
+#import "JHChartRenderingInternal.h"
 #import "JHMarkerPixels.h"
 
 static const NSUInteger JHDenseScatterPointCount = 128;
@@ -653,6 +654,9 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 @property (nonatomic) CGRect renderedBounds;
 @property (nonatomic) BOOL hasRendered;
 @property (nonatomic, copy) NSArray *renderedInputs;
+@property (nonatomic, copy) NSArray<NSValue *> *renderedPoints;
+@property (nonatomic, copy) NSArray<NSNumber *> *renderedBubbleSizes;
+@property (nonatomic) CGFloat renderedRadius;
 @property (nonatomic, strong) JHScatterStampCache *stampCache;
 @end
 
@@ -704,7 +708,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 
 /// 使用与数据相同的下标取气泡面积，缺失或非法值不参与坐标范围计算。
 - (double)bubbleSizeAtIndex:(NSUInteger)index {
-    NSNumber *size = index < _bubbleSizeArray.count ? _bubbleSizeArray[index] : nil;
+    NSNumber *size = index < _renderedBubbleSizes.count ? _renderedBubbleSizes[index] : nil;
     double value = [size isKindOfClass:NSNumber.class] ? size.doubleValue : 0;
     return isfinite(value) && value > 0 ? value : 0;
 }
@@ -751,7 +755,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// 单个 X 刻度落在原点；有范围时保留区间比例。
 - (CGFloat)xForValue:(double)value {
     CGFloat span = _plotWidth - _bubbleInset * 2;
-    if (_maxX <= _minX) return self.chartOrigin.x + (_bubbleSizeArray ? _plotWidth / 2 : 0);
+    if (_maxX <= _minX) return self.chartOrigin.x + (_renderedBubbleSizes ? _plotWidth / 2 : 0);
     return self.chartOrigin.x + _bubbleInset + JHScatterFraction(value, _minX, _maxX) * span;
 }
 
@@ -776,8 +780,11 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 
 /// 仅移除散点图自己的图层。
 - (void)clear {
+    [super clear];
     _hasRendered = NO;
     _renderedInputs = nil;
+    _renderedPoints = nil;
+    _renderedBubbleSizes = nil;
     [_pointsLayer removeFromSuperlayer];
     _pointsLayer = nil;
     _stampCache = nil;
@@ -820,6 +827,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// 替换上一轮的散点，半径按当前 Y 轴的最大值确定。
 - (void)showAnimation {
     [self renderPoints];
+    [self presentChartContent:_pointsLayer != nil];
 }
 
 /// 按当前尺寸更新坐标、刻度和散点图层。
@@ -833,6 +841,10 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     _pointsLayer = nil;
     _hasRendered = YES;
     _renderedInputs = inputs;
+    _renderedPoints = [_valueDataArray copy];
+    _renderedBubbleSizes = [_bubbleSizeArray copy];
+    _renderedRadius = _maxRadius;
+    [self clearDataSelection];
     _renderedBounds = self.bounds;
     [self updateScaleWithTicks:ticks];
     [self setNeedsDisplay];
@@ -879,13 +891,13 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     if (!isfinite(point.x) || !isfinite(point.y)) return CGRectNull;
     CGFloat fraction = JHScatterFraction(point.y, _minY, _maxY);
     CGFloat radius;
-    if (_bubbleSizeArray) {
+    if (_renderedBubbleSizes) {
         double size = [self bubbleSizeAtIndex:index];
         if (!size) return CGRectNull;
         radius = sqrt(size / _maxBubbleSize) * _bubbleInset;
     } else {
         if (point.y <= 0) return CGRectNull;
-        radius = fraction * MAX(0, _maxRadius);
+        radius = fraction * MAX(0, _renderedRadius);
     }
     CGPoint center = CGPointMake([self xForValue:point.x], [self yForFraction:fraction]);
     if (!isfinite(center.x) || !isfinite(center.y) || !isfinite(radius)) return CGRectNull;
@@ -940,4 +952,26 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     [self.layer addSublayer:layer];
     [layer setNeedsDisplay];
 }
+/// 命中最近的已绘制标记，重叠时优先最后绘制的点。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    if (!_pointsLayer || !CGRectContainsPoint(self.bounds, point)) return nil;
+    NSUInteger selected = NSNotFound;
+    CGFloat bestDistance = INFINITY;
+    for (NSUInteger i = 0; i < _renderedPoints.count; i++) {
+        CGRect bounds = [self dotBoundsForPoint:_renderedPoints[i].CGPointValue index:i];
+        if (CGRectIsNull(bounds)) continue;
+        CGFloat distance = hypot(point.x - CGRectGetMidX(bounds), point.y - CGRectGetMidY(bounds));
+        if (distance <= MAX(7, bounds.size.width / 2) && distance <= bestDistance) {
+            selected = i;
+            bestDistance = distance;
+        }
+    }
+    if (selected == NSNotFound) return nil;
+    CGPoint raw = _renderedPoints[selected].CGPointValue;
+    NSMutableDictionary *readings = [@{@"X":@(raw.x), @"Y":@(raw.y)} mutableCopy];
+    if (_renderedBubbleSizes) readings[@"Size"] = @([self bubbleSizeAtIndex:selected]);
+    return [[JHChartDataSelection alloc] initWithIndex:selected secondaryIndex:NSNotFound
+        title:[@(selected + 1) stringValue] readings:readings];
+}
+
 @end

@@ -7,6 +7,7 @@
 //
 
 #import "JHWaveChart.h"
+#import "JHChartRenderingInternal.h"
 #import "JHPathSampling.h"
 
 static const NSUInteger JHWaveCanvasThreshold = 1024;
@@ -30,6 +31,8 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 @end
 
 @interface JHWaveChart ()
+@property (nonatomic, strong) NSData *inspectionSamples;
+@property (nonatomic) CGFloat inspectionStep;
 @property (nonatomic) JHWaveChartType waveChartType;
 @property (nonatomic, strong) CAShapeLayer *waveLayer;
 @property (nonatomic, strong) JHWaveCanvas *waveCanvas;
@@ -132,6 +135,8 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     _drawnScale = self.contentScaleFactor;
     CGRect plot = [self plotBounds];
     _drawnPlot = plot;
+    _inspectionSamples = nil;
+    [self clearDataSelection];
     [self setNeedsDisplay];
     if (CGRectIsEmpty(plot) || !_valueDataArr.count) {
         [self removeWaveLayers];
@@ -150,19 +155,19 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     for (NSUInteger i = 0; i < count; i++) {
         id value = _valueDataArr[i];
         double number = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
-        if (isfinite(number)) {
-            if (!signedWave) number = MAX(0, number);
-            maximum = MAX(maximum, fabs(number));
-        }
         numbers[i] = number;
+        if (isfinite(number)) maximum = MAX(maximum, signedWave ? fabs(number) : number);
     }
 
+    _inspectionSamples = samples;
+    _inspectionStep = step;
     __attribute__((objc_precise_lifetime)) NSMutableData *geometry = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
     CGPoint *points = geometry.mutableBytes;
     CGFloat height = baseline - CGRectGetMinY(plot);
     for (NSUInteger i = 0; i < count; i++) {
         double number = numbers[i];
-        CGFloat y = !isfinite(number) ? NAN : (maximum ? baseline - number / maximum * height : baseline);
+        double plottedValue = signedWave ? number : MAX(0, number);
+        CGFloat y = !isfinite(number) ? NAN : (maximum ? baseline - plottedValue / maximum * height : baseline);
         points[i] = CGPointMake(self.chartOrigin.x + i * step, y);
     }
     __attribute__((objc_precise_lifetime)) NSMutableData *selection = nil;
@@ -218,7 +223,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     CGPathRelease(path);
     _waveLayer.strokeColor = self.xAndYLineColor.CGColor;
     [_waveLayer removeAnimationForKey:@"strokeEnd"];
-    [self presentWaveAnimated:animated && self.animationDuration > 0];
+    [self presentWaveAnimated:animated && [self effectiveAnimationDuration] > 0];
     [CATransaction commit];
     if (animated) [self animateWave];
 }
@@ -260,11 +265,11 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 
 /// 对已生成的路径执行显式动画。
 - (void)animateWave {
-    if (self.animationDuration > 0) {
+    if ([self effectiveAnimationDuration] > 0) {
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         animation.fromValue = @0;
         animation.toValue = @1;
-        animation.duration = self.animationDuration;
+        animation.duration = [self effectiveAnimationDuration];
         [_waveLayer addAnimation:animation forKey:@"strokeEnd"];
     }
 }
@@ -280,7 +285,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     [CATransaction setDisableActions:YES];
     _waveLayer.strokeColor = self.xAndYLineColor.CGColor;
     [_waveLayer removeAnimationForKey:@"strokeEnd"];
-    [self presentWaveAnimated:self.animationDuration > 0];
+    [self presentWaveAnimated:[self effectiveAnimationDuration] > 0];
     [CATransaction commit];
     [self animateWave];
     [self setNeedsDisplay];
@@ -288,6 +293,20 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 
 /// 清空波形数据并移除曲线。
 - (void)clear {
+    [super clear];
     self.valueDataArr = nil;
 }
+/// 以水平位置选中原始波形样本，空值仍视为缺测。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    CGRect plot = [self plotBounds];
+    NSUInteger count = _inspectionSamples.length / sizeof(double);
+    if (!count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return nil;
+    NSUInteger index = _inspectionStep > 0 ? (NSUInteger)llround((point.x - CGRectGetMinX(plot)) / _inspectionStep) : 0;
+    if (index >= count) return nil;
+    const double *samples = _inspectionSamples.bytes;
+    if (!isfinite(samples[index])) return nil;
+    NSString *title = index < _xLineDataArr.count ? [_xLineDataArr[index] description] : [@(index + 1) stringValue];
+    return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound title:title readings:@{@"Value":@(samples[index])}];
+}
+
 @end

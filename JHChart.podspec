@@ -8,7 +8,7 @@ Pod::Spec.new do |s|
   s.platform         = :ios, '8.0'
   s.source           = { :git => 'https://github.com/China131/JHChart.git', :tag => "v#{s.version}" }
   s.source_files     = 'JHChartDemo/JHChart/*.{h,m}'
-  s.private_header_files = 'JHChartDemo/JHChart/{JHMarkerPixels,JHPathSampling,JHFinancialIndicatorsInternal,JHChartAccessibilityInternal}.h'
+  s.private_header_files = 'JHChartDemo/JHChart/{JHMarkerPixels,JHPathSampling,JHFinancialIndicatorsInternal,JHChartAccessibilityInternal,JHChartRenderingInternal}.h'
   s.frameworks       = 'UIKit', 'QuartzCore'
   s.weak_frameworks  = 'Accessibility'
   s.requires_arc     = true

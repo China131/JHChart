@@ -1,4 +1,5 @@
 #import "JHViolinChart.h"
+#import "JHChartRenderingInternal.h"
 
 enum { JHViolinGrid = 128 };
 
@@ -23,6 +24,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
 @property (nonatomic) double upper;
 @property (nonatomic) double unit;
 @property (nonatomic) double peak;
+@property (nonatomic, copy) NSArray<NSString *> *renderedGroupTitles;
 @end
 
 @implementation JHViolinChart
@@ -85,9 +87,11 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
         [groups addObject:samples];
     }
     _quartiles = statistics;
+    _renderedGroupTitles = _groupTitles ? [[NSArray alloc] initWithArray:_groupTitles copyItems:YES] : @[];
     _peak = 0;
     if (!isfinite(minimum)) {
         _densities = nil;
+        [self presentChartContent:NO];
         [self setNeedsDisplay];
         return;
     }
@@ -109,10 +113,12 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
     }
     _densities = densities;
     [self setNeedsDisplay];
+    [self presentChartContent:_densities.count > 0];
 }
 
 /// 释放已计算的密度和统计值。
 - (void)clear {
+    [super clear];
     _densities = nil;
     _quartiles = nil;
     [self setNeedsDisplay];
@@ -120,18 +126,13 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
 
 /// 对称绘出密度，再标出四分位区间和中位数。
 - (void)drawRect:(CGRect)rect {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = [self violinPlot];
     if (!_densities.count || !(_peak > 0) || CGRectIsEmpty(plot)) return;
-    plot.size.height -= 18;
-    if (plot.size.height <= 0) return;
     UIFont *font = [UIFont systemFontOfSize:10];
     CGContextRef context = UIGraphicsGetCurrentContext();
-    CGFloat axisWidth = MIN(52, plot.size.width * 0.20);
-    if (plot.size.width > 70 && plot.size.height >= 48) {
-        [self drawValueAxisInPlot:plot labelWidth:axisWidth font:font context:context];
-        plot.origin.x += axisWidth;
-        plot.size.width -= axisWidth;
-    }
+    CGRect axis = [self plotBeforeValueAxis];
+    CGFloat axisWidth = plot.origin.x - axis.origin.x;
+    if (axisWidth > 0) [self drawValueAxisInPlot:axis labelWidth:axisWidth font:font context:context];
     CGFloat width = plot.size.width / _densities.count;
     for (NSUInteger i = 0; i < _densities.count; i++) {
         NSData *data = _densities[i];
@@ -159,8 +160,8 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
         CGContextSetFillColorWithColor(context, UIColor.darkGrayColor.CGColor);
         CGContextFillRect(context, CGRectMake(x - 1, high, 2, low - high));
         CGContextFillRect(context, CGRectMake(x - 5, middle - 1, 10, 2));
-        if (i < _groupTitles.count) {
-            [self drawText:_groupTitles[i] context:context atPoint:CGRectMake(x - width / 2, bottom + 3, width, 15)
+        if (i < _renderedGroupTitles.count) {
+            [self drawText:_renderedGroupTitles[i] context:context atPoint:CGRectMake(x - width / 2, bottom + 3, width, 15)
                  WithColor:UIColor.darkGrayColor font:font];
         }
     }
@@ -182,4 +183,32 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
             WithColor:UIColor.darkGrayColor font:font];
     }
 }
+/// 为类别名称留出下边距。
+- (CGRect)plotBeforeValueAxis {
+    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    plot.size.height = MAX(0, plot.size.height - 18);
+    return plot;
+}
+
+/// 命中区域和分布绘制使用相同的宽度与刻度留白。
+- (CGRect)violinPlot {
+    CGRect plot = [self plotBeforeValueAxis];
+    if (plot.size.width > 70 && plot.size.height >= 48) {
+        CGFloat offset = MIN(52, plot.size.width * 0.20);
+        plot.origin.x += offset;
+        plot.size.width -= offset;
+    }
+    return plot;
+}
+
+/// 命中一组时报告原始样本的四分位数，不读取栅格化密度。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    NSUInteger index = JHChartSlotAtPoint(point, [self violinPlot], _quartiles.count, NO);
+    if (index == NSNotFound || !_quartiles[index].count) return nil;
+    NSArray<NSNumber *> *q = _quartiles[index];
+    NSString *title = index < _renderedGroupTitles.count ? _renderedGroupTitles[index] : [@(index + 1) stringValue];
+    return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound title:title
+        readings:@{@"Q1":q[0], @"Median":q[1], @"Q3":q[2]}];
+}
+
 @end

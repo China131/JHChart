@@ -1,4 +1,5 @@
 #import "JHParetoChart.h"
+#import "JHChartRenderingInternal.h"
 
 @interface JHParetoChart ()
 @property (nonatomic, strong) UITapGestureRecognizer *categoryTap;
@@ -44,10 +45,12 @@
     }
     _cumulativePercentages = percentages;
     [self setNeedsDisplay];
+    [self presentChartContent:_sortedCategoryIndexes.count > 0];
 }
 
 /// 清空绘制快照与命中数据。
 - (void)clear {
+    [super clear];
     _sortedCategoryIndexes = @[];
     _cumulativePercentages = @[];
     _submittedValues = nil;

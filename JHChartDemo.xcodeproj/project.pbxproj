@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3F0072CB11C64B13AA7678BA /* JHChartViewportView.m in Sources */ = {isa = PBXBuildFile; fileRef = D24C22DAABB44BEC80D7915B /* JHChartViewportView.m */; };
 		7395410ED173D85675D99DEB /* JHTreeChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 49711A0089777FD1FEDAAF34 /* JHTreeChart.m */; };
 		8163ED2C80929E3B5EFEE093 /* JHDumbbellChart.m in Sources */ = {isa = PBXBuildFile; fileRef = F87D08CD9C1E5DEB3EB6B3F5 /* JHDumbbellChart.m */; };
 		424A2EC41FCEE6C0C6586593 /* JHOrderBookDepthChart.m in Sources */ = {isa = PBXBuildFile; fileRef = CC22B6472657BA717C452658 /* JHOrderBookDepthChart.m */; };
@@ -91,6 +92,9 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		D24C22DAABB44BEC80D7915B /* JHChartViewportView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHChartViewportView.m"; sourceTree = "<group>"; };
+		8A3A255A30B14BB4A1092C16 /* JHChartViewportView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHChartViewportView.h"; sourceTree = "<group>"; };
+		73C9F20B61E148B4ACD28A75 /* JHChartRenderingInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHChartRenderingInternal.h"; sourceTree = "<group>"; };
 		49711A0089777FD1FEDAAF34 /* JHTreeChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHTreeChart.m"; sourceTree = "<group>"; };
 		6356C18E67049CBD65CB527E /* JHTreeChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHTreeChart.h"; sourceTree = "<group>"; };
 		F87D08CD9C1E5DEB3EB6B3F5 /* JHDumbbellChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHDumbbellChart.m"; sourceTree = "<group>"; };
@@ -306,6 +310,9 @@
 				AA5E2BE51CBA2B3100FC19EE /* JHLineChart.h */,
 				AA5E2BE61CBA2B3100FC19EE /* JHLineChart.m */,
 				785B531A0CE2E6CB949D847F /* JHChartAccessibilityInternal.h */,
+				73C9F20B61E148B4ACD28A75 /* JHChartRenderingInternal.h */,
+				D24C22DAABB44BEC80D7915B /* JHChartViewportView.m */,
+				8A3A255A30B14BB4A1092C16 /* JHChartViewportView.h */,
 				EED306B73B5D47552BE47E9D /* JHNetworkChart.m */,
 				131AC362435F03616FDF6EBB /* JHNetworkChart.h */,
 				49711A0089777FD1FEDAAF34 /* JHTreeChart.m */,
@@ -575,6 +582,7 @@
 				AA5E2BE71CBA2B3100FC19EE /* JHLineChart.m in Sources */,
 				C7C3372B9BA8719A127BC621 /* JHSwiftUIExample.swift in Sources */,
 				8ED1355B476C7E6799CB17D3 /* JHNetworkChart.m in Sources */,
+				3F0072CB11C64B13AA7678BA /* JHChartViewportView.m in Sources */,
 				7395410ED173D85675D99DEB /* JHTreeChart.m in Sources */,
 				8163ED2C80929E3B5EFEE093 /* JHDumbbellChart.m in Sources */,
 				424A2EC41FCEE6C0C6586593 /* JHOrderBookDepthChart.m in Sources */,

@@ -13,6 +13,7 @@
 @property (nonatomic, weak) JHLineChart *trendDetail;
 @property (nonatomic, strong) UIScrollView *exampleScrollView;
 @property (nonatomic, strong) JHChart *exampleChart;
+@property (nonatomic, strong) JHChartViewportView *exampleViewport;
 @property (nonatomic) CGFloat exampleHeight;
 @property (nonatomic, strong) JHFinancialChart *financialChart;
 @property (nonatomic, strong) UISegmentedControl *financialPeriodControl;
@@ -97,10 +98,18 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 - (void)showExampleChart:(JHChart *)chart {
     self.exampleChart = chart;
     self.exampleHeight = CGRectGetHeight(chart.frame);
-    self.exampleScrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
-    self.exampleScrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    [self.view addSubview:self.exampleScrollView];
-    [self.exampleScrollView addSubview:chart];
+    if ([chart isKindOfClass:JHScatterChart.class] || [chart isKindOfClass:JHHeatmapChart.class] ||
+        [chart isKindOfClass:JHMapChart.class] || [chart isKindOfClass:JHGanttChart.class]) {
+        self.exampleViewport = [[JHChartViewportView alloc] initWithChart:chart];
+        self.exampleViewport.chartSize = CGSizeMake(0, self.exampleHeight);
+        self.exampleViewport.accessibilityIdentifier = @"chart-viewport";
+        [self.view addSubview:self.exampleViewport];
+    } else {
+        self.exampleScrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
+        self.exampleScrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        [self.view addSubview:self.exampleScrollView];
+        [self.exampleScrollView addSubview:chart];
+    }
     [self layoutExampleChart];
     [chart showAnimation];
 }
@@ -111,6 +120,13 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     if (!chart) return;
     CGRect viewport = self.view.safeAreaLayoutGuide.layoutFrame;
     if (CGRectIsEmpty(viewport)) viewport = self.view.bounds;
+    if (self.exampleViewport) {
+        CGRect frame = CGRectInset(viewport, 12, 12);
+        frame.size.height = MIN(frame.size.height, self.exampleHeight);
+        self.exampleViewport.frame = frame;
+        [self.exampleViewport layoutIfNeeded];
+        return;
+    }
     self.exampleScrollView.frame = viewport;
     CGRect frame = CGRectMake(12, 12, MAX(0, CGRectGetWidth(viewport) - 24), self.exampleHeight);
     if ([chart isKindOfClass:JHTableChart.class] &&
@@ -127,6 +143,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 - (void)showFirstQuardrant{
     /*     Create object        */
     JHLineChart *lineChart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:300] andLineChartType:JHChartLineValueNotForEveryX];
+    lineChart.enablesViewportInteraction = YES;
     
     /* The scale value of the X axis can be passed into the NSString or NSNumber type and the data structure changes with the change of the line chart type. The details look at the document or other quadrant X axis data source sample.*/
     
@@ -178,6 +195,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 //第一二象限
 - (void)showFirstAndSecondQuardrant{
     JHLineChart *lineChart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:300] andLineChartType:JHChartLineValueNotForEveryX];
+    lineChart.enablesViewportInteraction = YES;
     lineChart.xLineDataArr = @[@[@"-3",@"-2",@"-1"],@[@0,@1,@2,@3]];
     lineChart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndSecondQuardrant;
     lineChart.valueArr = @[@[@"5",@"2",@"7",@4,@25,@15,@6],@[@"1",@"2",@"1",@6,@4,@9,@7]];
@@ -215,6 +233,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 //第一四象限
 - (void)showFirstAndFouthQuardrant{
     JHLineChart *lineChart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:300] andLineChartType:JHChartLineValueNotForEveryX];
+    lineChart.enablesViewportInteraction = YES;
     lineChart.xLineDataArr = @[@"",@"二月份",@"三月份",@"四月份",@"五月份",@"六月份",@"七月份",@"八月份"];
     lineChart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
     lineChart.valueArr = @[@[@0, @-22, @17, @-4, @25, @-5, @6, @9],
@@ -253,6 +272,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 - (void)showAllQuardrant{
     
     JHLineChart *lineChart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:300] andLineChartType:JHChartLineValueNotForEveryX];
+    lineChart.enablesViewportInteraction = YES;
     
     lineChart.xLineDataArr = @[@[@"-3",@"-2",@"-1"],@[@0,@1,@2,@3]];
     lineChart.lineChartQuadrantType = JHLineChartQuadrantTypeAllQuardrant;
@@ -293,6 +313,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 //环状图
 - (void)showRingChartView{
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:[self exampleFrameWithHeight:330]];
+    ring.dataInspectionEnabled = YES;
     /*        background color         */
     ring.backgroundColor = [UIColor whiteColor];
     /*        Data source array, only the incoming value, the corresponding ratio will be automatically calculated         */
@@ -319,6 +340,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 /// 同一组月度数据分别展示单柱、分组柱和堆叠柱叠加趋势。
 - (void)showVerticalColumns:(JHDemoColumnStyle)style {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:[self exampleFrameWithHeight:310]];
+    chart.enablesCategoryZoom = YES;
     chart.xShowInfoText = @[@"一月", @"二月", @"三月", @"四月", @"五月"];
     chart.columnWidth = style == JHDemoColumnsGrouped ? 22 : 32;
     chart.typeSpace = 14;
@@ -369,6 +391,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 /// 展示分组横条、正负堆叠和数值轴配置。
 - (void)showHorizontalBars {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:[self exampleFrameWithHeight:300]];
+    chart.enablesCategoryZoom = YES;
     chart.orientation = JHColumnChartOrientationHorizontal;
     chart.xShowInfoText = @[@"一月", @"二月", @"三月"];
     chart.valueArr = @[@[@[@-2, @4, @3]], @[@[@-3, @6, @2]], @[@[@-1, @4, @2]]];
@@ -527,6 +550,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 /// 显示收入减掉成本和费用后的累计结果。
 - (void)showWaterfall {
     JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:[self exampleFrameWithHeight:290]];
+    chart.dataInspectionEnabled = YES;
     chart.xLabels = @[@"收入", @"成本", @"毛利", @"费用", @"其他", @"净额"];
     chart.values = @[@150, @-58, NSNull.null, @-37, @12, NSNull.null];
     NSMutableIndexSet *totals = [NSMutableIndexSet indexSetWithIndex:2];
@@ -538,6 +562,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 /// 显示每个转化阶段的计数及其相对访客数的比例。
 - (void)showFunnel {
     JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:[self exampleFrameWithHeight:260]];
+    chart.dataInspectionEnabled = YES;
     chart.stageLabels = @[@"访客", @"查看商品", @"加入购物车", @"结账", @"付款完成"];
     chart.values = @[@1200, @870, @480, @350, @240];
     [self showExampleChart:chart];
@@ -546,6 +571,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 /// 用三个色段展示目标达成率当前的位置。
 - (void)showGauge {
     JHGaugeChart *chart = [[JHGaugeChart alloc] initWithFrame:[self exampleFrameWithHeight:260]];
+    chart.dataInspectionEnabled = YES;
     chart.value = 76;
     chart.unit = @"%";
     chart.bands = @[[[JHGaugeBand alloc] initWithUpperBound:45 color:[UIColor colorWithRed:0.78 green:0.29 blue:0.24 alpha:1]],
@@ -1004,6 +1030,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 展示分组区间、带估计值的置信区间或样本分布。
 - (void)showIntervals:(JHIntervalChartStyle)style {
     JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:[self exampleFrameWithHeight:290]];
+    chart.dataInspectionEnabled = YES;
     chart.style = style;
     if (style == JHIntervalChartStyleBoxPlot) {
         chart.xLabels = @[@"A 组", @"B 组", @"C 组", @"D 组"];
@@ -1026,6 +1053,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 展示工作时段的矩阵热力图，或将日数据排成按周浏览的日历。
 - (void)showHeatmap:(BOOL)calendarStyle {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:[self exampleFrameWithHeight:270]];
+    chart.dataInspectionEnabled = YES;
     chart.colorDomain = @[@0, @60];
     if (calendarStyle) {
         NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
@@ -1056,6 +1084,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 将一组原始测量值分箱，展示相邻区间的频数。
 - (void)showHistogram {
     JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:[self exampleFrameWithHeight:290]];
+    chart.dataInspectionEnabled = YES;
     chart.samples = @[@36, @41, @42, @45, @48, @50, @50, @52, @53, @54, @56, @58,
                       @59, @60, @62, @64, @65, @66, @67, @71, @75, @81];
     chart.binEdges = @[@30, @40, @50, @60, @70, @80, @90];
@@ -1089,6 +1118,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 用纵横坐标与独立的面积值展示气泡图。
 - (void)showBubbleChart {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:[self exampleFrameWithHeight:290]];
+    chart.dataInspectionEnabled = YES;
     chart.contentInsets = UIEdgeInsetsMake(24, 38, 28, 16);
     chart.maxRadius = 28;
     chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(-2, -1)],
@@ -1107,6 +1137,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 用数值位置和三个等级的颜色展示散点分布。
 - (void)showScatterChart {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:[self exampleFrameWithHeight:310]];
+    chart.dataInspectionEnabled = YES;
     chart.contentInsets = UIEdgeInsetsMake(18, 34, 26, 14);
     chart.xLineDataArray = @[@0, @2, @4, @6, @8, @10];
     chart.maxRadius = 9;
@@ -1134,6 +1165,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 使用同一段采样展示正值波形和以零为中心的双向波形。
 - (void)showWave:(JHWaveChartType)type {
     JHWaveChart *chart = [[JHWaveChart alloc] initWithFrame:[self exampleFrameWithHeight:275] andType:type];
+    chart.dataInspectionEnabled = YES;
     chart.contentInsets = UIEdgeInsetsMake(18, 16, 28, 16);
     chart.xAndYLineColor = [UIColor colorWithRed:0.04 green:0.43 blue:0.49 alpha:1];
     NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:41];
@@ -1226,6 +1258,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 并排比较不同业务单元的实际值和目标。
 - (void)showBulletChart {
     JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:[self exampleFrameWithHeight:220]];
+    chart.dataInspectionEnabled = YES;
     NSArray *ranges = @[@60, @85, @110];
     chart.items = @[
         [[JHBulletItem alloc] initWithTitle:@"一店" value:81 target:85 rangeLimits:ranges],
@@ -1239,6 +1272,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 显示中位数接近但分布形状不同的延迟数据。
 - (void)showViolinChart {
     JHViolinChart *chart = [[JHViolinChart alloc] initWithFrame:[self exampleFrameWithHeight:300]];
+    chart.dataInspectionEnabled = YES;
     NSMutableArray *first = [NSMutableArray array], *second = [NSMutableArray array], *third = [NSMutableArray array];
     for (NSUInteger i = 0; i < 240; i++) {
         double noise = sin(i * 2.13) * 6 + cos(i * 0.731) * 3;
@@ -1255,6 +1289,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 /// 用模拟的按价成交记录展示成交量峰值和价值区。
 - (void)showVolumeProfile {
     JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:[self exampleFrameWithHeight:320]];
+    chart.dataInspectionEnabled = YES;
     NSMutableArray *trades = [NSMutableArray array];
     for (NSUInteger i = 0; i < 500; i++) {
         double price = 116 + 5 * sin(i * 0.132) + 1.4 * cos(i * 0.83);

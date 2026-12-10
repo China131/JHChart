@@ -7,6 +7,7 @@
 //
 
 #import "JHPieChart.h"
+#import "JHChartRenderingInternal.h"
 #import "JHChartAccessibilityInternal.h"
 #import "JHPieItemsView.h"
 #import "JHPieForeBGView.h"
@@ -149,6 +150,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 
 /// 清空已显示的快照，下一次布局不会恢复旧扇区。
 - (void)clear {
+    [super clear];
     [self removePieViews];
     _displayValues = nil;
     _displayTitles = nil;
@@ -178,7 +180,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 
 /// 按数值的累计占比建立扇区，直径同时受可用宽高限制。
 - (void)showAnimation {
-    NSTimeInterval duration = self.animationDuration;
+    NSTimeInterval duration = [self effectiveAnimationDuration];
     NSArray *values = _valueArr ? [[NSArray alloc] initWithArray:_valueArr copyItems:YES] : @[];
     NSArray *titles = _descArr ? [[NSArray alloc] initWithArray:_descArr copyItems:YES] : @[];
     NSArray *colors = [_colorArr copy] ?: @[];

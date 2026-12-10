@@ -1,4 +1,5 @@
 #import "JHFinancialChart.h"
+#import "JHChartRenderingInternal.h"
 #import "JHChartAccessibilityInternal.h"
 #import "JHFinancialIndicatorsInternal.h"
 
@@ -1038,6 +1039,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
     _showingSamples = YES;
     [self setVisibleRange:_requestedRange];
+    [self presentChartContent:_visibleRange.length > 0];
 }
 
 /// 切换周期后重置选中、历史请求以及当前手势起点。
@@ -1250,6 +1252,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 
 /// 清空画面与选中，保留输入和请求的窗口。
 - (void)clear {
+    [super clear];
     _showingSamples = NO;
     _historyRequest = nil;
     _panning = NO;

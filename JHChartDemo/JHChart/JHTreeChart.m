@@ -1,4 +1,5 @@
 #import "JHTreeChart.h"
+#import "JHChartRenderingInternal.h"
 
 @interface JHTreeChart () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *treeTable;
@@ -50,6 +51,7 @@
         [self buildTreeRows:YES];
     }
     [self buildTreeRows:NO];
+    [self presentChartContent:_visibleNodes.count > 0];
 }
 
 /// 使用显式栈支持深树，折叠分支不进入可见列表。
@@ -91,6 +93,7 @@
 
 /// 清空显示与展开状态，允许再次提交当前数据。
 - (void)clear {
+    [super clear];
     _submittedRoot = nil;
     [_expandedNodes removeAllObjects];
     [_knownNodes removeAllObjects];

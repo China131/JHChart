@@ -7,6 +7,7 @@
 //
 
 #import "JHRadarChart.h"
+#import "JHChartRenderingInternal.h"
 
 /// 无读数的维度不参与数据多边形或点击提示。
 static double JHRadarValue(id value) {
@@ -159,7 +160,7 @@ static double JHRadarValue(id value) {
 /// 尺寸变化时重建当前图形和标签，避免继续点击旧位置。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (_axisDirections.length && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self showAnimation];
+    if (_axisDirections.length && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderRadar];
 }
 
 /// 将会改变网格或标签的配置和纯数据刷新区分开。
@@ -322,12 +323,19 @@ static double JHRadarValue(id value) {
 
 /// 移除图表持有的所有视图和图层。
 - (void)clear {
+    [super clear];
     [self clearRadarSeries];
     [self clearRadarGrid];
 }
 
 /// 根据配置决定是否重建网格，数据更新始终刷新曲面和点击快照。
 - (void)showAnimation {
+    [self renderRadar];
+    [self presentChartContent:_axisDirections.length > 0 && _valueDataArray.count > 0];
+}
+
+/// 尺寸调整更新投影时不重放入场动画。
+- (void)renderRadar {
     if (!_valueDescArray.count || !isfinite(self.perfectNumber) || self.perfectNumber <= 0) {
         [self clear];
         return;

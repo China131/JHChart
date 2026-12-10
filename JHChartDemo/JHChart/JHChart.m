@@ -7,6 +7,7 @@
 //
 
 #import "JHChartAccessibilityInternal.h"
+#import "JHChartRenderingInternal.h"
 
 typedef struct {
     NSUInteger indexPlusOne;
@@ -18,8 +19,31 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
     return MAX(CGRectGetMinX(bounds), MIN(center - width / 2, CGRectGetMaxX(bounds) - width));
 }
 
+static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
+
+@implementation JHChartDataSelection
+
+/// 保存业务索引及原始读数，外部回调可长期持有结果。
+- (instancetype)initWithIndex:(NSUInteger)index secondaryIndex:(NSUInteger)secondaryIndex
+                         title:(NSString *)title readings:(NSDictionary<NSString *,NSNumber *> *)readings {
+    if ((self = [super init])) {
+        _index = index;
+        _secondaryIndex = secondaryIndex;
+        _title = [title copy];
+        _readings = [readings copy];
+    }
+    return self;
+}
+@end
+
 @interface JHChart() <AXChart>
 @property (nonatomic, strong) AXChartDescriptor *generatedChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0));
+@property (nonatomic, strong) UITapGestureRecognizer *inspectionTap;
+@property (nonatomic, strong) UILongPressGestureRecognizer *inspectionPress;
+@property (nonatomic, strong) JHChartDataSelection *selectedData;
+@property (nonatomic, strong) UILabel *inspectionLabel;
+@property (nonatomic) CGRect inspectionBounds;
+@property (nonatomic) BOOL presentationPending;
 
 
 
@@ -117,17 +141,160 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
     }
 }
 
--(void)showAnimation{
-    
+/// 子类提交自己的绘制内容。
+- (void)showAnimation {}
+
+/// 取消框架自有的动画和读数，保留调用方的图层与动画。
+- (void)clear {
+    _presentationPending = NO;
+    [self cancelChartAppearanceOnLayer:self.layer];
+    [self clearDataSelection];
 }
 
-
--(void)clear{
-    
+/// 统一尊重 UIKit 的「减弱动态效果」和禁用动画事务。
+- (NSTimeInterval)effectiveAnimationDuration {
+    return isfinite(_animationDuration) && _animationDuration > 0 && !UIAccessibilityIsReduceMotionEnabled() &&
+        UIView.areAnimationsEnabled ? _animationDuration : 0;
 }
 
+/// 绘制内容已提交，清空旧命中结果后开始入场。
+- (void)presentChartContent:(BOOL)hasContent {
+    [self clearDataSelection];
+    _presentationPending = hasContent && CGRectIsEmpty(self.bounds) && [self effectiveAnimationDuration] > 0;
+    if (hasContent && !_presentationPending) [self animateChartLayer:self.layer];
+    else [self cancelChartAppearanceOnLayer:self.layer];
+}
 
+/// Auto Layout 在提交数据后才给出尺寸时，保留一次入场动画。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_selectedData && !CGRectEqualToRect(_inspectionBounds, self.bounds)) [self clearDataSelection];
+    if (_presentationPending && !CGRectIsEmpty(self.bounds)) {
+        _presentationPending = NO;
+        [self animateChartLayer:self.layer];
+    }
+}
 
+/// 只改变表现层的透明度，模型状态和命中坐标保持不变。
+- (void)animateChartLayer:(CALayer *)layer {
+    NSTimeInterval duration = [self effectiveAnimationDuration];
+    [self cancelChartAppearanceOnLayer:layer];
+    if (duration <= 0) return;
+    CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    animation.fromValue = @(0.2 * layer.opacity);
+    animation.toValue = @(layer.opacity);
+    animation.duration = duration;
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [layer addAnimation:animation forKey:JHChartAppearanceAnimation];
+}
+
+/// 只取消指定图层的框架淡入动画。
+- (void)cancelChartAppearanceOnLayer:(CALayer *)layer {
+    [layer removeAnimationForKey:JHChartAppearanceAnimation];
+}
+
+/// 识别器只在调用方启用通用读数时安装。
+- (void)setDataInspectionEnabled:(BOOL)enabled {
+    if (enabled == _dataInspectionEnabled) return;
+    _dataInspectionEnabled = enabled;
+    if (enabled) {
+        _inspectionTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(inspectChartData:)];
+        _inspectionPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(inspectChartData:)];
+        _inspectionTap.cancelsTouchesInView = NO;
+        _inspectionPress.cancelsTouchesInView = NO;
+        [_inspectionTap requireGestureRecognizerToFail:_inspectionPress];
+        [self addGestureRecognizer:_inspectionTap];
+        [self addGestureRecognizer:_inspectionPress];
+    } else {
+        [self removeGestureRecognizer:_inspectionTap];
+        [self removeGestureRecognizer:_inspectionPress];
+        _inspectionTap = nil;
+        _inspectionPress = nil;
+        [self clearDataSelection];
+    }
+}
+
+/// 长按开始或移动时读取数据，普通点击在手势结束后读取。
+- (void)inspectChartData:(UIGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateCancelled) {
+        [self clearDataSelection];
+    } else if (gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged ||
+               ([gesture isKindOfClass:UITapGestureRecognizer.class] && gesture.state == UIGestureRecognizerStateEnded)) {
+        [self selectDataAtPoint:[gesture locationInView:self]];
+    }
+}
+
+/// 无通用读数的子类可继续提供自己的选择协议。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point { return nil; }
+
+/// 命中查询和手势共享同一个高亮读数入口。
+- (BOOL)selectDataAtPoint:(CGPoint)point {
+    JHChartDataSelection *selection = [self dataSelectionAtPoint:point];
+    if (!selection) {
+        [self clearDataSelection];
+        return NO;
+    }
+    BOOL changed = !_selectedData || _selectedData.index != selection.index ||
+        _selectedData.secondaryIndex != selection.secondaryIndex || ![_selectedData.readings isEqualToDictionary:selection.readings];
+    _selectedData = selection;
+    [self displayDataSelection:selection nearPoint:point];
+    if (changed && _dataSelectionHandler) _dataSelectionHandler(self, selection);
+    return YES;
+}
+
+/// 将祖先视图的裁剪范围映射到图表坐标，包含滚动和缩放后的可见区域。
+- (CGRect)visibleReadoutBounds {
+    CGRect bounds = self.bounds;
+    for (UIView *view = self.superview; view && !CGRectIsEmpty(bounds); view = view.superview) {
+        if (view.clipsToBounds) bounds = CGRectIntersection(bounds, [self convertRect:view.bounds fromView:view]);
+    }
+    return bounds;
+}
+
+/// 优先在触点上方展示读数，并把整个读数限制在可见区域内。
+- (void)displayDataSelection:(JHChartDataSelection *)selection nearPoint:(CGPoint)point {
+    if (!_inspectionLabel) {
+        _inspectionLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _inspectionLabel.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.94];
+        _inspectionLabel.textColor = UIColor.whiteColor;
+        _inspectionLabel.font = [UIFont systemFontOfSize:12];
+        _inspectionLabel.textAlignment = NSTextAlignmentCenter;
+        _inspectionLabel.numberOfLines = 0;
+        _inspectionLabel.userInteractionEnabled = NO;
+        _inspectionLabel.accessibilityIdentifier = @"chart-data-readout";
+        _inspectionLabel.layer.cornerRadius = 5;
+        _inspectionLabel.clipsToBounds = YES;
+        [self addSubview:_inspectionLabel];
+    }
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    if (selection.title.length) [lines addObject:selection.title];
+    for (NSString *key in [selection.readings.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *value = [NSString localizedStringWithFormat:@"%.8g", selection.readings[key].doubleValue];
+        [lines addObject:[NSString stringWithFormat:@"%@  %@", NSLocalizedString(key, nil), value]];
+    }
+    _inspectionLabel.text = [lines componentsJoinedByString:@"\n"];
+    CGRect visibleBounds = [self visibleReadoutBounds];
+    if (CGRectIsEmpty(visibleBounds) || visibleBounds.size.width <= 8 || visibleBounds.size.height <= 8) {
+        _inspectionLabel.hidden = YES;
+        return;
+    }
+    CGRect area = CGRectInset(visibleBounds, 4, 4);
+    CGSize fitted = [_inspectionLabel sizeThatFits:area.size];
+    CGSize size = CGSizeMake(MIN(area.size.width, fitted.width + 16), MIN(area.size.height, fitted.height + 8));
+    CGFloat x = MAX(CGRectGetMinX(area), MIN(CGRectGetMaxX(area) - size.width, point.x - size.width / 2));
+    CGFloat y = point.y - size.height - 14;
+    if (y < CGRectGetMinY(area)) y = point.y + 14;
+    y = MAX(CGRectGetMinY(area), MIN(CGRectGetMaxY(area) - size.height, y));
+    _inspectionBounds = self.bounds;
+    _inspectionLabel.frame = (CGRect){CGPointMake(x, y), size};
+    _inspectionLabel.hidden = NO;
+}
+
+/// 清除读数，不影响原始数据。
+- (void)clearDataSelection {
+    _selectedData = nil;
+    _inspectionLabel.hidden = YES;
+}
 
 /// 通用辅助线的默认线宽，折线图可在绘制坐标轴时提供单独设置。
 - (CGFloat)chartStrokeWidth {

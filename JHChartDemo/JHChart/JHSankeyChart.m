@@ -1,4 +1,5 @@
 #import "JHSankeyChart.h"
+#import "JHChartRenderingInternal.h"
 
 @implementation JHSankeyLink
 
@@ -132,6 +133,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
 
 /// 清理布局与错误状态，保留下一次可提交的原始输入。
 - (void)clear {
+    [super clear];
     _layoutError = JHSankeyLayoutErrorNone;
     _renderedTitles = nil;
     _renderedLinks = nil;
@@ -147,6 +149,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
 - (void)showAnimation {
     if (_columns && _nodeTitles.count == _renderedTitles.count && [_renderedLinks isEqualToArray:_links]) {
         [self updateRenderedAppearance];
+        [self presentChartContent:_renderedLinks.count > 0];
         return;
     }
     [self clear];
@@ -180,6 +183,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     _placements = placements;
     _columns = columns;
     [self updateRenderedAppearance];
+    [self presentChartContent:_renderedLinks.count > 0];
 }
 
 /// 标签或颜色变化时继续使用已经排版的连带路径。

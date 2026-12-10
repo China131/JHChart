@@ -7,6 +7,7 @@
 //
 
 #import "JHTableChart.h"
+#import "JHChartRenderingInternal.h"
 
 static void *JHTableViewportObservation = &JHTableViewportObservation;
 static const NSUInteger JHTableMeasurementWidthLimit = 8;
@@ -795,6 +796,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [self updateCellTap];
     [self updateViewport];
     [self setNeedsDisplay];
+    [self presentChartContent:_dataArr.count > 0 || _colTitleArr.count > 0 || _tableTitleString.length > 0];
 }
 
 /// 配置和数据均稳定时复用整表高度，原地可变的数据仍按当前内容测量。
@@ -873,6 +875,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 
 /// 清空普通画布、视口画布和选择状态，保留配置供下次展示。
 - (void)clear {
+    [super clear];
     _renderingCleared = YES;
     [self updateCellTap];
     [self removeTableContentViews];

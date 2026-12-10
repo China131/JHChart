@@ -1,4 +1,5 @@
 #import "JHNetworkChart.h"
+#import "JHChartRenderingInternal.h"
 
 @implementation JHNetworkLink
 
@@ -35,7 +36,9 @@
     _showsLabels = YES;
     self.contentMode = UIViewContentModeRedraw;
     self.clipsToBounds = YES;
-    [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panNetwork:)]];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panNetwork:)];
+    pan.maximumNumberOfTouches = 1;
+    [self addGestureRecognizer:pan];
     [self addGestureRecognizer:[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinchNetwork:)]];
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapNetwork:)]];
 }
@@ -123,6 +126,7 @@
     _overviewImage = nil;
     _selectedNode = NSNotFound;
     [self setNeedsDisplay];
+    [self presentChartContent:_displayTitles.count > 0];
 }
 
 /// 切换边方向时更新概览里的箭头。
@@ -148,6 +152,7 @@
 
 /// 清除图形快照并复位视口。
 - (void)clear {
+    [super clear];
     _displayTitles = nil;
     _displayLinks = nil;
     _positions = nil;

@@ -6891,4 +6891,378 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([chart valueForKey:@"rangeLayer"]);
     XCTAssertNil(highlight.superlayer);
 }
+
+/// 共享读数接口支持点击和长按两种识别器，回调只报告新的已提交元素。
+- (void)testSharedInspectionRespectsSnapshotsAndLifecycle {
+    JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
+    chart.animationDuration = 0;
+    JHBulletItem *first = [[JHBulletItem alloc] initWithTitle:@"A" value:7 target:10 rangeLimits:@[@5, @10]];
+    chart.items = @[first];
+    chart.dataInspectionEnabled = YES;
+    XCTAssertEqual(chart.gestureRecognizers.count, 2u);
+    XCTAssertTrue([chart.gestureRecognizers.firstObject isKindOfClass:UITapGestureRecognizer.class]);
+    XCTAssertTrue([chart.gestureRecognizers.lastObject isKindOfClass:UILongPressGestureRecognizer.class]);
+    [chart showAnimation];
+    chart.items = @[];
+    __block NSUInteger callbacks = 0;
+    chart.dataSelectionHandler = ^(JHChart *sender, JHChartDataSelection *selection) {
+        XCTAssertEqualObjects(selection.readings[@"Target"], @10);
+        XCTAssertEqualObjects(selection.readings[@"Value"], @7);
+        callbacks++;
+    };
+    XCTAssertTrue([chart selectDataAtPoint:CGPointMake(90, 80)]);
+    XCTAssertTrue([chart selectDataAtPoint:CGPointMake(100, 90)]);
+    XCTAssertEqual(callbacks, 1u);
+    XCTAssertFalse([chart selectDataAtPoint:CGPointMake(-1, -1)]);
+    XCTAssertNil(chart.selectedData);
+    XCTAssertTrue([chart selectDataAtPoint:CGPointMake(90, 80)]);
+    [chart clear];
+    XCTAssertNil(chart.selectedData);
+    XCTAssertNil([chart dataSelectionAtPoint:CGPointMake(90, 80)]);
+    chart.dataInspectionEnabled = NO;
+    XCTAssertEqual(chart.gestureRecognizers.count, 0u);
+}
+
+/// 不规则分箱、区间缺测与按行列读数复用各自的几何。
+- (void)testStatisticalChartsInspectSubmittedBinsAndCells {
+    CGRect frame = CGRectMake(0, 0, 320, 240);
+    JHHistogramChart *histogram = [[JHHistogramChart alloc] initWithFrame:frame];
+    histogram.contentInsets = UIEdgeInsetsZero;
+    histogram.binEdges = @[@0, @1, @4];
+    histogram.samples = @[@0, @0.5, @1, @4];
+    [histogram showAnimation];
+    XCTAssertEqual([histogram dataSelectionAtPoint:CGPointMake(79, 80)].index, 0u);
+    JHChartDataSelection *selection = [histogram dataSelectionAtPoint:CGPointMake(80, 80)];
+    XCTAssertEqual(selection.index, 1u);
+    XCTAssertEqualObjects(selection.readings[@"Count"], @2);
+
+    JHHeatmapChart *heatmap = [[JHHeatmapChart alloc] initWithFrame:frame];
+    heatmap.contentInsets = UIEdgeInsetsZero;
+    heatmap.showsColorScale = NO;
+    heatmap.values = @[@[@2, NSNull.null], @[@9, @3]];
+    [heatmap showAnimation];
+    selection = [heatmap dataSelectionAtPoint:CGPointMake(240, 40)];
+    XCTAssertEqual(selection.index, 0u);
+    XCTAssertEqual(selection.secondaryIndex, 1u);
+    XCTAssertEqual(selection.readings.count, 0u);
+    XCTAssertNil([heatmap dataSelectionAtPoint:CGPointMake(159.5, 40)]);
+    XCTAssertEqualObjects([heatmap dataSelectionAtPoint:CGPointMake(80, 160)].readings[@"Value"], @9);
+
+    JHIntervalChart *interval = [[JHIntervalChart alloc] initWithFrame:frame];
+    interval.contentInsets = UIEdgeInsetsZero;
+    interval.style = JHIntervalChartStyleBoxPlot;
+    interval.samples = @[[JHIntervalSample boxWithValues:@[@1, @2, @3]], NSNull.null];
+    [interval showAnimation];
+    XCTAssertEqualObjects([interval dataSelectionAtPoint:CGPointMake(50, 80)].readings[@"Median"], @2);
+    XCTAssertNil([interval dataSelectionAtPoint:CGPointMake(280, 80)]);
+}
+
+/// 波形与散点读回真实点位，密集或缺测数据不会改变原始索引。
+- (void)testPointReadoutsUseActualWaveAndScatterGeometry {
+    CGRect frame = CGRectMake(0, 0, 320, 240);
+    JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:frame];
+    wave.contentInsets = UIEdgeInsetsZero;
+    wave.xLineDataArr = @[];
+    wave.valueDataArr = @[@1, NSNull.null, @8];
+    [wave showAnimation];
+    XCTAssertNil([wave dataSelectionAtPoint:CGPointMake(160, 30)]);
+    XCTAssertEqualObjects([wave dataSelectionAtPoint:CGPointMake(315, 30)].readings[@"Value"], @8);
+
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:frame];
+    scatter.contentInsets = UIEdgeInsetsZero;
+    scatter.xLineDataArray = @[@0, @10];
+    scatter.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(5, 5)]];
+    [scatter showAnimation];
+    scatter.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(8, 1)]];
+    JHChartDataSelection *point = [scatter dataSelectionAtPoint:CGPointMake(155, 10)];
+    XCTAssertNotNil(point);
+    XCTAssertEqualObjects(point.readings[@"X"], @5);
+    XCTAssertEqualObjects(point.readings[@"Y"], @5);
+}
+
+/// 漏斗、瀑布、分布和仪表读数来自与当前图形一致的模型。
+- (void)testSpecializedChartsExposeCurrentReadings {
+    CGRect frame = CGRectMake(0, 0, 320, 240);
+    JHFunnelChart *funnel = [[JHFunnelChart alloc] initWithFrame:frame];
+    funnel.values = @[@100, @25];
+    [funnel showAnimation];
+    XCTAssertEqualObjects([funnel dataSelectionAtPoint:CGPointMake(80, 175)].readings[@"Conversion %"], @25);
+
+    JHWaterfallChart *waterfall = [[JHWaterfallChart alloc] initWithFrame:frame];
+    waterfall.values = @[@10, @(-3)];
+    [waterfall showAnimation];
+    JHChartDataSelection *step = [waterfall dataSelectionAtPoint:CGPointMake(240, 110)];
+    XCTAssertEqualObjects(step.readings[@"Change"], @(-3));
+    XCTAssertEqualObjects(step.readings[@"Total"], @7);
+
+    JHViolinChart *violin = [[JHViolinChart alloc] initWithFrame:frame];
+    violin.sampleGroups = @[@[@1, @3, @5]];
+    violin.groupTitles = @[@"A"];
+    [violin showAnimation];
+    XCTAssertEqualObjects([violin dataSelectionAtPoint:CGPointMake(170, 100)].readings[@"Median"], @3);
+
+    JHVolumeProfileChart *profile = [[JHVolumeProfileChart alloc] initWithFrame:frame];
+    profile.minimumPrice = @0;
+    profile.maximumPrice = @4;
+    profile.binCount = 2;
+    profile.samples = @[[[JHPriceVolumeSample alloc] initWithPrice:3 volume:7]];
+    [profile showAnimation];
+    XCTAssertEqualObjects([profile dataSelectionAtPoint:CGPointMake(120, 50)].readings[@"Volume"], @7);
+
+    JHGaugeChart *gauge = [[JHGaugeChart alloc] initWithFrame:frame];
+    gauge.value = 125;
+    gauge.maximumValue = 100;
+    [gauge showAnimation];
+    XCTAssertEqualObjects([gauge dataSelectionAtPoint:CGPointMake(164, 83)].readings[@"Value"], @100);
+    XCTAssertTrue([gauge selectDataAtPoint:CGPointMake(164, 83)]);
+    gauge.value = NAN;
+    [gauge showAnimation];
+    XCTAssertNil(gauge.selectedData);
+    XCTAssertNil([gauge dataSelectionAtPoint:CGPointMake(164, 83)]);
+}
+
+/// 环形读数排除圆心与角度间隙，并返回未经比例换算的原始值。
+- (void)testRingInspectionSkipsHoleAndSegmentSpacing {
+    JHRingChart *chart = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 280)];
+    chart.animationDuration = 0;
+    chart.valueDataArr = @[@2, @2];
+    chart.segmentSpacingDegrees = 20;
+    [chart showAnimation];
+    CGPoint center = chart.chartOrigin;
+    CGFloat radius = [[chart valueForKey:@"radius"] doubleValue];
+    XCTAssertNil([chart dataSelectionAtPoint:center]);
+    JHChartDataSelection *slice = [chart dataSelectionAtPoint:CGPointMake(center.x + radius, center.y)];
+    XCTAssertEqualObjects(slice.readings[@"Share %"], @50);
+    XCTAssertEqualObjects(slice.readings[@"Value"], @2);
+    XCTAssertNil([chart dataSelectionAtPoint:CGPointMake(center.x + sin(175 * M_PI / 180) * radius,
+                                                        center.y - cos(175 * M_PI / 180) * radius)]);
+}
+
+/// 以前静态显示的图表共用相同入场生命周期。只移除框架自己的动画。
+- (void)testChartPresentationHonorsDurationClearAndDeferredLayout {
+    JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:CGRectZero];
+    chart.items = @[[[JHBulletItem alloc] initWithTitle:@"A" value:7 target:10 rangeLimits:@[]]];
+    chart.animationDuration = 0.7;
+    [chart showAnimation];
+    XCTAssertNil([chart.layer animationForKey:@"JHChart.appearance"]);
+    chart.frame = CGRectMake(0, 0, 280, 180);
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    if (!UIAccessibilityIsReduceMotionEnabled() && UIView.areAnimationsEnabled) {
+        CAAnimation *appearance = [chart.layer animationForKey:@"JHChart.appearance"];
+        XCTAssertNotNil(appearance);
+        XCTAssertEqualWithAccuracy(appearance.duration, 0.7, 0.001);
+    }
+    CABasicAnimation *caller = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+    caller.duration = 10;
+    [chart.layer addAnimation:caller forKey:@"Caller"];
+    chart.animationDuration = 0;
+    [chart showAnimation];
+    XCTAssertNil([chart.layer animationForKey:@"JHChart.appearance"]);
+    [chart clear];
+    XCTAssertNotNil([chart.layer animationForKey:@"Caller"]);
+}
+
+/// 滚动和缩放后，可用 UIKit 坐标转换读取同一个原始单元格。
+- (void)testZoomableViewportKeepsChartHitCoordinates {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
+    chart.animationDuration = 0;
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.showsColorScale = NO;
+    chart.values = @[@[@1, @2], @[@3, @4]];
+    JHChartViewportView *viewport = [[JHChartViewportView alloc] initWithChart:chart];
+    [viewport setNeedsLayout];
+    [viewport layoutIfNeeded];
+    [chart showAnimation];
+    CGPoint anchor = CGPointMake(90, 65);
+    CGPoint coordinate = [viewport convertPoint:anchor toView:chart];
+    XCTAssertTrue([viewport setZoomScale:2 anchoredAtPoint:anchor animated:NO]);
+    XCTAssertEqualWithAccuracy(viewport.zoomScale, 2, 0.001);
+    CGPoint afterZoom = [viewport convertPoint:anchor toView:chart];
+    XCTAssertEqualWithAccuracy(afterZoom.x, coordinate.x, 1);
+    XCTAssertEqualWithAccuracy(afterZoom.y, coordinate.y, 1);
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:afterZoom].readings[@"Value"], @1);
+    viewport.contentOffset = CGPointMake(10000, 10000);
+    XCTAssertEqualWithAccuracy(viewport.contentOffset.x, 240, 1);
+    XCTAssertEqualWithAccuracy(viewport.contentOffset.y, 160, 1);
+    XCTAssertFalse([viewport setZoomScale:INFINITY anchoredAtPoint:anchor animated:NO]);
+    [viewport resetViewportAnimated:NO];
+    XCTAssertEqualWithAccuracy(viewport.zoomScale, 1, 0.001);
+    XCTAssertTrue(CGPointEqualToPoint(viewport.contentOffset, CGPointZero));
+}
+
+/// 首次布局和调整画布尺寸前定位时，滚动范围应使用新的画布。
+- (void)testViewportAppliesOffsetBeforePendingLayout {
+    JHChart *chart = [[JHChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
+    JHChartViewportView *viewport = [[JHChartViewportView alloc] initWithChart:chart];
+    viewport.chartSize = CGSizeMake(500, 320);
+    viewport.contentOffset = CGPointMake(180, 130);
+    [viewport layoutIfNeeded];
+    XCTAssertEqualWithAccuracy(viewport.contentOffset.x, 180, 0.001);
+    XCTAssertEqualWithAccuracy(viewport.contentOffset.y, 130, 0.001);
+
+    viewport.chartSize = CGSizeMake(800, 580);
+    viewport.contentOffset = CGPointMake(470, 390);
+    [viewport layoutIfNeeded];
+    XCTAssertEqualWithAccuracy(viewport.contentOffset.x, 470, 0.001);
+    XCTAssertEqualWithAccuracy(viewport.contentOffset.y, 390, 0.001);
+
+    viewport.chartSize = CGSizeMake(1000, 800);
+    [viewport resetViewportAnimated:NO];
+    [viewport layoutIfNeeded];
+    XCTAssertTrue(CGPointEqualToPoint(viewport.contentOffset, CGPointZero));
+}
+
+/// 在已缩放和平移的画布上点击视口边缘，读数仍应完整可见。
+- (void)testInspectionReadoutStaysInsideZoomedViewport {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
+    chart.animationDuration = 0;
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.showsColorScale = NO;
+    chart.values = @[@[@1, @2], @[@3, @4]];
+    JHChartViewportView *viewport = [[JHChartViewportView alloc] initWithChart:chart];
+    XCTAssertTrue([viewport setZoomScale:2 anchoredAtPoint:CGPointMake(120, 80) animated:NO]);
+    [chart showAnimation];
+    CGPoint touch = [viewport convertPoint:CGPointMake(5, 10) toView:chart];
+    XCTAssertTrue([chart selectDataAtPoint:touch]);
+
+    UILabel *readout = [chart valueForKey:@"inspectionLabel"];
+    XCTAssertNotNil(readout);
+    XCTAssertFalse(readout.hidden);
+    CGRect frame = [readout convertRect:readout.bounds toView:viewport];
+    XCTAssertFalse(CGRectIsEmpty(frame));
+    XCTAssertTrue(CGRectContainsRect(viewport.bounds, frame), @"%@", NSStringFromCGRect(frame));
+}
+
+/// 圆环命中在提交和重新布局时更新，其余时间沿用屏幕上的几何。
+- (void)testRingInspectionUsesLastRenderedGeometry {
+    JHRingChart *chart = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 280)];
+    chart.animationDuration = 0;
+    chart.ringWidth = 20;
+    chart.valueDataArr = @[@2, @2];
+    [chart showAnimation];
+    CGFloat radius = [[chart valueForKey:@"radius"] doubleValue];
+    CGPoint original = CGPointMake(chart.chartOrigin.x + radius + 8, chart.chartOrigin.y);
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:original].readings[@"Value"], @2);
+
+    chart.ringWidth = 2;
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:original].readings[@"Value"], @2);
+    chart.chartOrigin = CGPointMake(110, 100);
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:original].readings[@"Value"], @2);
+
+    [chart showAnimation];
+    XCTAssertNil([chart dataSelectionAtPoint:original]);
+    CGPoint updated = CGPointMake(chart.chartOrigin.x + radius, chart.chartOrigin.y);
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:updated].readings[@"Value"], @2);
+    updated.x += 8;
+    XCTAssertNil([chart dataSelectionAtPoint:updated]);
+
+    chart.ringWidth = 20;
+    chart.frame = CGRectMake(0, 0, 340, 280);
+    [chart layoutIfNeeded];
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:updated].readings[@"Value"], @2);
+}
+
+/// 正值模式把负数画在零线上，但读数仍应返回原始的负数。
+- (void)testPositiveWaveInspectionReturnsUnclampedSample {
+    JHWaveChart *chart = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
+    chart.animationDuration = 0;
+    chart.xLineDataArr = @[@"A", @"B", @"C"];
+    chart.valueDataArr = @[@4, @(-5), @2];
+    [chart showAnimation];
+    JHChartDataSelection *selection = [chart dataSelectionAtPoint:CGPointMake(120, 139)];
+    XCTAssertEqualObjects(selection.title, @"B");
+    XCTAssertEqualObjects(selection.readings[@"Value"], @(-5));
+}
+
+/// 关闭动画并提交新表盘时，旧指针的淡入动画应立即结束。
+- (void)testGaugeImmediateSubmissionCancelsPreviousReadoutAnimation {
+    XCTSkipIf(UIAccessibilityIsReduceMotionEnabled() || !UIView.areAnimationsEnabled, @"Animations are disabled");
+    JHGaugeChart *chart = [[JHGaugeChart alloc] initWithFrame:CGRectMake(0, 0, 340, 260)];
+    chart.animationDuration = 10;
+    chart.value = 20;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    chart.value = 30;
+    [chart showAnimation];
+    UIView *readout = [chart valueForKey:@"readoutView"];
+    XCTAssertNotNil([readout.layer animationForKey:@"JHChart.appearance"]);
+
+    chart.animationDuration = 0;
+    chart.maximumValue = 120;
+    [chart showAnimation];
+    XCTAssertNil([readout.layer animationForKey:@"JHChart.appearance"]);
+}
+
+/// 每个原来静态呈现的图表都能安装、取消自己的入场动画。
+- (void)testFormerlyStaticChartTypesShareEntranceAnimation {
+    CGRect frame = CGRectMake(0, 0, 320, 220);
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:1700000000];
+    JHHierarchyNode *leaf = [[JHHierarchyNode alloc] initWithTitle:@"Leaf" weight:1];
+    JHHierarchyNode *node = [[JHHierarchyNode alloc] initWithTitle:@"Root" children:@[leaf]];
+    JHBulletChart *bullet = [[JHBulletChart alloc] initWithFrame:frame];
+    bullet.items = @[[[JHBulletItem alloc] initWithTitle:@"A" value:1 target:2 rangeLimits:@[@2]]];
+    JHDumbbellChart *dumbbell = [[JHDumbbellChart alloc] initWithFrame:frame];
+    dumbbell.items = @[[[JHDumbbellItem alloc] initWithTitle:@"A" firstValue:1 secondValue:3]];
+    JHFinancialChart *financial = [[JHFinancialChart alloc] initWithFrame:frame];
+    financial.samples = @[[[JHFinancialSample alloc] initWithDate:date open:2 high:4 low:1 close:3 volume:4]];
+    JHFunnelChart *funnel = [[JHFunnelChart alloc] initWithFrame:frame];
+    funnel.values = @[@3, @1];
+    JHGanttChart *gantt = [[JHGanttChart alloc] initWithFrame:frame];
+    gantt.tasks = @[[[JHGanttTask alloc] initWithTitle:@"A" startDate:date endDate:[date dateByAddingTimeInterval:60] progress:0.5]];
+    JHGaugeChart *gauge = [[JHGaugeChart alloc] initWithFrame:frame];
+    gauge.value = 25;
+    JHHeatmapChart *heatmap = [[JHHeatmapChart alloc] initWithFrame:frame];
+    heatmap.values = @[@[@2, @1]];
+    JHHierarchyChart *hierarchy = [[JHHierarchyChart alloc] initWithFrame:frame];
+    hierarchy.root = node;
+    JHMapChart *map = [[JHMapChart alloc] initWithFrame:frame];
+    NSDictionary *region = MapTestFeature(@"A", @"Polygon", @[MapTestRing(0, 0, 10, 10)]);
+    map.regions = [JHMapRegion regionsFromGeoJSONData:MapTestData(@[region]) identifierProperty:nil error:NULL];
+    JHNetworkChart *network = [[JHNetworkChart alloc] initWithFrame:frame];
+    network.nodeTitles = @[@"A", @"B"];
+    network.links = @[[[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:1]];
+    JHParetoChart *pareto = [[JHParetoChart alloc] initWithFrame:frame];
+    pareto.categoryTitles = @[@"A"];
+    pareto.categoryValues = @[@2];
+    JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:frame];
+    radar.valueDescArray = @[@"A", @"B", @"C"];
+    radar.valueDataArray = @[@[@2, @3, @4]];
+    radar.perfectNumber = 5;
+    JHSankeyChart *sankey = [[JHSankeyChart alloc] initWithFrame:frame];
+    sankey.nodeTitles = @[@"A", @"B"];
+    sankey.links = @[[[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:1 value:2]];
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:frame];
+    scatter.xLineDataArray = @[@0, @10];
+    scatter.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(4, 2)]];
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:frame];
+    table.dataArr = @[@[@"A"]];
+    JHTreeChart *tree = [[JHTreeChart alloc] initWithFrame:frame];
+    tree.root = node;
+    JHViolinChart *violin = [[JHViolinChart alloc] initWithFrame:frame];
+    violin.sampleGroups = @[@[@1, @2, @3]];
+    JHVolumeProfileChart *profile = [[JHVolumeProfileChart alloc] initWithFrame:frame];
+    profile.samples = @[[[JHPriceVolumeSample alloc] initWithPrice:1 volume:2]];
+    JHWaterfallChart *waterfall = [[JHWaterfallChart alloc] initWithFrame:frame];
+    waterfall.values = @[@3, @(-1)];
+
+    NSArray<JHChart *> *charts = @[bullet, dumbbell, financial, funnel, gantt, gauge, heatmap, hierarchy,
+                                    map, network, pareto, radar, sankey, scatter, table, tree, violin, profile, waterfall];
+    BOOL expectsAnimation = !UIAccessibilityIsReduceMotionEnabled() && UIView.areAnimationsEnabled;
+    for (JHChart *chart in charts) {
+        chart.animationDuration = 0.35;
+        [chart showAnimation];
+        CAAnimation *animation = [chart.layer animationForKey:@"JHChart.appearance"];
+        if (expectsAnimation) {
+            XCTAssertNotNil(animation, @"%@", NSStringFromClass(chart.class));
+            XCTAssertEqualWithAccuracy(animation.duration, 0.35, 0.001);
+        }
+        chart.animationDuration = 0;
+        [chart showAnimation];
+        XCTAssertNil([chart.layer animationForKey:@"JHChart.appearance"], @"%@", NSStringFromClass(chart.class));
+        [chart clear];
+        XCTAssertNil([chart.layer animationForKey:@"JHChart.appearance"], @"%@", NSStringFromClass(chart.class));
+    }
+}
+
 @end

@@ -135,4 +135,23 @@
     XCTAssertFalse(self.app.cells[@"移动端"].firstMatch.exists);
 }
 
+
+/// 点击、捏合和长按使用真实的 UIKit 命中与视口。
+- (void)testHeatmapReadsDataThroughPinchAndLongPress {
+    [self openDemo:@"热力图"];
+    XCUIElement *viewport = [self.app descendantsMatchingType:XCUIElementTypeAny][@"chart-viewport"].firstMatch;
+    XCTAssertTrue([viewport waitForExistenceWithTimeout:5]);
+    XCUICoordinate *first = [viewport coordinateWithNormalizedOffset:CGVectorMake(0.20, 0.22)];
+    [first tap];
+    XCUIElement *readout = self.app.staticTexts[@"chart-data-readout"];
+    XCTAssertTrue([readout waitForExistenceWithTimeout:5]);
+    NSString *firstReading = readout.label;
+    XCTAssertTrue([firstReading containsString:@"周"]);
+    [viewport pinchWithScale:1.6 velocity:1.2];
+    XCUICoordinate *other = [viewport coordinateWithNormalizedOffset:CGVectorMake(0.60, 0.66)];
+    [other pressForDuration:0.6];
+    XCTAssertTrue([readout waitForExistenceWithTimeout:5]);
+    XCTAssertNotEqualObjects(readout.label, firstReading);
+}
+
 @end

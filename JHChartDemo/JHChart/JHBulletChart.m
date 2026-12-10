@@ -1,4 +1,5 @@
 #import "JHBulletChart.h"
+#import "JHChartRenderingInternal.h"
 
 @implementation JHBulletItem
 
@@ -51,10 +52,12 @@
     _maximum = minimum < maximum ? maximum / _scaleUnit : 1;
     _displayBands = bands;
     [self setNeedsDisplay];
+    [self presentChartContent:_displayItems.count > 0];
 }
 
 /// 清除绘制快照和命中区域。
 - (void)clear {
+    [super clear];
     _displayItems = nil;
     _displayBands = nil;
     [self setNeedsDisplay];
@@ -126,4 +129,16 @@
         }
     }
 }
+/// 返回绘制时提交的实际值和目标，缺测项不作为零读出。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    NSUInteger index = [self itemIndexAtPoint:point];
+    if (index == NSNotFound) return nil;
+    JHBulletItem *item = _displayItems[index];
+    NSMutableDictionary *readings = [NSMutableDictionary dictionary];
+    if (isfinite(item.value)) readings[@"Value"] = @(item.value);
+    if (isfinite(item.target)) readings[@"Target"] = @(item.target);
+    return readings.count ? [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound
+        title:item.title readings:readings] : nil;
+}
+
 @end

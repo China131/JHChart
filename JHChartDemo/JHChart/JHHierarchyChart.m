@@ -1,4 +1,5 @@
 #import "JHHierarchyChart.h"
+#import "JHChartRenderingInternal.h"
 
 @implementation JHHierarchyNode
 
@@ -133,10 +134,12 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     _renderedMaximumDepth = _maximumDepth;
     _regions = nil;
     [self setNeedsDisplay];
+    [self presentChartContent:_renderedRoot != nil];
 }
 
 /// 清理已提交的树和路径，保留调用方的输入。
 - (void)clear {
+    [super clear];
     _renderedRoot = nil;
     _regions = nil;
     _centerRadius = 0;

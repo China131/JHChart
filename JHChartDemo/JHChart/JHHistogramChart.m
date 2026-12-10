@@ -1,4 +1,5 @@
 #import "JHHistogramChart.h"
+#import "JHChartRenderingInternal.h"
 
 /// 将区间值映射到单位区间，两端相减溢出时先缩小再作差。
 static CGFloat JHHistogramFraction(double value, double lower, double upper) {
@@ -23,6 +24,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
 @property (nonatomic, copy, readwrite) NSArray<NSNumber *> *binCounts;
 @property (nonatomic, copy) NSArray<NSNumber *> *binHeights;
 @property (nonatomic) double yMaximum;
+@property (nonatomic) BOOL renderedDensity;
 @property (nonatomic) NSUInteger yTickCount;
 @property (nonatomic) CGRect renderedPlot;
 @property (nonatomic, strong) CAShapeLayer *bars;
@@ -53,6 +55,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
 
 /// 丢弃本次绘制的快照。调用方仍可修改或重新提交原样本。
 - (void)clear {
+    [super clear];
     [_bars removeFromSuperlayer];
     _bars = nil;
     _resolvedBinEdges = @[];
@@ -150,9 +153,10 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     _resolvedBinEdges = [edges copy];
     _binCounts = binCounts;
     _binHeights = binHeights;
+    _renderedDensity = _showsProbabilityDensity;
     _yTickCount = _showsProbabilityDensity ? 4 : (NSUInteger)MIN(5, MAX(1, maximum));
     _yMaximum = maximum > 0 ? (_showsProbabilityDensity ? maximum : ceil(maximum / _yTickCount) * _yTickCount) : 1;
-    [self renderBarsWithDuration:self.animationDuration];
+    [self renderBarsWithDuration:[self effectiveAnimationDuration]];
 }
 
 /// 计算图表的实际绘制矩形，允许先提交数据再由 Auto Layout 确定尺寸。
@@ -234,6 +238,25 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     [self drawHorizontalTicks:edges origin:origin width:plot.size.width labelOffset:5 position:^CGFloat(NSUInteger index) {
         return origin.x + JHHistogramFraction([edges[index] doubleValue], lower, upper) * plot.size.width;
     } context:context];
+}
+
+/// 用已画出的边界二分查找实际区间，支持宽度不同的分箱。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    CGRect plot = [self plotRect];
+    if (!_binCounts.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return nil;
+    double fraction = (point.x - plot.origin.x) / plot.size.width;
+    double lower = _resolvedBinEdges.firstObject.doubleValue, upper = _resolvedBinEdges.lastObject.doubleValue;
+    NSUInteger left = 0, right = _binCounts.count;
+    while (right - left > 1) {
+        NSUInteger middle = left + (right - left) / 2;
+        if (fraction < JHHistogramFraction(_resolvedBinEdges[middle].doubleValue, lower, upper)) right = middle;
+        else left = middle;
+    }
+    NSMutableDictionary *readings = [@{@"Lower":_resolvedBinEdges[left], @"Upper":_resolvedBinEdges[left + 1],
+                                       @"Count":_binCounts[left]} mutableCopy];
+    if (_renderedDensity) readings[@"Density"] = _binHeights[left];
+    return [[JHChartDataSelection alloc] initWithIndex:left secondaryIndex:NSNotFound
+        title:NSLocalizedString(@"Histogram bin", nil) readings:readings];
 }
 
 @end

@@ -1,4 +1,5 @@
 #import "JHVolumeProfileChart.h"
+#import "JHChartRenderingInternal.h"
 #import <float.h>
 
 enum { JHMaximumPriceBins = 512 };
@@ -130,10 +131,12 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
     _binEdges = edges;
     _binVolumes = volumes;
     [self setNeedsDisplay];
+    [self presentChartContent:_binVolumes.count > 0];
 }
 
 /// 清除图表数据和派生指标。
 - (void)clear {
+    [super clear];
     _binEdges = nil;
     _binVolumes = nil;
     _normalizedVolumes = nil;
@@ -177,4 +180,13 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
         }
     }
 }
+/// 复用实际分箱区间，提供成交量和价格端点。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    NSUInteger index = [self binIndexAtPoint:point];
+    if (index == NSNotFound) return nil;
+    return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound
+        title:NSLocalizedString(@"Price level", nil)
+        readings:@{@"Lower price":_binEdges[index], @"Upper price":_binEdges[index + 1], @"Volume":_binVolumes[index]}];
+}
+
 @end

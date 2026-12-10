@@ -7,6 +7,7 @@
 //
 
 #import "JHLineChart.h"
+#import "JHChartRenderingInternal.h"
 #import "JHChartAccessibilityInternal.h"
 #import "JHMarkerPixels.h"
 #import "JHPathSampling.h"
@@ -293,7 +294,7 @@ typedef struct {
     BOOL hasGap;
 } JHLineViewportBlock;
 
-@interface JHLineChart ()
+@interface JHLineChart () <UIGestureRecognizerDelegate>
 
 @property (assign, nonatomic)   CGFloat  xLength;
 @property (assign , nonatomic)  CGFloat  yLength;
@@ -426,6 +427,7 @@ typedef struct {
  *  清除图标内容
  */
 - (void)clear {
+    [super clear];
     _displaySeries = nil;
     _submittedLeftSeries = nil;
     _submittedRightSeries = nil;
@@ -958,7 +960,7 @@ typedef struct {
 /// 启动本轮绘制，静态模式立即展示最终结果。
 - (void)showAnimation {
     [self clearXRangeSelection];
-    [self submitLineDataWithDuration:self.animationDuration];
+    [self submitLineDataWithDuration:[self effectiveAnimationDuration]];
 }
 
 /// 为刷新或流式数据提交生成同一批坐标、数据和刻度。
@@ -1474,7 +1476,9 @@ typedef struct {
     if (enabled) {
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleLinePan:)];
         pan.maximumNumberOfTouches = 1;
+        pan.delegate = self;
         UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(handleLinePinch:)];
+        pinch.delegate = self;
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(inspectLine:)];
         UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(inspectLine:)];
         [tap requireGestureRecognizerToFail:press];
@@ -1486,6 +1490,16 @@ typedef struct {
     }
     _viewportDirty = YES;
     [self setNeedsLayout];
+}
+
+/// 横向浏览不截获父滚动视图的纵向滑动。
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if ([self hasNegativeX]) return NO;
+    if ([gesture isKindOfClass:UIPanGestureRecognizer.class]) {
+        CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:self];
+        return fabs(velocity.x) > fabs(velocity.y);
+    }
+    return YES;
 }
 
 /// 手势位移映射到当前窗口覆盖的业务范围。

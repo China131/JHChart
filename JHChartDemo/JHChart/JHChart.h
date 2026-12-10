@@ -11,6 +11,24 @@
 #import <Foundation/Foundation.h>
 
 @class AXChartDescriptor;
+@class JHChart;
+
+/// Immutable readout for a visible chart element. Indexes are in submitted input order.
+@interface JHChartDataSelection : NSObject
+@property (nonatomic, readonly) NSUInteger index;
+/// The second index for two-dimensional data or NSNotFound.
+@property (nonatomic, readonly) NSUInteger secondaryIndex;
+@property (nonatomic, copy, readonly, nonnull) NSString *title;
+@property (nonatomic, copy, readonly, nonnull) NSDictionary<NSString *, NSNumber *> *readings;
+- (nonnull instancetype)initWithIndex:(NSUInteger)index secondaryIndex:(NSUInteger)secondaryIndex
+                                 title:(nonnull NSString *)title
+                              readings:(nonnull NSDictionary<NSString *, NSNumber *> *)readings NS_DESIGNATED_INITIALIZER;
+- (nonnull instancetype)init NS_UNAVAILABLE;
++ (nonnull instancetype)new NS_UNAVAILABLE;
+@end
+
+typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDataSelection * _Nonnull selection);
+
 
 #define P_M(x,y) CGPointMake(x, y)
 
@@ -72,6 +90,16 @@
  *  Clear current chart when refresh
  */
 - (void)clear;
+
+/// Enables tap and long-press inspection on charts implementing dataSelectionAtPoint:.
+@property (nonatomic) BOOL dataInspectionEnabled;
+@property (nonatomic, copy, nullable) JHChartDataSelectionHandler dataSelectionHandler;
+@property (nonatomic, strong, readonly, nullable) JHChartDataSelection *selectedData;
+/// Hit-tests the submitted data in this view's coordinates, without displaying or selecting it.
+- (nullable JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point;
+/// Displays the readout and calls the selection handler. A miss clears the previous readout.
+- (BOOL)selectDataAtPoint:(CGPoint)point;
+- (void)clearDataSelection;
 
 
 /**

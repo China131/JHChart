@@ -7,6 +7,7 @@
 //
 
 #import "JHRingChart.h"
+#import "JHChartRenderingInternal.h"
 
 /// 缓存固定调色板，避免每个扇区重复创建颜色对象。
 static NSArray<UIColor *> *JHRingPalette(void) {
@@ -58,7 +59,10 @@ typedef struct {
 @property (nonatomic) CGFloat radius;
 @property (nonatomic) CGRect renderedBounds;
 @property (nonatomic) BOOL customOrigin;
+@property (nonatomic) CGPoint renderedOrigin;
+@property (nonatomic) CGFloat renderedRingWidth;
 @property (nonatomic, copy) NSArray<NSNumber *> *renderedValues;
+@property (nonatomic, copy) NSArray<NSNumber *> *rawSegmentValues;
 @property (nonatomic, copy) NSArray<UIColor *> *renderedColors;
 @property (nonatomic, copy) NSArray<NSString *> *renderedTitles;
 @property (nonatomic) JHRingChartLabelPosition renderedLabelPosition;
@@ -109,10 +113,12 @@ typedef struct {
 
 /// 移除上一轮渲染的环和标注。
 - (void)clear {
+    [super clear];
     _staticRenderingInputs = nil;
     [_segmentsLayer removeFromSuperlayer];
     _segmentsLayer = nil;
     _renderedValues = nil;
+    _rawSegmentValues = nil;
     _renderedColors = nil;
     _renderedTitles = nil;
     _outsideAngles = nil;
@@ -136,7 +142,7 @@ typedef struct {
 
 /// 更新扇段和标注所用的同一份数据快照。
 - (void)showAnimation {
-    BOOL animated = self.animationDuration > 0;
+    BOOL animated = [self effectiveAnimationDuration] > 0;
     NSArray *inputs = animated ? nil : [self staticRingInputs];
     if (inputs && [_staticRenderingInputs isEqualToArray:inputs]) return;
 
@@ -151,6 +157,7 @@ typedef struct {
         total += number;
         [values addObject:@(number)];
     }
+    NSArray<NSNumber *> *raw = [values copy];
     if (!isfinite(total)) {
         total = 0;
         for (NSUInteger i = 0; i < values.count; i++) {
@@ -163,7 +170,9 @@ typedef struct {
         [self clear];
         return;
     }
+    [self clearDataSelection];
     _renderedValues = [values copy];
+    _rawSegmentValues = raw;
     _renderedColors = [_fillColorArray copy];
     _total = total;
     _renderedTitles = _segmentTitles ? [[NSArray alloc] initWithArray:_segmentTitles copyItems:YES] : nil;
@@ -206,15 +215,19 @@ typedef struct {
         CGFloat needed = ceil(_visibleSegmentCount / 2.0) * [self legendRowHeight] + 4;
         plotHeight -= MIN(needed, height * 0.35);
     }
-    if (!_customOrigin) [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + plotHeight / 2)];
+    if (!_customOrigin) {
+        [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + plotHeight / 2)];
+    }
+    _renderedOrigin = self.chartOrigin;
+    _renderedRingWidth = _ringWidth;
     _radius = MAX(0, MIN(width, plotHeight - 60 * k_Width_Scale) / 4);
     [self setNeedsDisplay];
     if (_radius <= 0) return;
 
     _segmentsLayer = [CALayer layer];
     [self.layer addSublayer:_segmentsLayer];
-    CGFloat outerRadius = _radius + _ringWidth / 2;
-    BOOL dense = !animated && _visibleSegmentCount >= 64 && _ringWidth > 0 &&
+    CGFloat outerRadius = _radius + _renderedRingWidth / 2;
+    BOOL dense = !animated && _visibleSegmentCount >= 64 && _renderedRingWidth > 0 &&
                  outerRadius <= MAX(width, height);
     NSMutableData *arcs = dense ? [NSMutableData dataWithCapacity:_visibleSegmentCount * sizeof(JHRingArc)] : nil;
     NSMutableArray<UIColor *> *colors = dense ? [NSMutableArray arrayWithCapacity:_visibleSegmentCount] : nil;
@@ -251,30 +264,30 @@ typedef struct {
 /// 少量或带动画的扇段沿用独立描边图层。
 - (void)addSegmentFrom:(CGFloat)start to:(CGFloat)end color:(UIColor *)color animated:(BOOL)animated {
     CAShapeLayer *segment = [CAShapeLayer layer];
-    segment.path = [UIBezierPath bezierPathWithArcCenter:self.chartOrigin radius:_radius
+    segment.path = [UIBezierPath bezierPathWithArcCenter:_renderedOrigin radius:_radius
                             startAngle:start endAngle:end clockwise:YES].CGPath;
     segment.fillColor = UIColor.clearColor.CGColor;
     segment.strokeColor = color.CGColor;
-    segment.lineWidth = _ringWidth;
+    segment.lineWidth = _renderedRingWidth;
     [_segmentsLayer addSublayer:segment];
     if (animated) {
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         animation.fromValue = @0;
         animation.toValue = @1;
-        animation.duration = 0.5;
+        animation.duration = [self effectiveAnimationDuration];
         [segment addAnimation:animation forKey:@"strokeEnd"];
     }
 }
 
 /// 位图只覆盖圆环外沿，圆心仍可由调用方指定。
 - (void)addDenseSegments:(NSData *)arcs colors:(NSArray<UIColor *> *)colors outerRadius:(CGFloat)outerRadius {
-    CGRect frame = CGRectIntegral(CGRectInset((CGRect){self.chartOrigin, CGSizeZero}, -outerRadius - 1, -outerRadius - 1));
+    CGRect frame = CGRectIntegral(CGRectInset((CGRect){_renderedOrigin, CGSizeZero}, -outerRadius - 1, -outerRadius - 1));
     JHRingSegmentLayer *canvas = [JHRingSegmentLayer layer];
     canvas.frame = frame;
     canvas.contentsScale = self.contentScaleFactor;
-    canvas.center = CGPointMake(self.chartOrigin.x - CGRectGetMinX(frame), self.chartOrigin.y - CGRectGetMinY(frame));
+    canvas.center = CGPointMake(_renderedOrigin.x - CGRectGetMinX(frame), _renderedOrigin.y - CGRectGetMinY(frame));
     canvas.radius = _radius;
-    canvas.ringWidth = _ringWidth;
+    canvas.ringWidth = _renderedRingWidth;
     canvas.arcs = arcs;
     canvas.colors = colors;
     [_segmentsLayer addSublayer:canvas];
@@ -298,8 +311,8 @@ typedef struct {
         NSUInteger i = indices[right ? rank : indices.count - 1 - rank].unsignedIntegerValue;
         CGFloat angle = angles[i].doubleValue;
         CGFloat xFactor = sin(angle), yFactor = -cos(angle);
-        CGPoint begin = CGPointMake(self.chartOrigin.x + xFactor * _radius, self.chartOrigin.y + yFactor * _radius);
-        CGFloat y = self.chartOrigin.y + yFactor * length;
+        CGPoint begin = CGPointMake(_renderedOrigin.x + xFactor * _radius, _renderedOrigin.y + yFactor * _radius);
+        CGFloat y = _renderedOrigin.y + yFactor * length;
         y = MAX(lastY + spacing, MIN(y, CGRectGetMaxY(self.bounds) - spacing / 2 - (count - 1 - n) * spacing));
         lastY = y;
         NSString *text = [self textForSegment:i];
@@ -308,7 +321,7 @@ typedef struct {
             text = [NSString stringWithFormat:@"%.02f%%", _renderedValues[i].doubleValue / _total * 100];
             size = [text sizeWithAttributes:attributes];
         }
-        CGFloat x = self.chartOrigin.x + xFactor * length;
+        CGFloat x = _renderedOrigin.x + xFactor * length;
         CGFloat tipX = right ? MIN(x + 20 * k_Width_Scale, CGRectGetMaxX(self.bounds) - size.width - 3)
                              : MAX(x - 20 * k_Width_Scale, CGRectGetMinX(self.bounds) + size.width + 3);
         CGPoint bend = CGPointMake(x, y), tip = CGPointMake(tipX, y);
@@ -341,7 +354,7 @@ typedef struct {
 /// 下方图例使用两列截断文本，保留完整的扇段。
 - (void)drawBottomLegendWithContext:(CGContextRef)context {
     CGFloat rowHeight = [self legendRowHeight];
-    CGFloat plotBottom = self.chartOrigin.y + _radius + _ringWidth / 2 + 4;
+    CGFloat plotBottom = _renderedOrigin.y + _radius + _renderedRingWidth / 2 + 4;
     CGFloat width = CGRectGetWidth(self.bounds) / 2;
     UIFont *font = [self legendFont];
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
@@ -365,12 +378,12 @@ typedef struct {
 
 /// 在孔径范围内居中绘制可选的中心文字。
 - (void)drawCenterTextWithContext:(CGContextRef)context {
-    CGFloat width = _radius * 2 - _ringWidth - 4;
+    CGFloat width = _radius * 2 - _renderedRingWidth - 4;
     if (!_centerText.length || width <= 0) return;
     CGFloat fontSize = MIN(20, width / 4);
     CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(width, width) textFont:fontSize aimString:_centerText];
     size = CGSizeMake(ceil(size.width), ceil(size.height));
-    CGRect frame = CGRectMake(self.chartOrigin.x - size.width / 2, self.chartOrigin.y - size.height / 2,
+    CGRect frame = CGRectMake(_renderedOrigin.x - size.width / 2, _renderedOrigin.y - size.height / 2,
                               size.width, size.height);
     [self drawText:_centerText context:context atPoint:frame WithColor:self.xAndYLineColor
              font:[UIFont systemFontOfSize:fontSize]];
@@ -389,4 +402,27 @@ typedef struct {
     [self drawLabelsForIndices:_leftLabels angles:_outsideAngles right:NO context:context];
     [self drawLabelsForIndices:_rightLabels angles:_outsideAngles right:YES context:context];
 }
+/// 以中线半径和扇区角度命中，圆心和段间留白返回空结果。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    if (_radius <= 0 || !_segmentsLayer || _renderedRingWidth <= 0) return nil;
+    double dx = point.x - _renderedOrigin.x, dy = point.y - _renderedOrigin.y;
+    double radius = hypot(dx, dy);
+    if (radius <= 0 || fabs(radius - _radius) > _renderedRingWidth / 2) return nil;
+    double angle = atan2(dy, dx), start = -M_PI_2;
+    if (angle < start) angle += 2 * M_PI;
+    for (NSUInteger index = 0; index < _renderedValues.count; index++) {
+        double value = _renderedValues[index].doubleValue;
+        if (value <= 0) continue;
+        double span = [self angleForValue:value];
+        if (angle >= start && angle < start + span) {
+            NSString *title = index < _renderedTitles.count ? _renderedTitles[index] : [@(index + 1) stringValue];
+            NSMutableDictionary *readings = [@{@"Share %":@(100 * (value / _total))} mutableCopy];
+            if (index < _rawSegmentValues.count) readings[@"Value"] = _rawSegmentValues[index];
+            return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound title:title readings:readings];
+        }
+        start += span + _itemsSpace;
+    }
+    return nil;
+}
+
 @end

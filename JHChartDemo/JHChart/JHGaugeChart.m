@@ -1,4 +1,5 @@
 #import "JHGaugeChart.h"
+#import "JHChartRenderingInternal.h"
 
 static const CGFloat JHGaugeStartAngle = M_PI * 0.75;
 static const CGFloat JHGaugeSweep = M_PI * 1.5;
@@ -100,6 +101,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     }
     _renderedMinimum = _minimumValue;
     _renderedMaximum = _maximumValue;
+    [self clearDataSelection];
     double previousValue = _displayedValue;
     _displayedValue = isfinite(_value) ? fmin(_maximumValue, fmax(_minimumValue, _value)) : NAN;
     _renderedBands = [_bands copy];
@@ -109,6 +111,11 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     BOOL separateReadout = sameDial && isfinite(_displayedValue) && previousValue != _displayedValue;
     if (!sameDial || !_readoutView) [super setNeedsDisplay];
     if (_readoutView || separateReadout) [self updateReadoutView];
+    if (separateReadout) [self animateChartLayer:_readoutView.layer];
+    else if (!sameDial || !isfinite(_displayedValue) || [self effectiveAnimationDuration] <= 0) {
+        [self cancelChartAppearanceOnLayer:_readoutView.layer];
+    }
+    if (!sameDial) [self presentChartContent:YES];
 }
 
 /// 只有轴域、色段、刻度或窗口在变化时，原有表盘才需要重绘。
@@ -163,6 +170,8 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 
 /// 清除表盘与读数。
 - (void)clear {
+    [super clear];
+    [self cancelChartAppearanceOnLayer:_readoutView.layer];
     _hasScale = NO;
     _renderedBands = nil;
     _dialAppearance = nil;
@@ -256,6 +265,18 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:text];
     [self drawText:text andContext:context atPoint:CGPointMake(center.x - size.width / 2, center.y + radius * 0.30)
          WithColor:_needleColor andFontSize:fontSize];
+}
+
+/// 表盘范围内可读取当前指针值，不修改调用方的数据。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    if (!_hasScale || !isfinite(_displayedValue) || !CGRectContainsPoint(self.bounds, point)) return nil;
+    CGPoint center;
+    CGFloat radius = [self gaugeRadiusInPlot:UIEdgeInsetsInsetRect(self.bounds, self.contentInsets) center:&center];
+    if (radius <= 0 || hypot(point.x - center.x, point.y - center.y) > radius + 6) return nil;
+    NSString *title = self.chartTitle ?: NSLocalizedString(@"Gauge", nil);
+    if (_unit.length) title = [NSString stringWithFormat:@"%@ (%@)", title, _unit];
+    return [[JHChartDataSelection alloc] initWithIndex:0 secondaryIndex:NSNotFound title:title
+        readings:@{@"Value":@(_displayedValue), @"Minimum":@(_renderedMinimum), @"Maximum":@(_renderedMaximum)}];
 }
 
 @end

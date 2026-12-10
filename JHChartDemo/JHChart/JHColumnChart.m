@@ -7,6 +7,7 @@
 //
 
 #import "JHColumnChart.h"
+#import "JHChartRenderingInternal.h"
 #import "JHChartAccessibilityInternal.h"
 #import "JHIndexPath.h"
 #import "JHColumnItem.h"
@@ -377,7 +378,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 绘制本次数据，空结果清除上一轮所有柱、标签和折线。
 - (void)showAnimation {
-    [self renderChartAnimated:self.animationDuration > 0 reuseData:NO];
+    [self renderChartAnimated:[self effectiveAnimationDuration] > 0 reuseData:NO];
 }
 
 /// 在 Auto Layout 确定尺寸后重新投影柱体。横条单独改变高度时只需调整视口。
@@ -534,7 +535,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         CABasicAnimation *basic = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         
         
-        basic.duration = self.isShowYLine?1.5:0.75;
+        basic.duration = [self effectiveAnimationDuration] * (self.isShowYLine ? 0.75 : 0.375);
         
         basic.fromValue = @(0);
         
@@ -592,7 +593,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         CABasicAnimation *basic2 = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         
         
-        basic2.duration = 1.5;
+        basic2.duration = [self effectiveAnimationDuration] * 0.75;
         
         basic2.fromValue = @(0);
         
@@ -657,7 +658,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                     [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
                 } else {
                     bar.frame = CGRectMake(x, baseline, barWidth, 0);
-                    [UIView animateWithDuration:1 animations:^{ bar.frame = frame; } completion:^(BOOL finished) {
+                    [UIView animateWithDuration:[chart effectiveAnimationDuration] animations:^{ bar.frame = frame; } completion:^(BOOL finished) {
                         if (finished && bar.superview == host && (host == chart.BGScrollView || host.superview == chart.BGScrollView)) {
                             [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
                         }
@@ -927,7 +928,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                 }
                 if (animate) {
                     bar.frame = CGRectMake(zero, frame.origin.y, 0, frame.size.height);
-                    [UIView animateWithDuration:chart.animationDuration animations:^{ bar.frame = frame; }];
+                    [UIView animateWithDuration:[chart effectiveAnimationDuration] animations:^{ bar.frame = frame; }];
                 }
             }
         }];
@@ -1075,7 +1076,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         animation.fromValue = @0;
         animation.toValue = @1;
-        animation.duration = 1;
+        animation.duration = [self effectiveAnimationDuration];
         [line addAnimation:animation forKey:@"strokeEnd"];
     }
     if (_tiles) {
@@ -1108,6 +1109,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 移除图表自有内容并释放缓存，取消中的柱动画不能回写旧标签。
 - (void)clear {
+    [super clear];
     [self invalidateChartAccessibility];
     _accessibilityCategoryIndex = -1;
     _hasRendered = NO;

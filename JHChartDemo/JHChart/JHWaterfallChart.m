@@ -1,7 +1,9 @@
 #import "JHWaterfallChart.h"
+#import "JHChartRenderingInternal.h"
 
 typedef struct {
     double end;
+    double change;
     BOOL visible;
     BOOL total;
     BOOL decreasing;
@@ -62,7 +64,7 @@ typedef struct {
         double delta = [value isKindOfClass:NSNumber.class] ? [value doubleValue] : NAN;
         double next = total ? balance : balance + delta;
         BOOL visible = isfinite(next);
-        steps[i] = (JHWaterfallStep){visible ? next : balance, visible, total, visible && next < balance};
+        steps[i] = (JHWaterfallStep){visible ? next : balance, delta, visible, total, visible && next < balance};
         if (visible) {
             balance = next;
             minimum = fmin(minimum, balance);
@@ -77,10 +79,12 @@ typedef struct {
     _axisMinimum = minimum;
     _axisMaximum = maximum == minimum ? 1 : maximum;
     [self setNeedsDisplay];
+    [self presentChartContent:_renderedSteps.length > 0];
 }
 
 /// 清空已提交的步骤和累计值，保留输入配置。
 - (void)clear {
+    [super clear];
     _renderedSteps = nil;
     _renderedLabels = nil;
     _runningTotals = @[];
@@ -156,6 +160,18 @@ typedef struct {
                         width:plot.size.width labelOffset:5 position:^CGFloat(NSUInteger i) {
         return plot.origin.x + (i + 0.5) * slotWidth;
     } context:context];
+}
+
+/// 按类别返回原始方向的增减值与累计值，跳过无效类别。
+- (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
+    const JHWaterfallStep *steps = _renderedSteps.bytes;
+    NSUInteger index = JHChartSlotAtPoint(point, UIEdgeInsetsInsetRect(self.bounds, self.contentInsets),
+                                          _renderedSteps.length / sizeof(JHWaterfallStep), NO);
+    if (index == NSNotFound || !steps[index].visible) return nil;
+    NSMutableDictionary *readings = [@{@"Total":@(steps[index].end)} mutableCopy];
+    if (!steps[index].total && isfinite(steps[index].change)) readings[@"Change"] = @(steps[index].change);
+    return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound
+        title:_renderedLabels[index] readings:readings];
 }
 
 @end
