@@ -2,7 +2,7 @@
 
 **Native iOS charts for UIKit and Mac Catalyst**
 
-JHChart is a UIKit data visualization library for Swift and Objective-C. It includes real-time candlestick (K-line) and OHLC stock charts with technical indicators, plus line, bar, pie and heatmap charts.
+JHChart is a UIKit data visualization library for Swift and Objective-C. It includes real-time candlestick (K-line) and OHLC stock charts with technical indicators, plus interactive time series, step lines, bar charts, violin plots, volume profiles, network graphs, and heatmaps.
 
 [![Latest release](https://img.shields.io/github/v/release/China131/JHChart?label=release)](https://github.com/China131/JHChart/releases/latest)
 [![Swift Package Manager](https://img.shields.io/badge/SwiftPM-supported-F05138)](#swift-package-manager)
@@ -12,7 +12,40 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 
 ## Detailed usage
 
-[K-line and OHLC](#k-line-examples) · [Line and area](#line-and-area-charts) · [Bar and wave](#bar-charts-and-waveforms) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps)
+[Interactive and specialized charts](#interactive-and-specialized-charts) · [K-line and OHLC](#k-line-examples) · [Line and area](#line-and-area-charts) · [Bar and wave](#bar-charts-and-waveforms) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps)
+
+### Interactive and specialized charts
+
+These examples use the development version on `master`. Select a preview for its setup and sample data. [Install from the branch](#development-version)
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#interactive-time-series-and-step-lines"><img src="docs/previews/en/step-line.png" width="224" alt=""><br>Step line with time axis</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#bullet-chart"><img src="docs/previews/en/bullet.png" width="224" alt=""><br>Bullet chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#violin-plot"><img src="docs/previews/en/violin.png" width="224" alt=""><br>Violin plot</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#volume-profile"><img src="docs/previews/en/volume-profile.png" width="224" alt=""><br>Volume profile</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#network-graph"><img src="docs/previews/en/network.png" width="224" alt=""><br>Network graph</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#merged-table-cells"><img src="docs/previews/en/merged-table.png" width="224" alt=""><br>Merged table cells</a>
+    </td>
+  </tr>
+</table>
+
+Use dates or numeric values to space samples along the X axis. Pan or pinch to explore a time series, then tap a point to read its original value. Combined column and line charts can pin the value axis and report taps on the overlaid line. [Time-series gestures](docs/chart-examples.md#interactive-time-series-and-step-lines) · [Column and line selection](docs/chart-examples.md#interactive-column-and-line-combinations)
+
+Line and bar charts provide VoiceOver audio graphs on iOS 15 and later. The SwiftUI example wraps a UIKit chart and displays the selected sample. [VoiceOver configuration](docs/chart-parameters.md#interactive-chart-extensions) · [SwiftUI example](JHChartDemo/JHSwiftUIExample.swift)
 
 ### K-line examples
 
@@ -213,11 +246,11 @@ Add the GitHub release tag to your Podfile, then run `pod install`. The podspec 
 pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.2.0'
 ```
 
-The public CocoaPods index lists releases through 1.2.3. For manual integration, add the [library source folder](JHChartDemo/JHChart) to your target.
+For manual integration, add the [library source folder](JHChartDemo/JHChart) to your target.
 
 ### Development version
 
-To use the development version, select the `master` branch in Xcode or use this Podfile entry.
+For the interactive time-series API, bullet and violin charts, volume profiles, network graphs, or merged table cells, choose **Branch** in Xcode and enter `master`. With CocoaPods, point the dependency at the same branch.
 
 ```ruby
 pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :branch => 'master'
@@ -245,7 +278,7 @@ func addLineChart(to container: UIView) {
 
 ## Run the Demo App
 
-Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app includes 35 runnable screens. The candlestick demo includes intraday, trend and volume presets with simulated market data.
+Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 41 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
 
 The gallery uses the demo chart configurations with English labels. [Demo implementations and sample data](JHChartDemo/JHShowController.m)
 
