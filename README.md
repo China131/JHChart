@@ -14,7 +14,7 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 
 [Common charts](#common-charts) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
 
-Select any preview for its setup and sample data. The newest examples are available on `master`. [Install the development version](#development-version)
+Select any preview for its setup and sample data.
 
 ### Common charts
 
@@ -252,7 +252,7 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 
 ### Swift Package Manager
 
-In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.2.0`, and add the **JHChart** product to your target.
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.3.0`, and add the **JHChart** product to your target.
 
 SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+.
 
@@ -261,14 +261,14 @@ SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+.
 Add the GitHub release tag to your Podfile, then run `pod install`. The podspec declares iOS 8.0 as its minimum deployment target.
 
 ```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.2.0'
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.3.0'
 ```
 
 For manual integration, add the [library source folder](JHChartDemo/JHChart) to your target.
 
 ### Development version
 
-For the interactive time-series API, bullet and violin charts, volume profiles, network graphs, or merged table cells, choose **Branch** in Xcode and enter `master`. With CocoaPods, point the dependency at the same branch.
+To try changes ahead of the latest release, choose **Branch** in Xcode and enter `master`. With CocoaPods, point the dependency at the same branch.
 
 ```ruby
 pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :branch => 'master'
@@ -302,7 +302,7 @@ The gallery uses the demo chart configurations with English labels. [Demo implem
 
 ## Version history
 
-Version 2.2.0 adds K-line date navigation, adjustable price scales and trade annotations, along with rendering improvements and regression fixes across multiple chart types.
+Version 2.3.0 adds linked and streaming time series, eight chart types, shared data inspection, and a scrollable zoom viewport.
 
 [Full version history](CHANGELOG.md) · [GitHub Releases](https://github.com/China131/JHChart/releases) · [Rendering benchmarks](benchmarks/README.md)
 

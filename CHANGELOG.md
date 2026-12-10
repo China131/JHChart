@@ -2,6 +2,16 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/China131/JHChart/releases)
 
+## 2.3.0 (2026-12-10)
+
+- **Time series.** Added step rendering, date and numeric axes, bounded streaming updates, linked point and range selection, and a legend that toggles individual series. [Time-series examples](docs/chart-examples.md#linked-and-streaming-line-charts)
+- **New chart types.** Added bullet, violin, volume profile, network, dumbbell, Pareto, order-book depth, and collapsible tree charts. [Chart gallery](README.md#detailed-usage)
+- **Interaction and presentation.** Added tap and long-press readouts, a reusable pan and pinch viewport, and entrance animations that respect Reduce Motion. Column charts support category zoom, a pinned value axis, and selection on the overlay line. Tables support merged cells. [Interaction guide](docs/chart-interactions.md)
+- **Correctness.** Viewport offsets survive pending layout, readouts fit within the visible viewport, and ring hit testing follows the displayed geometry. Positive-only waves retain the original sample in the readout, and immediate gauge updates cancel the previous needle animation.
+- **Maintainability.** Split column and table rendering into focused methods and organized the shared chart drawing and readout code.
+
+[GitHub release](https://github.com/China131/JHChart/releases/tag/v2.3.0) · [Compare 2.2.0 to 2.3.0](https://github.com/China131/JHChart/compare/v2.2.0...v2.3.0)
+
 ## 2.2.0 (2026-12-08)
 
 - **K-line charts.** Navigate to a date or date range, switch between linear and logarithmic price scales, and adjust the visible price range. Configure indicator periods and panel heights, and add price lines and buy, sell or event markers. [K-line examples](docs/chart-examples.md#k-line-examples)
