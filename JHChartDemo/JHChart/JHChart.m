@@ -322,6 +322,12 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
     return nil;
 }
 
+/// 优先使用调用方提供的语音系列名。
+- (NSString *)accessibilityNameForSeries:(NSUInteger)series {
+    return series < _chartAccessibilitySeriesNames.count ? _chartAccessibilitySeriesNames[series] :
+        [NSString localizedStringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)series + 1];
+}
+
 /// 为音频图表逐桶保留有序极值，限制大数据集的无障碍对象数。
 - (AXChartDescriptor *)descriptorWithXValues:(NSArray *)xValues
                                    direction:(AXChartDescriptorContentDirection)direction
@@ -338,7 +344,7 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
     NSUInteger bucketSize = MAX((NSUInteger)1, (xValues.count + 255) / 256);
     for (NSUInteger m = 0; m < seriesCount; m++) {
         NSMutableArray<AXDataPoint *> *points = [NSMutableArray array];
-        BOOL inGap = NO;
+        BOOL inGap = NO, hasValue = NO;
         NSUInteger cursor = 0;
         while (cursor < xValues.count) {
             NSUInteger end = MIN(cursor - cursor % bucketSize + bucketSize, xValues.count);
@@ -359,6 +365,7 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
                     continue;
                 }
                 inGap = NO;
+                hasValue = YES;
                 if (value < lowValue) { lowValue = value; low = cursor; }
                 if (value > highValue) { highValue = value; high = cursor; }
             }
@@ -374,9 +381,8 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
                 [used addIndex:i];
             }
         }
-        if (points.count) {
-            NSString *name = m < _chartAccessibilitySeriesNames.count ? _chartAccessibilitySeriesNames[m] :
-                [NSString stringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)m + 1];
+        if (hasValue) {
+            NSString *name = [self accessibilityNameForSeries:m];
             [series addObject:[[AXDataSeriesDescriptor alloc] initWithName:name isContinuous:continuous dataPoints:points]];
         }
     }

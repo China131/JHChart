@@ -523,3 +523,25 @@ Call `regionsFromGeoJSONData:identifierProperty:error:` on `JHMapRegion` to pars
 | `JHNetworkChart` | `nodeTitles`, `links`, `networkLayout`, `nodePositions`, `directed` | Draws cyclic or acyclic connections, self-links and isolated nodes. Invalid indexes are skipped. Provide one unit-square point per node to override automatic layout. Supports pan, pinch, `resetViewport`, and node selection. |
 
 [Runnable examples](chart-examples.md#interactive-time-series-and-step-lines)
+
+
+## Linked selection and streaming
+
+| API | Behavior |
+| --- | --- |
+| `seriesNames`, `seriesLegendView` | Controls the series labels and exposes a separate scrollable row of accessible buttons. Give the legend a height of 44 points. |
+| `hiddenSeriesIndexes` | Hides series by original index. Automatic axes and stacks use the visible series. |
+| `showsAllSeriesInSelection`, `domainSelectionHandler` | Shows the visible readings together at a selected sample. The callback reports the original X and a dictionary keyed by series index. |
+| `enablesRangeSelection`, `rangeSelectionHandler` | Uses single-finger drag to select an inclusive range while viewport interaction is on. |
+| `selectXValue:`, `selectXRangeFrom:to:`, `clearXRangeSelection` | Applies selections by numeric or date coordinates without sending callbacks. Point selection uses the nearest visible sample. |
+| `appendXValues:seriesValues:`, `replaceLatestSampleValues:` | Updates continuous-X series on the main thread. Uses the single-axis layout with nonnegative X direction, including signed Y. Values can include `NSNull`. |
+| `streamCapacity`, `followsLatestSamples` | Optional retained-sample limit and follow mode for an already right-aligned chart. A zero capacity retains the entire series. |
+
+## Pareto, depth, dumbbell, and tree charts
+
+| Chart | Data and interaction |
+| --- | --- |
+| `JHParetoChart` | Uses aligned category titles and values. Sorts descending with stable ties, uses a separate percentage axis, and returns original category indexes. |
+| `JHOrderBookDepthChart` | Aggregates finite positive price and quantity pairs by side, exposing the best bid, best ask, and the cumulative book after submission. |
+| `JHDumbbellChart` | Uses a pair of finite values per row, shared value scale, separate colors for the two measurements, and a row callback. |
+| `JHTreeChart` | Displays a parent–child tree with scrollable, accessible rows. `initialExpandedDepth` sets the first display and `setNode:expanded:` updates a specific branch. |

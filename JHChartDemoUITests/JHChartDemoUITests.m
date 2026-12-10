@@ -101,4 +101,38 @@
     NSPredicate *barTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"柱 ·"];
     XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:barTitle].firstMatch waitForExistenceWithTimeout:5]);
 }
+
+/// 用户能在真实页面切换图例和选区模式，并提交下一分钟的样本。
+- (void)testLinkedTrendLegendAndAppendInDemo {
+    [self openDemo:@"图例与联动趋势"];
+    XCUIElement *series = self.app.buttons[@"服务 A"];
+    XCTAssertTrue([series waitForExistenceWithTimeout:5]);
+    [series tap];
+    XCTAssertEqualObjects(series.value, @"Hidden");
+    [series tap];
+    XCTAssertEqualObjects(series.value, @"Visible");
+    [self.app.segmentedControls.buttons[@"选区"] tap];
+    XCUIElement *overview = [self.app descendantsMatchingType:XCUIElementTypeAny][@"linked-overview"].firstMatch;
+    XCTAssertTrue(overview.exists);
+    XCUICoordinate *first = [overview coordinateWithNormalizedOffset:CGVectorMake(0.35, 0.55)];
+    XCUICoordinate *last = [overview coordinateWithNormalizedOffset:CGVectorMake(0.75, 0.55)];
+    [first pressForDuration:0.03 thenDragToCoordinate:last];
+    NSPredicate *linked = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"已联动"];
+    XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:linked].firstMatch waitForExistenceWithTimeout:5]);
+    [self.app.buttons[@"追加一分钟"] tap];
+    NSPredicate *title = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"已追加"];
+    XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:title].firstMatch waitForExistenceWithTimeout:5]);
+}
+
+/// 从公开 Demo 菜单打开树图，分支展开后应多出子节点。
+- (void)testTreeExpandsFromTheDemo {
+    [self openDemo:@"可折叠树图"];
+    XCUIElement *branch = self.app.cells[@"研发"].firstMatch;
+    XCTAssertTrue([branch waitForExistenceWithTimeout:5]);
+    [branch tap];
+    XCTAssertTrue([self.app.cells[@"移动端"].firstMatch waitForExistenceWithTimeout:5]);
+    [branch tap];
+    XCTAssertFalse(self.app.cells[@"移动端"].firstMatch.exists);
+}
+
 @end

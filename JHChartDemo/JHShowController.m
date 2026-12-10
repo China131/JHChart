@@ -9,6 +9,8 @@
 #import "JHShowController.h"
 #import "JHChartHeader.h"
 @interface JHShowController ()<JHColumnChartDelegate,JHTableChartDelegate,JHFinancialChartDelegate>
+@property (nonatomic, weak) JHLineChart *trendOverview;
+@property (nonatomic, weak) JHLineChart *trendDetail;
 @property (nonatomic, strong) UIScrollView *exampleScrollView;
 @property (nonatomic, strong) JHChart *exampleChart;
 @property (nonatomic) CGFloat exampleHeight;
@@ -77,6 +79,11 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
         case 38: [self showVolumeProfile]; break;
         case 39: [self showNetworkChart]; break;
         case 40: [self showMergedTable]; break;
+        case 41: [self showLinkedTrends]; break;
+        case 42: [self showParetoChart]; break;
+        case 43: [self showOrderBookDepth]; break;
+        case 44: [self showDumbbellChart]; break;
+        case 45: [self showTreeChart]; break;
         default: break;
     }
 }
@@ -1296,4 +1303,155 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     table.delegate = self;
     [self showExampleChart:table];
 }
+
+/// 两张图共享业务时间，通过可切换模式体验点、区间和实时追加。
+- (void)showLinkedTrends {
+    JHChart *container = [[JHChart alloc] initWithFrame:[self exampleFrameWithHeight:548]];
+    CGFloat width = CGRectGetWidth(container.bounds);
+    UISegmentedControl *mode = [[UISegmentedControl alloc] initWithItems:@[@"滑动", @"选区"]];
+    mode.selectedSegmentIndex = 0;
+    mode.frame = CGRectMake(12, 4, 140, 32);
+    [container addSubview:mode];
+
+    JHLineChart *overview = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 85, width, 210)];
+    JHLineChart *detail = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 314, width, 206)];
+    NSDate *origin = [NSDate dateWithTimeIntervalSince1970:1735689600];
+    NSMutableArray *dates = [NSMutableArray array], *first = [NSMutableArray array], *second = [NSMutableArray array], *third = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 24; i++) {
+        [dates addObject:[origin dateByAddingTimeInterval:i * 60]];
+        [first addObject:@(24 + 6 * sin(i / 3.0))];
+        [second addObject:@(18 + 4 * cos(i / 3.0))];
+        [third addObject:@(90 + 30 * sin(i / 3.0))];
+    }
+    for (JHLineChart *chart in @[overview, detail]) {
+        chart.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        chart.xValues = dates;
+        chart.contentInsets = UIEdgeInsetsMake(25, 42, 27, 10);
+        chart.enablesViewportInteraction = YES;
+        chart.animationDuration = 0;
+        chart.hasPoint = NO;
+        chart.showPointDescription = NO;
+        chart.showValueLeadingLine = NO;
+        chart.showsAllSeriesInSelection = YES;
+        chart.streamCapacity = 60;
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.dateFormat = @"HH:mm";
+        chart.xDateFormatter = formatter;
+        [container addSubview:chart];
+    }
+    overview.accessibilityIdentifier = @"linked-overview";
+    detail.accessibilityIdentifier = @"linked-detail";
+    overview.topDescription = @"服务延迟（毫秒）";
+    overview.seriesNames = @[@"服务 A", @"服务 B"];
+    overview.valueLineColorArr = @[UIColor.blueColor, UIColor.purpleColor];
+    overview.valueArr = @[first, second];
+    detail.topDescription = @"请求量";
+    detail.seriesNames = @[@"请求"];
+    detail.valueLineColorArr = @[UIColor.orangeColor];
+    detail.valueArr = @[third];
+    UIScrollView *legend = overview.seriesLegendView;
+    legend.frame = CGRectMake(12, 41, MAX(0, width - 24), 44);
+    legend.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [container addSubview:legend];
+
+    __weak JHLineChart *peer = detail;
+    __weak typeof(self) owner = self;
+    overview.domainSelectionHandler = ^(JHLineChart *chart, id x, NSDictionary *values) { [peer selectXValue:x]; };
+    overview.rangeSelectionHandler = ^(JHLineChart *chart, id lower, id upper) {
+        if ([peer selectXRangeFrom:lower to:upper]) {
+            owner.navigationItem.title = [NSString stringWithFormat:@"已联动 %@–%@",
+                [chart.xDateFormatter stringFromDate:lower], [chart.xDateFormatter stringFromDate:upper]];
+        }
+    };
+    self.trendOverview = overview;
+    self.trendDetail = detail;
+    [mode addTarget:self action:@selector(changeTrendMode:) forControlEvents:UIControlEventValueChanged];
+    UIButton *append = [UIButton buttonWithType:UIButtonTypeSystem];
+    append.frame = CGRectMake(162, 0, 116, 40);
+    [append setTitle:@"追加一分钟" forState:UIControlStateNormal];
+    [append addTarget:self action:@selector(appendTrendMinute:) forControlEvents:UIControlEventTouchUpInside];
+    [container addSubview:append];
+    [self showExampleChart:container];
+    [overview showAnimation];
+    [detail showAnimation];
+}
+
+/// 单指选区和视口平移使用同一手势入口。
+- (void)changeTrendMode:(UISegmentedControl *)control {
+    self.trendOverview.enablesRangeSelection = control.selectedSegmentIndex == 1;
+    [self.trendOverview clearXRangeSelection];
+    [self.trendDetail clearXRangeSelection];
+}
+
+/// 用批量追加入口给两张图写入同一个时间点。
+- (void)appendTrendMinute:(UIButton *)button {
+    NSDate *last = self.trendOverview.xValues.lastObject;
+    NSDate *next = [last dateByAddingTimeInterval:60];
+    double phase = next.timeIntervalSinceReferenceDate / 180;
+    [self.trendOverview appendXValues:@[next] seriesValues:@[@[@(24 + 6 * sin(phase))], @[@(18 + 4 * cos(phase))]]];
+    if ([self.trendDetail appendXValues:@[next] seriesValues:@[@[@(90 + 30 * sin(phase))]]]) {
+        NSDateFormatter *formatter = self.trendOverview.xDateFormatter;
+        self.navigationItem.title = [NSString stringWithFormat:@"已追加 %@", [formatter stringFromDate:next]];
+    }
+}
+
+/// 用故障类别展示累计贡献，并保留原始类别索引。
+- (void)showParetoChart {
+    JHParetoChart *chart = [[JHParetoChart alloc] initWithFrame:[self exampleFrameWithHeight:310]];
+    chart.categoryTitles = @[@"超时", @"配置", @"网络", @"上游", @"其它"];
+    chart.categoryValues = @[@84, @24, @49, @11, @6];
+    __weak typeof(self) owner = self;
+    chart.categorySelectionHandler = ^(JHParetoChart *sender, NSUInteger index, double count, double percentage) {
+        owner.navigationItem.title = [NSString stringWithFormat:@"%@ · %.0f · %.1f%%",
+                                      sender.categoryTitles[index], count, percentage];
+    };
+    [self showExampleChart:chart];
+}
+
+/// 示例仅使用模拟挂单，两个方向从各自最优价向外累计。
+- (void)showOrderBookDepth {
+    JHOrderBookDepthChart *chart = [[JHOrderBookDepthChart alloc] initWithFrame:[self exampleFrameWithHeight:305]];
+    chart.contentInsets = UIEdgeInsetsMake(30, 45, 30, 16);
+    chart.animationDuration = 0;
+    chart.enablesViewportInteraction = YES;
+    chart.showsAllSeriesInSelection = YES;
+    chart.seriesNames = @[@"买盘", @"卖盘"];
+    NSMutableArray *bids = [NSMutableArray array], *asks = [NSMutableArray array];
+    for (NSUInteger level = 0; level < 12; level++) {
+        [bids addObject:[[JHOrderBookLevel alloc] initWithPrice:99.5 - level * 0.5 quantity:4 + level % 3]];
+        [asks addObject:[[JHOrderBookLevel alloc] initWithPrice:100.5 + level * 0.5 quantity:3 + level % 5]];
+    }
+    chart.bids = bids;
+    chart.asks = asks;
+    chart.topDescription = @"模拟订单簿 · 买价 99.5 / 卖价 100.5";
+    [self showExampleChart:chart];
+}
+
+/// 两期颜色固定，便于看出各地区变化的方向。
+- (void)showDumbbellChart {
+    JHDumbbellChart *chart = [[JHDumbbellChart alloc] initWithFrame:[self exampleFrameWithHeight:315]];
+    chart.firstTitle = @"上月";
+    chart.secondTitle = @"本月";
+    chart.items = @[
+        [[JHDumbbellItem alloc] initWithTitle:@"华东" firstValue:42 secondValue:65],
+        [[JHDumbbellItem alloc] initWithTitle:@"华南" firstValue:61 secondValue:48],
+        [[JHDumbbellItem alloc] initWithTitle:@"华北" firstValue:30 secondValue:51],
+        [[JHDumbbellItem alloc] initWithTitle:@"西南" firstValue:37 secondValue:37]
+    ];
+    [self showExampleChart:chart];
+}
+
+/// 展开部门查看子团队，重新打开分支时保留内部状态。
+- (void)showTreeChart {
+    JHTreeChart *chart = [[JHTreeChart alloc] initWithFrame:[self exampleFrameWithHeight:420]];
+    JHHierarchyNode *ios = [[JHHierarchyNode alloc] initWithTitle:@"iOS" weight:4];
+    JHHierarchyNode *android = [[JHHierarchyNode alloc] initWithTitle:@"Android" weight:4];
+    JHHierarchyNode *mobile = [[JHHierarchyNode alloc] initWithTitle:@"移动端" children:@[ios, android]];
+    JHHierarchyNode *web = [[JHHierarchyNode alloc] initWithTitle:@"Web" weight:3];
+    JHHierarchyNode *engine = [[JHHierarchyNode alloc] initWithTitle:@"研发" children:@[mobile, web]];
+    JHHierarchyNode *support = [[JHHierarchyNode alloc] initWithTitle:@"客户支持" weight:2];
+    chart.root = [[JHHierarchyNode alloc] initWithTitle:@"产品团队" children:@[engine, support]];
+    [self showExampleChart:chart];
+}
+
 @end

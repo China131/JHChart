@@ -70,6 +70,9 @@ typedef NS_ENUM(NSInteger, JHLineChartStepMode) {
 @class JHLineChart;
 typedef void (^JHLineChartSelectionHandler)(JHLineChart *chart, NSUInteger series, NSUInteger index, double value);
 
+typedef void (^JHLineChartDomainSelectionHandler)(JHLineChart *chart, id xValue, NSDictionary<NSNumber *, NSNumber *> *values);
+typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, id upperX);
+
 @interface JHLineChart :JHChart
 
 /**
@@ -289,4 +292,33 @@ typedef void (^JHLineChartSelectionHandler)(JHLineChart *chart, NSUInteger serie
 - (BOOL)setViewportFromFraction:(double)start toFraction:(double)end;
 /// Resolves the nearest visible original sample and updates the selection overlay.
 - (BOOL)selectSampleNearPoint:(CGPoint)point;
+/// Display names in original series order. Falls back to chartAccessibilitySeriesNames.
+@property (nonatomic, copy) NSArray<NSString *> *seriesNames;
+/// A reusable, horizontally scrolling legend. Place it next to the chart in your layout.
+@property (nonatomic, readonly) UIScrollView *seriesLegendView;
+/// Hides series by their original indexes without renumbering the remaining series.
+@property (nonatomic, copy) NSIndexSet *hiddenSeriesIndexes;
+/// Shows all available visible series values at the selected X in the callout.
+@property (nonatomic) BOOL showsAllSeriesInSelection;
+/// Reports a user selection using its original date, number, or category.
+@property (nonatomic, copy) JHLineChartDomainSelectionHandler domainSelectionHandler;
+/// In this mode, one-finger dragging selects an X range. Pinch still zooms.
+@property (nonatomic) BOOL enablesRangeSelection;
+@property (nonatomic, copy) JHLineChartRangeSelectionHandler rangeSelectionHandler;
+/// Selects the nearest visible numeric or date sample without sending callbacks. Clears the point on failure.
+- (BOOL)selectXValue:(id)xValue;
+/// Highlights the intersection of the closed domain range and the visible window. Clears the range on failure.
+- (BOOL)selectXRangeFrom:(id)lower to:(id)upper;
+- (void)clearXRangeSelection;
+
+/// Maximum retained samples during incremental updates. Zero means unlimited.
+@property (nonatomic) NSUInteger streamCapacity;
+/// Follow new samples when already at the right edge. Defaults to YES.
+@property (nonatomic) BOOL followsLatestSamples;
+/// Appends strictly increasing numbers or dates, with one values array per series.
+/// Missing values can be NSNull. Each series must match the submitted batch length.
+/// Explicit labels follow retained samples. Newly appended samples use their X values as labels.
+- (BOOL)appendXValues:(NSArray *)xValues seriesValues:(NSArray<NSArray *> *)seriesValues;
+/// Replaces the latest sample's Y values without changing its X or the viewport.
+- (BOOL)replaceLatestSampleValues:(NSArray *)values;
 @end

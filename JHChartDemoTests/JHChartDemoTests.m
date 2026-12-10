@@ -5743,7 +5743,8 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         JHPieForeBGView *front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
         front.select(1, CGPointMake(60, 60));
         JHShowInfoView *tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
-        NSString *expected = i < 2 ? @"First 数量:1 占比:50.0%" : @"Next 数量:3 占比:75.0%";
+        NSString *expected = [NSString localizedStringWithFormat:NSLocalizedString(@"%@, value %@, share %.1f%%", nil),
+                              i < 2 ? @"First" : @"Next", i < 2 ? @"1" : @"3", i < 2 ? 50.0 : 75.0];
         XCTAssertEqualObjects(tip.showContentString, expected);
         UIColor *color = i < 2 ? UIColor.blueColor : UIColor.redColor;
         XCTAssertTrue(CGColorEqualToColor(tip.layer.borderColor, color.CGColor));
@@ -6627,5 +6628,267 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [chart layoutIfNeeded];
     geometry = [chart valueForKey:@"pointSeries"];
     XCTAssertGreaterThan(chart.chartOrigin.y - ((const CGPoint *)geometry[0].bytes)[0].y, height);
+}
+
+/// 点击图例保留原索引，读取同一个 X 上所有可见系列，联动调用不回传。
+- (void)testTrendLegendAndDomainSelection {
+    JHLineChart *chart = [self lineChart];
+    chart.xValues = @[@0, @10, @20];
+    chart.seriesNames = @[@"API", @"Worker"];
+    chart.showsAllSeriesInSelection = YES;
+    chart.valueArr = @[@[@1, @2, @3], @[@4, @5, @6]];
+    [chart showAnimation];
+    UIButton *first = (UIButton *)chart.seriesLegendView.subviews.firstObject;
+    chart.xValues = @[@100, @200, @300];
+    chart.valueArr = @[@[@7, @8, @9]];
+    [first sendActionsForControlEvents:UIControlEventTouchUpInside];
+    XCTAssertTrue([chart.hiddenSeriesIndexes containsIndex:0]);
+    __block NSDictionary *readings;
+    __block NSUInteger notifications = 0;
+    chart.domainSelectionHandler = ^(JHLineChart *sender, id x, NSDictionary *values) {
+        XCTAssertEqualObjects(x, @10);
+        readings = values;
+        notifications++;
+    };
+    NSArray<NSData *> *points = [chart valueForKey:@"pointSeries"];
+    XCTAssertEqual(points.firstObject.length, 0u);
+    const CGPoint *visible = points[1].bytes;
+    XCTAssertTrue([chart selectSampleNearPoint:visible[1]]);
+    XCTAssertEqualObjects(readings, (@{@1:@5}));
+    XCTAssertTrue([chart selectXValue:@10.1]);
+    XCTAssertEqual(notifications, 1u);
+    if (@available(iOS 15.0, *)) {
+        XCTAssertEqual(chart.accessibilityChartDescriptor.series.count, 1u);
+        XCTAssertEqualObjects(chart.accessibilityChartDescriptor.series[0].name, @"Worker");
+    }
+}
+
+/// 不同采样频率的配对图按原始日期高亮，并正确拒绝无交集的范围。
+- (void)testTrendRangeUsesOriginalDates {
+    JHLineChart *chart = [self lineChart];
+    NSDate *base = [NSDate dateWithTimeIntervalSince1970:1700000000];
+    chart.xValues = @[base, [base dateByAddingTimeInterval:10], [base dateByAddingTimeInterval:35]];
+    chart.valueArr = @[@[@2, @3, @4]];
+    [chart showAnimation];
+    XCTAssertTrue([chart selectXRangeFrom:[base dateByAddingTimeInterval:2] to:[base dateByAddingTimeInterval:25]]);
+    XCTAssertTrue(NSEqualRanges([[chart valueForKey:@"highlightedRange"] rangeValue], NSMakeRange(1, 1)));
+    XCTAssertFalse([chart selectXRangeFrom:@0 to:@10]);
+    [chart clearXRangeSelection];
+    XCTAssertNil([chart valueForKey:@"rangeLayer"]);
+}
+
+/// 追加和修订保持系列对齐。坏批次、日期混用以及过期数据均按约定处理。
+- (void)testStreamingKeepsAlignedSamplesAndHistoricalWindow {
+    JHLineChart *chart = [self lineChart];
+    chart.enablesViewportInteraction = YES;
+    chart.xValues = @[@0, @1, @2, @3, @4];
+    chart.valueArr = @[@[@1, @2, @3, @4, @5]];
+    [chart showAnimation];
+    [chart setViewportFromFraction:0.25 toFraction:0.75];
+    XCTAssertTrue(([chart appendXValues:@[@5, @6] seriesValues:@[@[@6, NSNull.null]]]));
+    XCTAssertEqualWithAccuracy(chart.viewportStart, 1.0 / 6, 0.00001);
+    XCTAssertEqualWithAccuracy(chart.viewportEnd, 0.5, 0.00001);
+    XCTAssertFalse(([chart appendXValues:@[@7, @7] seriesValues:@[@[@7, @8]]]));
+    XCTAssertFalse(([chart appendXValues:@[NSDate.date] seriesValues:@[@[@7]]]));
+    XCTAssertTrue([chart replaceLatestSampleValues:@[@9]]);
+    XCTAssertEqualObjects([chart.valueArr[0] lastObject], @9);
+    chart.streamCapacity = 4;
+    [chart setViewportFromFraction:0.5 toFraction:1];
+    XCTAssertTrue(([chart appendXValues:@[@7, @8] seriesValues:@[@[@10, @11]]]));
+    XCTAssertEqualObjects(chart.xValues, (@[@5, @6, @7, @8]));
+    XCTAssertEqualObjects(chart.valueArr[0], (@[@6, @9, @10, @11]));
+    XCTAssertEqualWithAccuracy(chart.viewportEnd, 1, 0.00001);
+}
+
+/// Pareto 按频次稳定排序，0 值保留且累计比例有独立定义。
+- (void)testParetoUsesStableOriginalIndexesAndCumulativePercent {
+    JHParetoChart *chart = [[JHParetoChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    chart.categoryTitles = @[@"A", @"B", @"C", @"D"];
+    chart.categoryValues = @[@2, @8, @2, @0];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.sortedCategoryIndexes, (@[@1, @0, @2, @3]));
+    XCTAssertEqualWithAccuracy(chart.cumulativePercentages[0].doubleValue, 100.0 * 8 / 12, 1e-8);
+    XCTAssertEqual(chart.cumulativePercentages.lastObject.doubleValue, 100);
+    XCTAssertEqual([chart categoryIndexAtPoint:CGPointMake(58, 80)], 1u);
+    DrawChart(chart);
+}
+
+/// 两侧按最优价向外累计，同价合并且忽略无效挂单。
+- (void)testDepthBookAggregatesAndKeepsTheSpread {
+    JHOrderBookDepthChart *chart = [[JHOrderBookDepthChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    chart.animationDuration = 0;
+    chart.bids = @[[[JHOrderBookLevel alloc] initWithPrice:98 quantity:2],
+                   [[JHOrderBookLevel alloc] initWithPrice:99 quantity:3],
+                   [[JHOrderBookLevel alloc] initWithPrice:99 quantity:4]];
+    chart.asks = @[[[JHOrderBookLevel alloc] initWithPrice:102 quantity:8],
+                   [[JHOrderBookLevel alloc] initWithPrice:101 quantity:5],
+                   [[JHOrderBookLevel alloc] initWithPrice:103 quantity:-1]];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.bestBid, @99);
+    XCTAssertEqualObjects(chart.bestAsk, @101);
+    XCTAssertEqual(chart.cumulativeBids.lastObject.quantity, 9);
+    XCTAssertEqual(chart.cumulativeAsks.lastObject.quantity, 13);
+    XCTAssertEqualObjects(chart.xValues, (@[@98, @99, @101, @102]));
+    XCTAssertEqualObjects(chart.valueArr[0], (@[@9, @7, NSNull.null, NSNull.null]));
+    XCTAssertEqualObjects(chart.valueArr[1], (@[NSNull.null, NSNull.null, @5, @13]));
+    XCTAssertTrue([chart selectXValue:@102]);
+    CATextLayer *tooltip = [chart valueForKey:@"selectionText"];
+    XCTAssertEqualObjects(tooltip.string, @"102  13");
+
+    NSArray<NSData *> *geometry = [chart valueForKey:@"pointSeries"];
+    const CGPoint *asks = geometry[1].bytes;
+    __block double selected = NAN;
+    chart.selectionHandler = ^(JHLineChart *sender, NSUInteger series, NSUInteger index, double amount) {
+        XCTAssertEqual(series, 1u);
+        XCTAssertEqualObjects(sender.xValues[index], @102);
+        selected = amount;
+    };
+    XCTAssertTrue([chart selectSampleNearPoint:asks[3]]);
+    XCTAssertEqual(selected, 13);
+    if (@available(iOS 15.0, *)) {
+        AXDataPoint *lastAsk = chart.accessibilityChartDescriptor.series.lastObject.dataPoints.lastObject;
+        XCTAssertEqual(lastAsk.xValue.number, 102);
+        XCTAssertEqual(lastAsk.yValue.number, 13);
+    }
+    [chart clear];
+    XCTAssertNil(chart.bestBid);
+    DrawChart(chart);
+}
+
+/// 过滤无效端点后，仍可命中原始索引以及端点交叉或重合的行。
+- (void)testDumbbellKeepsOriginalRows {
+    JHDumbbellChart *chart = [[JHDumbbellChart alloc] initWithFrame:CGRectMake(0, 0, 300, 240)];
+    chart.items = @[[[JHDumbbellItem alloc] initWithTitle:@"Invalid" firstValue:NAN secondValue:3],
+                    [[JHDumbbellItem alloc] initWithTitle:@"Lower" firstValue:3 secondValue:-2],
+                    [[JHDumbbellItem alloc] initWithTitle:@"Equal" firstValue:1 secondValue:1]];
+    [chart showAnimation];
+    XCTAssertEqual([chart itemIndexAtPoint:CGPointMake(100, 85)], 1u);
+    XCTAssertEqual([chart itemIndexAtPoint:CGPointMake(100, 175)], 2u);
+    DrawChart(chart);
+}
+
+/// 折叠父节点隐藏后代，再展开时恢复原有子分支。
+- (void)testCollapsibleTreePreservesDescendantExpansion {
+    JHTreeChart *chart = [[JHTreeChart alloc] initWithFrame:CGRectMake(0, 0, 300, 240)];
+    JHHierarchyNode *leaf = [[JHHierarchyNode alloc] initWithTitle:@"Leaf" weight:1];
+    JHHierarchyNode *branch = [[JHHierarchyNode alloc] initWithTitle:@"Branch" children:@[leaf]];
+    JHHierarchyNode *rootNode = [[JHHierarchyNode alloc] initWithTitle:@"Root" children:@[branch]];
+    chart.root = rootNode;
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.visibleNodes, (@[rootNode, branch]));
+    XCTAssertTrue([chart setNode:branch expanded:YES]);
+    XCTAssertEqualObjects(chart.visibleNodes, (@[rootNode, branch, leaf]));
+    XCTAssertTrue([chart setNode:rootNode expanded:NO]);
+    XCTAssertEqualObjects(chart.visibleNodes, (@[rootNode]));
+    XCTAssertTrue([chart setNode:rootNode expanded:YES]);
+    XCTAssertEqualObjects(chart.visibleNodes, (@[rootNode, branch, leaf]));
+    XCTAssertFalse([chart setNode:leaf expanded:YES]);
+    [chart clear];
+    XCTAssertEqual(chart.visibleNodes.count, 0u);
+}
+
+/// 在 VoiceOver 逐项浏览饼图和蜡烛，数据刷新后音频图表读到新快照。
+- (void)testPieAndFinancialAccessibleReadings {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    pie.animationDuration = 0;
+    pie.descArr = @[@"Desktop", @"Mobile"];
+    pie.valueArr = @[@2, @6];
+    [pie showAnimation];
+    [pie accessibilityIncrement];
+    XCTAssertTrue([pie.accessibilityValue containsString:@"Desktop"]);
+    XCTAssertTrue([pie.accessibilityValue containsString:@"25"]);
+    JHFinancialChart *financial = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:1700000000];
+    JHFinancialSample *first = [[JHFinancialSample alloc] initWithDate:date open:10 high:16 low:8 close:14 volume:20];
+    [financial resetWithSamples:@[first]];
+    [financial accessibilityIncrement];
+    XCTAssertEqual(financial.selectedSampleIndex, 0u);
+    XCTAssertTrue([financial.accessibilityValue containsString:@"14"]);
+    if (@available(iOS 15.0, *)) {
+        XCTAssertEqual(pie.accessibilityChartDescriptor.series.firstObject.dataPoints.count, 2u);
+        XCTAssertEqual(financial.accessibilityChartDescriptor.series.firstObject.dataPoints.firstObject.yValue.number, 14);
+        JHFinancialSample *latest = [[JHFinancialSample alloc] initWithDate:date open:10 high:16 low:8 close:15 volume:21];
+        XCTAssertTrue([financial upsertSample:latest]);
+        XCTAssertEqual(financial.accessibilityChartDescriptor.series.firstObject.dataPoints.firstObject.yValue.number, 15);
+    }
+}
+
+/// 图表公开返回的数据可以继续作为批次输入，且被拒绝的新增不改变 X 或 Y。
+- (void)testStreamingBatchCanReusePreviouslySubmittedSeries {
+    JHLineChart *chart = [self lineChart];
+    chart.xValues = @[@0, @1];
+    chart.valueArr = @[@[@10, @20], @[@4, @5]];
+    [chart showAnimation];
+    XCTAssertTrue(([chart appendXValues:@[@2] seriesValues:@[@[@30], @[@6]]]));
+    NSArray *snapshot = chart.valueArr;
+    XCTAssertTrue(([chart appendXValues:@[@3, @4, @5] seriesValues:snapshot]));
+    XCTAssertEqualObjects(snapshot, (@[@[@10, @20, @30], @[@4, @5, @6]]));
+    XCTAssertEqualObjects(chart.xValues, (@[@0, @1, @2, @3, @4, @5]));
+    XCTAssertEqualObjects(chart.valueArr, (@[@[@10, @20, @30, @10, @20, @30], @[@4, @5, @6, @4, @5, @6]]));
+    NSArray *before = chart.valueArr;
+    XCTAssertFalse(([chart appendXValues:@[@6] seriesValues:@[@[@7], @[@(INFINITY)]]]));
+    XCTAssertEqual(chart.xValues.count, 6u);
+    XCTAssertEqualObjects(chart.valueArr, before);
+}
+
+/// 从缩放视口裁到一条样本后，唯一可见样本仍可选中。
+- (void)testStreamingSingleRetainedPointStaysVisibleAfterZoom {
+    JHLineChart *chart = [self lineChart];
+    chart.enablesViewportInteraction = YES;
+    chart.xValues = @[@0, @1, @2];
+    chart.valueArr = @[@[@1, @2, @3]];
+    [chart showAnimation];
+    XCTAssertTrue([chart setViewportFromFraction:0.75 toFraction:1]);
+    chart.streamCapacity = 1;
+    XCTAssertTrue(([chart appendXValues:@[@3] seriesValues:@[@[@4]]]));
+    XCTAssertEqualObjects(chart.xValues, (@[@3]));
+    XCTAssertEqual(chart.viewportStart, 0);
+    XCTAssertEqual(chart.viewportEnd, 1);
+    XCTAssertTrue([chart selectXValue:@3]);
+    CATextLayer *tooltip = [chart valueForKey:@"selectionText"];
+    XCTAssertEqualObjects(tooltip.string, @"3  4");
+}
+
+/// 修订不改变日期坐标或自定义标签，滚动淘汰时标签和原始点一起移动。
+- (void)testStreamingPreservesExplicitLabelsForRetainedSamples {
+    JHLineChart *chart = [self lineChart];
+    chart.xValues = @[@0, @1, @2];
+    chart.xLineDataArr = @[@"Start", @"Middle", @"End"];
+    chart.valueArr = @[@[@1, @2, @3]];
+    [chart showAnimation];
+    XCTAssertTrue([chart replaceLatestSampleValues:@[@8]]);
+    XCTAssertTrue([chart selectXValue:@2]);
+    CATextLayer *tooltip = [chart valueForKey:@"selectionText"];
+    XCTAssertEqualObjects(tooltip.string, @"End  8");
+    chart.streamCapacity = 3;
+    XCTAssertTrue(([chart appendXValues:@[@3] seriesValues:@[@[@10]]]));
+    XCTAssertEqualObjects(chart.xLineDataArr, (@[@"Middle", @"End", NSNull.null]));
+    XCTAssertTrue([chart selectXValue:@1]);
+    XCTAssertEqualObjects(tooltip.string, @"Middle  2");
+    XCTAssertTrue([chart selectXValue:@3]);
+    XCTAssertEqualObjects(tooltip.string, @"3  10");
+}
+
+/// 跨图联动接收不到对应点或区间时，旧提示和色带不应留在画面上。
+- (void)testLinkedSelectionsClearOnMissingMatch {
+    JHLineChart *chart = [self lineChart];
+    chart.xValues = @[@0, @10, @20];
+    chart.valueArr = @[@[@1, NSNull.null, @3]];
+    [chart showAnimation];
+    XCTAssertTrue([chart selectXValue:@20]);
+    CATextLayer *tooltip = [chart valueForKey:@"selectionText"];
+    XCTAssertNotNil(tooltip);
+    XCTAssertFalse(tooltip.hidden);
+    XCTAssertFalse([chart selectXValue:@25]);
+    XCTAssertTrue(tooltip.hidden);
+    XCTAssertTrue([chart selectXValue:@0]);
+    XCTAssertFalse([chart selectXValue:@10]);
+    XCTAssertTrue(tooltip.hidden);
+    XCTAssertTrue([chart selectXRangeFrom:@5 to:@15]);
+    CALayer *highlight = [chart valueForKey:@"rangeLayer"];
+    XCTAssertNotNil(highlight.superlayer);
+    XCTAssertFalse([chart selectXRangeFrom:@22 to:@25]);
+    XCTAssertNil([chart valueForKey:@"rangeLayer"]);
+    XCTAssertNil(highlight.superlayer);
 }
 @end

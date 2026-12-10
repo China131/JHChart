@@ -307,6 +307,16 @@ typedef struct {
 @property (nonatomic, copy) NSArray *displayYTicks;
 @property (nonatomic) NSUInteger leftSeriesCount;
 @property (nonatomic, copy) NSArray *displaySeries;
+@property (nonatomic, copy) NSArray *submittedLeftSeries;
+@property (nonatomic, copy) NSArray *submittedRightSeries;
+@property (nonatomic, strong) UIScrollView *legendScroll;
+@property (nonatomic, copy) NSArray *legendInputs;
+@property (nonatomic, strong) NSMutableArray *streamX;
+@property (nonatomic, strong) NSArray<NSMutableArray *> *streamSeries;
+@property (nonatomic, strong) CALayer *rangeLayer;
+@property (nonatomic) NSRange highlightedRange;
+@property (nonatomic) double highlightStart, highlightEnd;
+@property (nonatomic) NSUInteger rangeAnchor;
 @property (nonatomic) NSUInteger firstDataIndex;
 @property (nonatomic) NSUInteger leftXCount;
 @property (nonatomic) NSUInteger renderGeneration;
@@ -341,6 +351,9 @@ typedef struct {
 @end
 
 @implementation JHLineChart
+
+@synthesize xValues = _xValues;
+@synthesize valueArr = _valueArr;
 
 
 
@@ -385,6 +398,10 @@ typedef struct {
     _showValueLeadingLine = YES;
     _valueFontSize = 8;
     _viewportEnd = 1;
+    _followsLatestSamples = YES;
+    _rangeAnchor = NSNotFound;
+    _highlightStart = NAN;
+    _highlightEnd = NAN;
     _accessibilitySampleIndex = -1;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits |= UIAccessibilityTraitAdjustable;
@@ -410,6 +427,11 @@ typedef struct {
  */
 - (void)clear {
     _displaySeries = nil;
+    _submittedLeftSeries = nil;
+    _submittedRightSeries = nil;
+    _streamX = nil;
+    _streamSeries = nil;
+    [self clearXRangeSelection];
     _xLabels = nil;
     _displayXOverrides = nil;
     _displayYTicks = nil;
@@ -424,6 +446,7 @@ typedef struct {
     _accessibilitySampleIndex = -1;
     [self invalidateChartAccessibility];
     [self removePlottedSeries];
+    [self updateSeriesLegend];
 }
 
 /// 保留显式指定分类标签的意图，连续轴默认从日期或数值生成标签。
@@ -437,8 +460,7 @@ typedef struct {
     _renderGeneration++;
     [_plotLayer removeFromSuperlayer];
     _plotLayer = nil;
-    _selectionGuide.hidden = YES;
-    _selectionText.hidden = YES;
+    [self clearPointSelection];
     _isEndAnimation = NO;
     for (CALayer *layer in _layerArr) {
         [layer removeAllAnimations];
@@ -518,6 +540,8 @@ typedef struct {
  */
 -(void)setValueArr:(NSArray *)valueArr{
     
+    _streamX = nil;
+    _streamSeries = nil;
     _valueArr = valueArr;
     
     [self updateYScale];
@@ -536,12 +560,13 @@ typedef struct {
 /// 更新自动刻度，沿用显式刻度优先的规则。
 - (void)updateYScale {
     if (_customYScale) return;
-    NSArray<NSData *> *stack = [self usesStackedAreas] ? [self stackedAreaValuesForLabelCount:[self currentXLabels].count] : nil;
-    [self updateYScaleWithStack:stack];
+    NSArray<NSData *> *stack = [self stackedAreaValuesForSeries:_valueArr labelCount:[self currentXLabels].count];
+    [self updateYScaleForLeftSeries:_valueArr rightSeries:_valueBaseRightYLineArray stack:stack];
 }
 
 /// 堆叠使用累计值的范围，百分比轴使用等距的百分比刻度。
-- (void)updateYScaleWithStack:(NSArray<NSData *> *)stackedValues {
+- (void)updateYScaleForLeftSeries:(NSArray *)leftSeries rightSeries:(NSArray *)rightSeries
+                           stack:(NSArray<NSData *> *)stackedValues {
     BOOL signedAxis = [self hasNegativeY];
     double minimum = [self scaleMinimum];
     double maximum = minimum;
@@ -556,7 +581,9 @@ typedef struct {
             }
         }
     } else {
-        for (NSArray *series in _valueArr) {
+        for (NSUInteger index = 0; index < leftSeries.count; index++) {
+            if ([_hiddenSeriesIndexes containsIndex:index]) continue;
+            NSArray *series = leftSeries[index];
             for (id value in series) {
                 double number = JHLineSampleValue(value);
                 if (isfinite(number)) maximum = MAX(maximum, signedAxis ? fabs(number) : number);
@@ -600,7 +627,9 @@ typedef struct {
         _yLineDataArr = @[upper, lower];
     } else if ([self hasRightAxis]) {
         double rightMaximum = 0;
-        for (NSArray *series in _valueBaseRightYLineArray) {
+        for (NSUInteger index = 0; index < rightSeries.count; index++) {
+            if ([_hiddenSeriesIndexes containsIndex:leftSeries.count + index]) continue;
+            NSArray *series = rightSeries[index];
             for (id value in series) {
                 double number = JHLineSampleValue(value);
                 if (isfinite(number)) rightMaximum = MAX(rightMaximum, number);
@@ -824,11 +853,11 @@ typedef struct {
 }
 
 /// 逐列累计正负数值。未填报的单元格保留断点，其余系列继续累计。
-- (NSArray<NSData *> *)stackedAreaValuesForLabelCount:(NSUInteger)count {
+- (NSArray<NSData *> *)stackedAreaValuesForSeries:(NSArray *)samples labelCount:(NSUInteger)count {
     if (![self usesStackedAreas]) return nil;
-    NSMutableArray<NSMutableData *> *series = [NSMutableArray arrayWithCapacity:_valueArr.count];
+    NSMutableArray<NSMutableData *> *series = [NSMutableArray arrayWithCapacity:samples.count];
     NSUInteger columns = 0;
-    for (NSArray *values in _valueArr) {
+    for (NSArray *values in samples) {
         NSUInteger length = MIN(count, values.count);
         columns = MAX(columns, length);
         [series addObject:[NSMutableData dataWithLength:length * sizeof(JHLineStackedValue)]];
@@ -839,7 +868,7 @@ typedef struct {
         for (NSUInteger i = 0; i < series.count; i++) {
             if (column >= series[i].length / sizeof(JHLineStackedValue)) continue;
             JHLineStackedValue *values = series[i].mutableBytes;
-            double amount = JHLineSampleValue(_valueArr[i][column]);
+            double amount = [_hiddenSeriesIndexes containsIndex:i] ? NAN : JHLineSampleValue(samples[i][column]);
             values[column].amount = isfinite(amount) ? amount : NAN;
             if (percent && isfinite(amount)) {
                 NSUInteger side = amount < 0;
@@ -928,30 +957,46 @@ typedef struct {
 
 /// 启动本轮绘制，静态模式立即展示最终结果。
 - (void)showAnimation {
+    [self clearXRangeSelection];
+    [self submitLineDataWithDuration:self.animationDuration];
+}
+
+/// 为刷新或流式数据提交生成同一批坐标、数据和刻度。
+- (void)submitLineDataWithDuration:(NSTimeInterval)duration {
     [self prepareContinuousAxis];
-    _xLabels = [[NSArray alloc] initWithArray:[self currentXLabels] ?: @[] copyItems:YES];
+    _xLabels = _streamX && _continuousCoordinates ? _streamX : [[NSArray alloc] initWithArray:[self currentXLabels] ?: @[] copyItems:YES];
     _displayXOverrides = _continuousCoordinates && _hasExplicitXLabels && _xLineDataArr.count == _xLabels.count
         ? [[NSArray alloc] initWithArray:_xLineDataArr copyItems:YES] : nil;
     _leftXCount = [self hasNegativeX] && _xLabels.count ? [_xLineDataArr[0] count] : 0;
-    _leftSeriesCount = _valueArr.count;
-    NSMutableArray *seriesSnapshot = [NSMutableArray arrayWithCapacity:_leftSeriesCount];
-    for (NSArray *series in _valueArr) {
-        [seriesSnapshot addObject:[[NSArray alloc] initWithArray:series copyItems:YES]];
-    }
-    if ([self hasRightAxis]) {
-        for (NSArray *series in _valueBaseRightYLineArray) {
-            [seriesSnapshot addObject:[[NSArray alloc] initWithArray:series copyItems:YES]];
-        }
-    }
-    _displaySeries = seriesSnapshot;
-    _cachedViewportStacks = [self stackedAreaValuesForLabelCount:_xLabels.count];
-    if (!_customYScale) [self updateYScaleWithStack:_cachedViewportStacks];
+    _submittedLeftSeries = _streamSeries ?: [self snapshotSeries:_valueArr];
+    _submittedRightSeries = [self hasRightAxis] ? [self snapshotSeries:_valueBaseRightYLineArray] : @[];
+    [self refreshSubmittedSeriesWithDuration:duration];
+}
+
+/// 冻结尚可被调用方编辑的嵌套数组和字符串。
+- (NSArray *)snapshotSeries:(NSArray *)input {
+    NSMutableArray *series = [NSMutableArray arrayWithCapacity:input.count];
+    for (NSArray *samples in input) [series addObject:[[NSArray alloc] initWithArray:samples copyItems:YES]];
+    return series;
+}
+
+/// 图例重新投影时只使用已经提交的系列，不读取待提交的数据。
+- (void)refreshSubmittedSeriesWithDuration:(NSTimeInterval)duration {
+    _leftSeriesCount = _submittedLeftSeries.count;
+    NSArray *right = [self hasRightAxis] ? _submittedRightSeries : @[];
+    NSMutableArray *visible = [NSMutableArray arrayWithCapacity:_leftSeriesCount + right.count];
+    for (NSArray *series in _submittedLeftSeries) [visible addObject:[_hiddenSeriesIndexes containsIndex:visible.count] ? @[] : series];
+    for (NSArray *series in right) [visible addObject:[_hiddenSeriesIndexes containsIndex:visible.count] ? @[] : series];
+    _displaySeries = visible;
+    _cachedViewportStacks = [self stackedAreaValuesForSeries:_submittedLeftSeries labelCount:_xLabels.count];
+    if (!_customYScale) [self updateYScaleForLeftSeries:_submittedLeftSeries rightSeries:right stack:_cachedViewportStacks];
     _displayYTicks = [[NSArray alloc] initWithArray:_yLineDataArr ?: @[] copyItems:YES];
     _accessibilitySampleIndex = -1;
     _viewportRawValues = nil;
     _viewportBlocks = nil;
     [self invalidateChartAccessibility];
-    [self renderLineWithDuration:self.animationDuration];
+    [self updateSeriesLegend];
+    [self renderLineWithDuration:duration];
 }
 
 /// 首次布局和尺寸变化时重新投影已有数据，避免重复启动动画。
@@ -981,6 +1026,7 @@ typedef struct {
         [self.layer insertSublayer:_plotLayer atIndex:0];
     }
     [self configValueDataArrayWithStack:stackedValues];
+    [self drawSelectedRange];
     NSData *stackSelection = [self sharedStackedPathSelection];
     NSUInteger generation = _renderGeneration;
     [CATransaction begin];
@@ -1144,7 +1190,7 @@ typedef struct {
     CAShapeLayer *stroke = [CAShapeLayer layer];
     stroke.path = path.CGPath;
     stroke.fillColor = UIColor.clearColor.CGColor;
-    UIColor *color = index < _valueLineColorArr.count ? _valueLineColorArr[index] : UIColor.orangeColor;
+    UIColor *color = [self colorForLineSeries:index];
     stroke.strokeColor = color.CGColor;
     stroke.lineWidth = _animationPathWidth > 0 ? _animationPathWidth : 2;
     if (duration > 0) {
@@ -1445,6 +1491,10 @@ typedef struct {
 /// 手势位移映射到当前窗口覆盖的业务范围。
 - (void)handleLinePan:(UIPanGestureRecognizer *)gesture {
     if ([self hasNegativeX]) return;
+    if (_enablesRangeSelection) {
+        [self handleRangePan:gesture];
+        return;
+    }
     if (gesture.state == UIGestureRecognizerStateBegan) {
         _gestureStart = _viewportStart;
         _gestureEnd = _viewportEnd;
@@ -1523,26 +1573,26 @@ typedef struct {
         }
     }
     if (index == NSNotFound) {
-        _selectionGuide.hidden = YES;
-        _selectionText.hidden = YES;
+        [self clearPointSelection];
         return NO;
     }
     double value = JHLineSampleValue(_displaySeries[series][index]);
-    [self showSelectionAtPoint:selected plot:plot
-                          text:[NSString stringWithFormat:@"%@  %.8g", [self displayLabelAtIndex:index], value]];
-    if (_selectionHandler) _selectionHandler(self, series, index, value);
+    [self presentSelection:index series:series value:value point:selected plot:plot notify:YES];
     return YES;
 }
 
 /// 选择提示复用两个图层，避免拖动时重新绘制数据系列。
-- (void)showSelectionAtPoint:(CGPoint)point plot:(CGRect)plot text:(NSString *)text {
+- (void)showSelectionAtPoint:(CGPoint)point plot:(CGRect)plot text:(id)text {
     if (!_selectionGuide) {
         _selectionGuide = [CAShapeLayer layer];
+        _selectionGuide.zPosition = 2;
         _selectionGuide.strokeColor = UIColor.grayColor.CGColor;
         _selectionGuide.fillColor = UIColor.clearColor.CGColor;
         _selectionGuide.lineDashPattern = @[@3, @3];
         _selectionText = [CATextLayer layer];
+        _selectionText.zPosition = 2;
         _selectionText.fontSize = 12;
+        _selectionText.wrapped = YES;
         _selectionText.alignmentMode = kCAAlignmentCenter;
         _selectionText.backgroundColor = UIColor.darkGrayColor.CGColor;
         _selectionText.foregroundColor = UIColor.whiteColor.CGColor;
@@ -1554,7 +1604,13 @@ typedef struct {
     UIBezierPath *path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(point.x - 4, point.y - 4, 8, 8)];
     [path moveToPoint:CGPointMake(point.x, CGRectGetMinY(plot))];
     [path addLineToPoint:CGPointMake(point.x, CGRectGetMaxY(plot))];
-    CGFloat width = MIN(plot.size.width, ceil([text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width) + 12);
+    NSString *plain = [text isKindOfClass:NSAttributedString.class] ? [(NSAttributedString *)text string] : text;
+    NSArray<NSString *> *lines = [plain componentsSeparatedByString:@"\n"];
+    NSDictionary *font = @{NSFontAttributeName:[UIFont systemFontOfSize:12]};
+    CGFloat width = 0;
+    for (NSString *line in lines) width = MAX(width, ceil([line sizeWithAttributes:font].width));
+    width = MIN(plot.size.width, width + 12);
+    CGFloat height = MIN(plot.size.height, 4 + 15 * lines.count);
     CGFloat x = MAX(CGRectGetMinX(plot), MIN(CGRectGetMaxX(plot) - width, point.x - width / 2));
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -1563,7 +1619,7 @@ typedef struct {
     _selectionGuide.path = path.CGPath;
     _selectionText.contentsScale = self.contentScaleFactor;
     _selectionText.string = text;
-    _selectionText.frame = CGRectMake(x, CGRectGetMinY(plot), width, 18);
+    _selectionText.frame = CGRectMake(x, CGRectGetMinY(plot), width, height);
     [CATransaction commit];
 }
 
@@ -1695,14 +1751,11 @@ typedef struct {
         }
     }
     if (index == NSNotFound) {
-        _selectionGuide.hidden = YES;
-        _selectionText.hidden = YES;
+        [self clearPointSelection];
         return NO;
     }
     double value = ((const double *)_viewportRawValues[series].bytes)[index];
-    [self showSelectionAtPoint:selected plot:plot
-                          text:[NSString stringWithFormat:@"%@  %.8g", [self displayLabelAtIndex:index], value]];
-    if (_selectionHandler) _selectionHandler(self, series, index, value);
+    [self presentSelection:index series:series value:value point:selected plot:plot notify:YES];
     return YES;
 }
 
@@ -1726,11 +1779,426 @@ typedef struct {
         NSArray *values = _displaySeries[i];
         double value = (NSUInteger)position < values.count ? JHLineSampleValue(values[position]) : NAN;
         if (!isfinite(value)) continue;
-        NSString *name = i < self.chartAccessibilitySeriesNames.count ? self.chartAccessibilitySeriesNames[i] :
-            [NSString stringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)i + 1];
+        NSString *name = [self accessibilityNameForSeries:i];
         NSString *number = [NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterDecimalStyle];
         [parts addObject:[NSString stringWithFormat:@"%@ %@", name, number]];
     }
     self.accessibilityValue = [parts componentsJoinedByString:@", "];
 }
+
+/// 长度和类型统一校验，日期与数值坐标不能混用。
+static double JHLineDomainValue(id value, BOOL dates) {
+    if (dates) return [value isKindOfClass:NSDate.class] ? [value timeIntervalSinceReferenceDate] : NAN;
+    return [value isKindOfClass:NSNumber.class] ? [value doubleValue] : NAN;
+}
+
+/// 把业务坐标映射到当前提交的数据域。
+- (double)fractionForDomainValue:(id)value {
+    if (!_continuousCoordinates) return NAN;
+    BOOL dates = [_xLabels.firstObject isKindOfClass:NSDate.class];
+    double first = JHLineDomainValue(_xLabels.firstObject, dates);
+    double last = JHLineDomainValue(_xLabels.lastObject, dates);
+    double x = JHLineDomainValue(value, dates);
+    if (!isfinite(x)) return NAN;
+    if (last == first) return x == first ? 0 : x < first ? -1 : 2;
+    if (x < first) return -1;
+    if (x > last) return 2;
+    if (!isfinite(last - first)) return (x * 0.5 - first * 0.5) / (last * 0.5 - first * 0.5);
+    return (x - first) / (last - first);
+}
+
+/// 获取屏幕 X 对应的最近样本，可将搜索范围限制在视口内。
+- (NSUInteger)nearestIndexForFraction:(double)fraction range:(NSRange)range {
+    if (!range.length || !isfinite(fraction)) return NSNotFound;
+    NSUInteger next = [self axisIndexForFraction:fraction upper:NO];
+    if (next <= range.location) return range.location;
+    if (next >= NSMaxRange(range)) return NSMaxRange(range) - 1;
+    return [self axisFractionAtIndex:next] - fraction < fraction - [self axisFractionAtIndex:next - 1] ? next : next - 1;
+}
+
+/// 已显示的系列范围保留原索引，缺测和隐藏项跳过。
+- (NSDictionary<NSNumber *, NSNumber *> *)visibleValuesAtIndex:(NSUInteger)index {
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    for (NSUInteger series = 0; series < _displaySeries.count; series++) {
+        NSArray *samples = _displaySeries[series];
+        if (index >= samples.count) continue;
+        double value = JHLineSampleValue(samples[index]);
+        if (isfinite(value)) values[@(series)] = @(value);
+    }
+    return values;
+}
+
+/// 公开名称优先，语音名称和默认名称用作回退。
+- (NSString *)nameForSeries:(NSUInteger)series {
+    if (series < _seriesNames.count) return _seriesNames[series];
+    if (series < self.chartAccessibilitySeriesNames.count) return self.chartAccessibilitySeriesNames[series];
+    return [NSString stringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)series + 1];
+}
+
+/// 朗读可以单独指定名称，其他情况下与图例一致。
+- (NSString *)accessibilityNameForSeries:(NSUInteger)series {
+    if (series < self.chartAccessibilitySeriesNames.count) return self.chartAccessibilitySeriesNames[series];
+    return [self nameForSeries:series];
+}
+
+/// 复用描边颜色，使图例和读取提示保持一致。
+- (UIColor *)colorForLineSeries:(NSUInteger)series {
+    return series < _valueLineColorArr.count ? _valueLineColorArr[series] : UIColor.orangeColor;
+}
+
+/// 用户选点同时通知旧接口和按业务坐标对齐的新接口。
+- (void)presentSelection:(NSUInteger)index series:(NSUInteger)series value:(double)value
+                   point:(CGPoint)point plot:(CGRect)plot notify:(BOOL)notify {
+    NSDictionary *values = (_showsAllSeriesInSelection || _domainSelectionHandler) ? [self visibleValuesAtIndex:index] : nil;
+    id text = [NSString stringWithFormat:@"%@  %.8g", [self displayLabelAtIndex:index], value];
+    if (_showsAllSeriesInSelection) {
+        NSDictionary *style = @{NSForegroundColorAttributeName:UIColor.whiteColor};
+        NSMutableAttributedString *callout = [[NSMutableAttributedString alloc]
+            initWithString:[[self displayLabelAtIndex:index] description] attributes:style];
+        for (NSNumber *key in [[values allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            NSUInteger i = key.unsignedIntegerValue;
+            NSString *row = [NSString stringWithFormat:@"\n● %@  %.8g", [self nameForSeries:i], [values[key] doubleValue]];
+            NSUInteger start = callout.length;
+            [callout appendAttributedString:[[NSAttributedString alloc] initWithString:row attributes:style]];
+            [callout addAttribute:NSForegroundColorAttributeName value:[self colorForLineSeries:i] range:NSMakeRange(start + 1, 1)];
+        }
+        [callout addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:12] range:NSMakeRange(0, callout.length)];
+        text = callout;
+    }
+    [self showSelectionAtPoint:point plot:plot text:text];
+    if (!notify) return;
+    id domain = _xLabels[index];
+    if (_selectionHandler) _selectionHandler(self, series, index, value);
+    if (_domainSelectionHandler) _domainSelectionHandler(self, domain, values);
+}
+
+/// 清除点读数，使目标图没有对应样本时不会显示旧选择。
+- (void)clearPointSelection {
+    _selectionGuide.hidden = YES;
+    _selectionText.hidden = YES;
+}
+
+/// 按实际坐标联动，避免转发程序选择形成循环。
+- (BOOL)selectXValue:(id)xValue {
+    [self layoutIfNeeded];
+    [self clearPointSelection];
+    double fraction = [self fractionForDomainValue:xValue];
+    if (!isfinite(fraction)) return NO;
+    double start = _enablesViewportInteraction ? _viewportStart : 0;
+    double end = _enablesViewportInteraction ? _viewportEnd : 1;
+    if (fraction < start || fraction > end) return NO;
+    NSUInteger index = [self nearestIndexForFraction:fraction range:[self viewportIndexesIncludingNeighbors:NO]];
+    if (index == NSNotFound || index < _firstDataIndex) return NO;
+    NSDictionary *values = [self visibleValuesAtIndex:index];
+    NSNumber *key = [[values.allKeys sortedArrayUsingSelector:@selector(compare:)] firstObject];
+    if (!key) return NO;
+    NSUInteger series = key.unsignedIntegerValue;
+    CGPoint point;
+    if (_sampledViewport) {
+        point = [self viewportPointForSeries:series index:index];
+    } else {
+        const CGPoint *points = _pointSeries[series].bytes;
+        point = points[index - _firstDataIndex];
+    }
+    if (!isfinite(point.y)) return NO;
+    [self presentSelection:index series:series value:[values[key] doubleValue] point:point
+                      plot:[self selectionPlot] notify:NO];
+    return YES;
+}
+
+/// 选择图层与视口使用相同的绘图区。
+- (CGRect)selectionPlot {
+    return CGRectMake(CGRectGetMinX(self.bounds) + self.contentInsets.left,
+                      CGRectGetMinY(self.bounds) + self.contentInsets.top, _xLength, _yLength);
+}
+
+/// 同步选区用原始 X 端点，兼容不同采样频率。
+- (BOOL)selectXRangeFrom:(id)lower to:(id)upper {
+    [self layoutIfNeeded];
+    double first = [self fractionForDomainValue:lower], last = [self fractionForDomainValue:upper];
+    if (!isfinite(first) || !isfinite(last) || first > last || last < 0 || first > 1) {
+        [self clearXRangeSelection];
+        return NO;
+    }
+    NSUInteger start = [self axisIndexForFraction:first upper:NO];
+    NSUInteger end = [self axisIndexForFraction:last upper:YES];
+    _highlightedRange = NSMakeRange(start, end - start);
+    _highlightStart = MAX(0, first);
+    _highlightEnd = MIN(1, last);
+    [self drawSelectedRange];
+    return YES;
+}
+
+/// 移除显式选区。
+- (void)clearXRangeSelection {
+    _highlightedRange = NSMakeRange(0, 0);
+    _highlightStart = NAN;
+    _highlightEnd = NAN;
+    [_rangeLayer removeFromSuperlayer];
+    _rangeLayer = nil;
+    _rangeAnchor = NSNotFound;
+}
+
+/// 选区随缩放投影并裁剪到实际数据窗口。
+- (void)drawSelectedRange {
+    if (!isfinite(_highlightStart) || !_xLabels.count || [self hasNegativeX]) {
+        _rangeLayer.hidden = YES;
+        return;
+    }
+    CGRect plot = [self selectionPlot];
+    double start = _enablesViewportInteraction ? _viewportStart : 0;
+    double end = _enablesViewportInteraction ? _viewportEnd : 1;
+    CGFloat width = MAX(0, plot.size.width - kXandYSpaceForSuperView);
+    CGFloat left = CGRectGetMinX(plot) + width * ((MAX(start, _highlightStart) - start) / (end - start));
+    CGFloat right = CGRectGetMinX(plot) + width * ((MIN(end, _highlightEnd) - start) / (end - start));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_rangeLayer) {
+        _rangeLayer = [CALayer layer];
+        _rangeLayer.backgroundColor = [UIColor colorWithRed:0.17 green:0.42 blue:0.79 alpha:0.16].CGColor;
+        _rangeLayer.zPosition = 1;
+        [self.layer addSublayer:_rangeLayer];
+    }
+    _rangeLayer.hidden = left > right || CGRectIsEmpty(plot);
+    _rangeLayer.frame = CGRectMake(left, plot.origin.y, MAX(1, right - left), plot.size.height);
+    [CATransaction commit];
+}
+
+/// 单指在选区模式下拖动，结束后报告闭区间的两端。
+- (void)handleRangePan:(UIPanGestureRecognizer *)gesture {
+    CGPoint point = [gesture locationInView:self];
+    CGRect plot = [self selectionPlot];
+    double fraction = _viewportStart + (point.x - CGRectGetMinX(plot)) /
+        MAX(1, _xLength - kXandYSpaceForSuperView) * (_viewportEnd - _viewportStart);
+    NSUInteger current = [self nearestIndexForFraction:fraction range:[self viewportIndexesIncludingNeighbors:NO]];
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        _rangeAnchor = CGRectContainsPoint(plot, point) ? current : NSNotFound;
+    }
+    if (gesture.state == UIGestureRecognizerStateCancelled) {
+        [self clearXRangeSelection];
+        return;
+    }
+    if (_rangeAnchor == NSNotFound || current == NSNotFound || _rangeAnchor >= _xLabels.count) return;
+    NSUInteger start = MIN(_rangeAnchor, current), end = MAX(_rangeAnchor, current);
+    _highlightedRange = NSMakeRange(start, end - start + 1);
+    _highlightStart = [self axisFractionAtIndex:start];
+    _highlightEnd = [self axisFractionAtIndex:end];
+    [self drawSelectedRange];
+    if (gesture.state == UIGestureRecognizerStateEnded && _rangeSelectionHandler) {
+        _rangeSelectionHandler(self, _xLabels[start], _xLabels[end]);
+    }
+}
+
+/// 以独立视图提供触摸和 VoiceOver 都能操作的图例按钮。
+- (UIScrollView *)seriesLegendView {
+    if (!_legendScroll) {
+        _legendScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+        _legendScroll.showsHorizontalScrollIndicator = NO;
+        [self updateSeriesLegend];
+    }
+    return _legendScroll;
+}
+
+/// 当前显示状态与系列名同步到图例。
+- (void)updateSeriesLegend {
+    if (!_legendScroll) return;
+    NSMutableArray *style = [NSMutableArray arrayWithCapacity:_displaySeries.count];
+    for (NSUInteger i = 0; i < _displaySeries.count; i++) [style addObject:@[[self nameForSeries:i], [self colorForLineSeries:i]]];
+    NSArray *inputs = @[style, _hiddenSeriesIndexes ?: [NSIndexSet indexSet]];
+    if ([_legendInputs isEqualToArray:inputs]) return;
+    _legendInputs = inputs;
+    for (UIView *view in _legendScroll.subviews.copy) [view removeFromSuperview];
+    CGFloat x = 0;
+    for (NSUInteger i = 0; i < _displaySeries.count; i++) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.tag = i;
+        if (@available(iOS 8.2, *)) {
+            button.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        } else {
+            button.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        }
+        NSString *name = [self nameForSeries:i];
+        NSString *label = [@"●  " stringByAppendingString:name];
+        BOOL hidden = [_hiddenSeriesIndexes containsIndex:i];
+        [button setTitle:label forState:UIControlStateNormal];
+        [button setTitleColor:[self colorForLineSeries:i] forState:UIControlStateNormal];
+        button.alpha = hidden ? 0.45 : 1;
+        button.accessibilityLabel = name;
+        button.accessibilityValue = hidden ? NSLocalizedString(@"Hidden", nil) : NSLocalizedString(@"Visible", nil);
+        [button addTarget:self action:@selector(toggleLegendSeries:) forControlEvents:UIControlEventTouchUpInside];
+        CGFloat width = MAX(44, ceil([label sizeWithAttributes:@{NSFontAttributeName:button.titleLabel.font}].width) + 20);
+        button.frame = CGRectMake(x, 0, width, 44);
+        [_legendScroll addSubview:button];
+        x += width;
+    }
+    _legendScroll.contentSize = CGSizeMake(x, 44);
+}
+
+/// 开关通过同一个公开属性生效。
+- (void)toggleLegendSeries:(UIButton *)button {
+    NSMutableIndexSet *hidden = [_hiddenSeriesIndexes mutableCopy] ?: [NSMutableIndexSet indexSet];
+    if ([hidden containsIndex:button.tag]) [hidden removeIndex:button.tag];
+    else [hidden addIndex:button.tag];
+    self.hiddenSeriesIndexes = hidden;
+}
+
+/// 重新投影可见系列，自动轴与堆叠总量也跟随图例。
+- (void)setHiddenSeriesIndexes:(NSIndexSet *)indexes {
+    if (_hiddenSeriesIndexes == indexes || [_hiddenSeriesIndexes isEqual:indexes]) return;
+    _hiddenSeriesIndexes = [indexes copy];
+    if (_displaySeries) [self refreshSubmittedSeriesWithDuration:0];
+}
+
+/// 将系列名称即时同步到图例和 VoiceOver。
+- (void)setSeriesNames:(NSArray<NSString *> *)names {
+    _seriesNames = [names copy];
+    [self updateSeriesLegend];
+    [self invalidateChartAccessibility];
+}
+
+/// 外部替换 X 后结束当前流，下一次追加重新使用新的数据源。
+- (void)setXValues:(NSArray *)xValues {
+    _streamX = nil;
+    _streamSeries = nil;
+    _xValues = [xValues copy];
+}
+
+/// 公开数组保留值语义，调用方不会观察到途中的流式写入。
+- (NSArray *)xValues { return [_xValues copy]; }
+
+/// 流式数据由图表维护，读取时返回稳定快照以保护内部数组。
+- (NSArray *)valueArr { return _streamSeries ? [self snapshotSeries:_streamSeries] : _valueArr; }
+
+/// 在修改图表数据前，将本批原值转换成有限数字或缺测值。
+static NSArray *JHLineStreamBatch(NSArray *batch) {
+    NSMutableArray *samples = [NSMutableArray arrayWithCapacity:batch.count];
+    for (id value in batch) {
+        if (value == NSNull.null) {
+            [samples addObject:value];
+        } else {
+            if (![value respondsToSelector:@selector(doubleValue)]) return nil;
+            double number = [value doubleValue];
+            if (!isfinite(number)) return nil;
+            [samples addObject:@(number)];
+        }
+    }
+    return samples;
+}
+
+/// 追加时让标签随原始样本移动，新样本默认显示其业务坐标。
+- (void)appendStreamLabels:(NSUInteger)count afterSamples:(NSUInteger)previousCount dropping:(NSUInteger)expiredCount {
+    if (!_hasExplicitXLabels || !_xLineDataArr.count) return;
+    NSMutableArray *labels = [_xLineDataArr mutableCopy];
+    if (previousCount && labels.count == previousCount) {
+        for (NSUInteger index = 0; index < count; index++) [labels addObject:NSNull.null];
+    } else if (previousCount || labels.count != count) {
+        _xLineDataArr = @[];
+        return;
+    }
+    if (expiredCount) [labels removeObjectsInRange:NSMakeRange(0, expiredCount)];
+    _xLineDataArr = [labels copy];
+}
+
+/// 追加只写入新批次，容量溢出时按批丢弃最早的数据。
+- (BOOL)appendXValues:(NSArray *)xValues seriesValues:(NSArray<NSArray *> *)seriesValues {
+    if (!xValues.count || !seriesValues.count || [self hasNegativeX] || [self hasRightAxis]) return NO;
+    if (_valueArr.count && _valueArr.count != seriesValues.count) return NO;
+    NSArray *oldX = _xValues;
+    NSUInteger oldCount = oldX.count;
+    NSArray *newX = [xValues copy];
+    BOOL dates = [(oldX.firstObject ?: newX.firstObject) isKindOfClass:NSDate.class];
+    double previous = oldX.count ? JHLineDomainValue(oldX.lastObject, dates) : -INFINITY;
+    if (isnan(previous)) return NO;
+    for (id x in newX) {
+        double current = JHLineDomainValue(x, dates);
+        if (!isfinite(current) || current <= previous) return NO;
+        previous = current;
+    }
+    NSMutableArray<NSArray *> *newSeries = [NSMutableArray arrayWithCapacity:seriesValues.count];
+    for (NSUInteger i = 0; i < seriesValues.count; i++) {
+        NSArray *batch = seriesValues[i];
+        if (batch.count != newX.count || (_valueArr.count && [_valueArr[i] count] != oldCount)) return NO;
+        NSArray *samples = JHLineStreamBatch(batch);
+        if (!samples) return NO;
+        [newSeries addObject:samples];
+    }
+    if (oldX.count && !_valueArr.count) return NO;
+    if (!_streamX) {
+        previous = -INFINITY;
+        for (id x in oldX) {
+            double current = JHLineDomainValue(x, dates);
+            if (!isfinite(current) || current < previous) return NO;
+            previous = current;
+        }
+        _streamX = [oldX mutableCopy] ?: [NSMutableArray array];
+        NSMutableArray *series = [NSMutableArray arrayWithCapacity:seriesValues.count];
+        for (NSUInteger i = 0; i < seriesValues.count; i++) {
+            NSArray *existing = _valueArr.count ? _valueArr[i] : @[];
+            [series addObject:[[[NSArray alloc] initWithArray:existing copyItems:YES] mutableCopy]];
+        }
+        _streamSeries = series;
+        _valueArr = series;
+        _xValues = _streamX;
+    }
+    double first = JHLineDomainValue(_streamX.firstObject, dates), last = JHLineDomainValue(_streamX.lastObject, dates);
+    double span = _viewportEnd - _viewportStart;
+    BOOL following = _followsLatestSamples && _viewportEnd == 1;
+    double visibleStart = first * (1 - _viewportStart) + last * _viewportStart;
+    double visibleEnd = first * (1 - _viewportEnd) + last * _viewportEnd;
+    [_streamX addObjectsFromArray:newX];
+    for (NSUInteger i = 0; i < _streamSeries.count; i++) [_streamSeries[i] addObjectsFromArray:newSeries[i]];
+    NSUInteger expiredCount = 0;
+    if (_streamCapacity && _streamX.count > _streamCapacity) {
+        expiredCount = _streamX.count - _streamCapacity;
+        NSRange expired = NSMakeRange(0, expiredCount);
+        [_streamX removeObjectsInRange:expired];
+        for (NSMutableArray *series in _streamSeries) [series removeObjectsInRange:expired];
+    }
+    [self appendStreamLabels:newX.count afterSamples:oldCount dropping:expiredCount];
+    first = JHLineDomainValue(_streamX.firstObject, dates);
+    double newLast = JHLineDomainValue(_streamX.lastObject, dates);
+    if (newLast == first) {
+        _viewportStart = 0;
+        _viewportEnd = 1;
+    } else if (isfinite(visibleStart) && isfinite(visibleEnd) && isfinite(newLast - first) && (span < 1 || !following)) {
+        double width = MAX(0.000001, MIN(1, (visibleEnd - visibleStart) / (newLast - first)));
+        double start = following ? 1 - width : MAX(0, MIN(1 - width, (visibleStart - first) / (newLast - first)));
+        _viewportStart = start;
+        _viewportEnd = following ? 1 : MIN(1, start + width);
+    }
+    [self clearXRangeSelection];
+    [self submitLineDataWithDuration:0];
+    return YES;
+}
+
+/// 修订末点，首次修订时保存现有数据的内部副本。
+- (BOOL)replaceLatestSampleValues:(NSArray *)values {
+    if (!_xValues.count || !values.count || values.count != _valueArr.count || [self hasNegativeX] || [self hasRightAxis]) return NO;
+    NSArray *latest = JHLineStreamBatch(values);
+    if (!latest) return NO;
+    for (NSArray *series in _valueArr) if (series.count != _xValues.count) return NO;
+    if (!_streamSeries) {
+        BOOL dates = [_xValues.firstObject isKindOfClass:NSDate.class];
+        double previous = -INFINITY;
+        for (id x in _xValues) {
+            double current = JHLineDomainValue(x, dates);
+            if (!isfinite(current) || current < previous) return NO;
+            previous = current;
+        }
+    }
+    if (!_streamSeries) {
+        NSMutableArray *series = [NSMutableArray arrayWithCapacity:values.count];
+        for (NSArray *samples in _valueArr) [series addObject:[[[NSArray alloc] initWithArray:samples copyItems:YES] mutableCopy]];
+        _streamSeries = series;
+        _streamX = [_xValues mutableCopy];
+        _xValues = _streamX;
+        _valueArr = series;
+    }
+    for (NSUInteger i = 0; i < latest.count; i++) {
+        _streamSeries[i][_streamX.count - 1] = latest[i];
+    }
+    [self submitLineDataWithDuration:0];
+    return YES;
+}
+
 @end

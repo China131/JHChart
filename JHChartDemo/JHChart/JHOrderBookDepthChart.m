@@ -1,0 +1,98 @@
+#import "JHOrderBookDepthChart.h"
+#import <float.h>
+
+@implementation JHOrderBookLevel
+/// 记录调用方提供的一个价位和对应挂单量。
+- (instancetype)initWithPrice:(double)price quantity:(double)quantity {
+    if ((self = [super init])) {
+        _price = price;
+        _quantity = quantity;
+    }
+    return self;
+}
+@end
+
+@interface JHOrderBookDepthChart ()
+@property (nonatomic, strong) NSNumber *bestBid;
+@property (nonatomic, strong) NSNumber *bestAsk;
+@property (nonatomic, copy) NSArray<JHOrderBookLevel *> *cumulativeBids;
+@property (nonatomic, copy) NSArray<JHOrderBookLevel *> *cumulativeAsks;
+@end
+
+@implementation JHOrderBookDepthChart
+
+/// 合并重复价位，从最优价向外累加。
+- (NSArray<JHOrderBookLevel *> *)cumulativeLevels:(NSArray<JHOrderBookLevel *> *)levels bids:(BOOL)bids {
+    NSMutableDictionary<NSNumber *, NSNumber *> *quantities = [NSMutableDictionary dictionary];
+    for (JHOrderBookLevel *level in levels) {
+        if (!isfinite(level.price) || level.price <= 0 || !isfinite(level.quantity) || level.quantity <= 0) continue;
+        NSNumber *price = @(level.price);
+        quantities[price] = @(MIN(DBL_MAX, quantities[price].doubleValue + level.quantity));
+    }
+    NSArray *prices = [quantities.allKeys sortedArrayUsingSelector:@selector(compare:)];
+    id<NSFastEnumeration> ordered = bids ? (id)prices.reverseObjectEnumerator : prices;
+    NSMutableArray *cumulative = [NSMutableArray arrayWithCapacity:prices.count];
+    double total = 0;
+    for (NSNumber *price in ordered) {
+        total = MIN(DBL_MAX, total + quantities[price].doubleValue);
+        [cumulative addObject:[[JHOrderBookLevel alloc] initWithPrice:price.doubleValue quantity:total]];
+    }
+    return cumulative;
+}
+
+/// 每个价位只提交一组真实累计值，由阶梯模式绘制垂直跳变。
+- (void)showAnimation {
+    _cumulativeBids = [self cumulativeLevels:_bids bids:YES];
+    _cumulativeAsks = [self cumulativeLevels:_asks bids:NO];
+    self.bestBid = _cumulativeBids.count ? @(_cumulativeBids.firstObject.price) : nil;
+    self.bestAsk = _cumulativeAsks.count ? @(_cumulativeAsks.firstObject.price) : nil;
+    NSArray<JHOrderBookLevel *> *bids = [_cumulativeBids.reverseObjectEnumerator allObjects];
+    NSArray<JHOrderBookLevel *> *asks = _cumulativeAsks;
+    NSMutableOrderedSet<NSNumber *> *unique = [NSMutableOrderedSet orderedSet];
+    for (JHOrderBookLevel *level in bids) [unique addObject:@(level.price)];
+    for (JHOrderBookLevel *level in asks) [unique addObject:@(level.price)];
+    NSArray<NSNumber *> *prices = [unique.array sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray *xs = [NSMutableArray array], *buy = [NSMutableArray array], *sell = [NSMutableArray array];
+    NSUInteger b = 0, a = 0;
+    for (NSNumber *number in prices) {
+        double price = number.doubleValue;
+        while (b + 1 < bids.count && bids[b + 1].price <= price) b++;
+        BOOL bidActive = bids.count && price >= bids.firstObject.price && price <= bids.lastObject.price;
+        id bid = bidActive ? @(bids[b].quantity) : NSNull.null;
+        if (a < asks.count && asks[a].price == price) a++;
+        BOOL askActive = a && price <= asks.lastObject.price;
+        id ask = askActive ? @(asks[a - 1].quantity) : NSNull.null;
+        [xs addObject:number];
+        [buy addObject:bid];
+        [sell addObject:ask];
+    }
+    self.xLineDataArr = @[];
+    self.xValues = xs;
+    self.valueArr = @[buy, sell];
+    self.stepMode = JHLineChartStepModeAfter;
+    self.contentFill = YES;
+    self.hasPoint = YES;
+    self.showPointDescription = NO;
+    self.showValueLeadingLine = NO;
+    if (!self.seriesNames.count) self.seriesNames = @[NSLocalizedString(@"Bids", nil), NSLocalizedString(@"Asks", nil)];
+    if (self.valueLineColorArr.count < 2) {
+        self.valueLineColorArr = @[[UIColor colorWithRed:0.09 green:0.45 blue:0.33 alpha:1],
+                                  [UIColor colorWithRed:0.75 green:0.25 blue:0.22 alpha:1]];
+    }
+    self.pointColorArr = self.valueLineColorArr;
+    if (self.contentFillColorArr.count < 2) {
+        self.contentFillColorArr = @[[self.valueLineColorArr[0] colorWithAlphaComponent:0.20],
+                                    [self.valueLineColorArr[1] colorWithAlphaComponent:0.20]];
+    }
+    [super showAnimation];
+}
+
+/// 清空累计与最优价快照。
+- (void)clear {
+    _cumulativeBids = @[];
+    _cumulativeAsks = @[];
+    self.bestBid = nil;
+    self.bestAsk = nil;
+    [super clear];
+}
+@end

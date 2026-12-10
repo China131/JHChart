@@ -1,4 +1,5 @@
 #import "JHFinancialChart.h"
+#import "JHChartAccessibilityInternal.h"
 #import "JHFinancialIndicatorsInternal.h"
 
 // 小批量同步更新，长历史的递推计算与行情摘要交给后台。
@@ -531,6 +532,9 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _denseBarDirtyFrom = NSNotFound;
     _vwapTimeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
     _gesturesEnabled = YES;
+    self.isAccessibilityElement = YES;
+    self.accessibilityLabel = NSLocalizedString(@"Candlestick chart", nil);
+    self.accessibilityTraits |= UIAccessibilityTraitAdjustable;
     _risingColor = [UIColor colorWithRed:0.12 green:0.58 blue:0.40 alpha:1];
     _fallingColor = [UIColor colorWithRed:0.79 green:0.26 blue:0.24 alpha:1];
     _flatColor = UIColor.darkGrayColor;
@@ -1154,6 +1158,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 - (void)applyVisibleRange:(NSRange)range {
     _visibleRange = range;
     if (!NSLocationInRange(_selectedSampleIndex, _visibleRange)) _selectedSampleIndex = NSNotFound;
+    [self refreshFinancialAccessibility];
     _needsScale = YES;
     [self setNeedsDisplay];
 }
@@ -1252,6 +1257,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _resizingIndicatorPanel = JHFinancialIndicatorNone;
     _visibleRange = NSMakeRange(0, 0);
     _selectedSampleIndex = NSNotFound;
+    [self refreshFinancialAccessibility];
     [self setNeedsDisplay];
 }
 
@@ -1261,6 +1267,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     NSUInteger selection = sample ? index : NSNotFound;
     if (selection == _selectedSampleIndex) return;
     _selectedSampleIndex = selection;
+    [self updateSpokenCandle];
     [_readout setNeedsDisplay];
     if (sample && [_delegate respondsToSelector:@selector(financialChart:didSelectSample:index:)]) {
         [_delegate financialChart:self didSelectSample:sample index:selection];
@@ -2217,6 +2224,60 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     CGFloat dateX = MAX(CGRectGetMinX(self.bounds), MIN(x - dateWidth / 2, CGRectGetMaxX(self.bounds) - dateWidth));
     CGFloat dateY = MIN(CGRectGetMaxY(plot) + 2, CGRectGetMaxY(self.bounds) - badgeHeight);
     [self drawBadge:date rect:CGRectMake(dateX, dateY, dateWidth, badgeHeight) color:color context:context];
+}
+
+
+/// 数据或视口改变后，延迟重建无障碍图表并同步已选蜡烛的读数。
+- (void)refreshFinancialAccessibility {
+    [self invalidateChartAccessibility];
+    [self updateSpokenCandle];
+}
+
+/// VoiceOver 提示保留原始开高低收，独立于价格轴显示模式。
+- (void)updateSpokenCandle {
+    JHFinancialSample *sample = [self sampleAtIndex:_selectedSampleIndex];
+    if (!sample) {
+        self.accessibilityValue = self.chartAccessibilitySummary;
+        return;
+    }
+    self.accessibilityValue = [NSString localizedStringWithFormat:
+        NSLocalizedString(@"%@, open %.8g, high %.8g, low %.8g, close %.8g", nil),
+        [_dateFormatter stringFromDate:sample.date], sample.open, sample.high, sample.low, sample.close];
+}
+
+/// 从较早的可见记录起逐根浏览。
+- (void)accessibilityIncrement { [self browseCandle:1]; }
+
+/// 从最新的可见记录起反向浏览。
+- (void)accessibilityDecrement { [self browseCandle:-1]; }
+
+/// 调用与触摸相同的选中入口。
+- (void)browseCandle:(NSInteger)direction {
+    if (!_visibleRange.length) return;
+    NSInteger first = _visibleRange.location, last = NSMaxRange(_visibleRange) - 1;
+    NSInteger target = _selectedSampleIndex == NSNotFound ? (direction > 0 ? first : last)
+        : MAX(first, MIN(last, (NSInteger)_selectedSampleIndex + direction));
+    [self selectSampleAtIndex:(NSUInteger)target];
+}
+
+/// 为音频图表提供可见范围的收盘价时间序列。
+- (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
+    if (!_visibleRange.length) return nil;
+    NSUInteger offset = _visibleRange.location;
+    NSMutableArray *dates = [NSMutableArray arrayWithCapacity:_visibleRange.length];
+    NSMutableArray *closes = [NSMutableArray arrayWithCapacity:_visibleRange.length];
+    for (NSUInteger i = offset; i < NSMaxRange(_visibleRange); i++) {
+        JHFinancialSample *sample = [self sampleAtIndex:i];
+        if (!sample) continue;
+        [dates addObject:sample.date];
+        [closes addObject:@(sample.close)];
+    }
+    return [self descriptorWithXValues:dates direction:AXChartContentDirectionLeftToRight
+                           seriesCount:1 continuous:YES xLabels:^NSString *(NSUInteger index) {
+        return [self.dateFormatter stringFromDate:dates[index]];
+    } values:^double(NSUInteger series, NSUInteger index) {
+        return [closes[index] doubleValue];
+    }];
 }
 
 @end

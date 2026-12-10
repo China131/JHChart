@@ -1016,3 +1016,91 @@ chart.networkLayout = JHNetworkLayoutCircular;
 ```
 
 Layered layout uses breadth-first traversal. Circular layout and optional normalized positions offer predictable placement for cyclic graphs. Pan or pinch to inspect the graph. Tap a node to get its original index through `selectionHandler`.
+
+
+## Linked and streaming line charts
+
+Place the chart's `seriesLegendView` next to the plot to let users hide and restore series. Give each series a name with `seriesNames` and set `showsAllSeriesInSelection` to show the visible values at a selected X coordinate.
+
+```objc
+chart.seriesNames = @[@"API", @"Worker"];
+chart.showsAllSeriesInSelection = YES;
+chart.enablesViewportInteraction = YES;
+chart.streamCapacity = 600;
+[stackView addArrangedSubview:chart.seriesLegendView];
+[chart.seriesLegendView.heightAnchor constraintEqualToConstant:44].active = YES;
+[stackView addArrangedSubview:chart];
+
+__weak JHLineChart *peer = detailChart;
+chart.domainSelectionHandler = ^(JHLineChart *sender, id x, NSDictionary<NSNumber *, NSNumber *> *values) {
+    [peer selectXValue:x];
+};
+chart.rangeSelectionHandler = ^(JHLineChart *sender, id firstX, id lastX) {
+    [peer selectXRangeFrom:firstX to:lastX];
+};
+chart.enablesRangeSelection = YES;
+
+NSDate *first = [NSDate date];
+NSDate *second = [first dateByAddingTimeInterval:1];
+[chart appendXValues:@[first, second] seriesValues:@[@[@24, @26], @[@18, NSNull.null]]];
+[chart replaceLatestSampleValues:@[@25, @19]];
+```
+
+A single-finger drag selects a range while range selection is enabled. Switch it off to pan. Pinch remains available in both modes. Programmatic selections update the peer display without firing a second callback. Here the two charts can have different sampling intervals.
+
+Append on the main thread. Provide one Y array per series and strictly increasing, finite X coordinates in each batch. X values can be dates or numbers. A positive capacity drops the earliest samples after each append. Sample indexes refer to the retained data. Use the domain callback to link graphs across window changes. A zoomed chart at the latest sample follows incoming data by default. While browsing, it keeps its previous domain in view as far as the retained data allows.
+
+## Pareto chart
+
+Categories sort by descending nonnegative value. Ties keep the input order. The right axis represents cumulative percentage. A selected category reports its original index, bar value, and cumulative percentage.
+
+```objc
+JHParetoChart *chart = [[JHParetoChart alloc] initWithFrame:frame];
+chart.categoryTitles = @[@"Timeout", @"Network", @"Configuration"];
+chart.categoryValues = @[@84, @49, @24];
+[chart showAnimation];
+```
+
+## Order book depth
+
+Supply separate collections of resting bids and asks. The chart groups identical prices and accumulates from the best price outward on each side. Set `enablesViewportInteraction` for zoom and price inspection. The best prices and cumulative arrays are available after submission. The cumulative arrays are ordered from the best price outward.
+
+```objc
+JHOrderBookDepthChart *chart = [[JHOrderBookDepthChart alloc] initWithFrame:frame];
+chart.bids = @[[[JHOrderBookLevel alloc] initWithPrice:99.5 quantity:12],
+               [[JHOrderBookLevel alloc] initWithPrice:99.0 quantity:18]];
+chart.asks = @[[[JHOrderBookLevel alloc] initWithPrice:100.5 quantity:10],
+               [[JHOrderBookLevel alloc] initWithPrice:101.0 quantity:20]];
+chart.enablesViewportInteraction = YES;
+[chart showAnimation];
+```
+
+## Dumbbell chart
+
+For each category, pass two measurements in a consistent order. Color identifies the measurement, including when the second value is lower. Tap a row to see the values and the change.
+
+```objc
+JHDumbbellChart *chart = [[JHDumbbellChart alloc] initWithFrame:frame];
+chart.firstTitle = @"Before";
+chart.secondTitle = @"After";
+chart.items = @[[[JHDumbbellItem alloc] initWithTitle:@"North" firstValue:42 secondValue:65],
+                [[JHDumbbellItem alloc] initWithTitle:@"South" firstValue:61 secondValue:48]];
+[chart showAnimation];
+```
+
+## Collapsible tree
+
+Use the same `JHHierarchyNode` model as treemaps and sunbursts. Tap a branch to toggle it. Programmatic expansion preserves the state of descendant branches.
+
+```objc
+JHHierarchyNode *mobile = [[JHHierarchyNode alloc] initWithTitle:@"Mobile" weight:1];
+JHHierarchyNode *engineering = [[JHHierarchyNode alloc] initWithTitle:@"Engineering" children:@[mobile]];
+JHTreeChart *chart = [[JHTreeChart alloc] initWithFrame:frame];
+chart.root = [[JHHierarchyNode alloc] initWithTitle:@"Product" children:@[engineering]];
+[chart showAnimation];
+[chart setNode:engineering expanded:YES];
+```
+
+## Pie and candlestick accessibility
+
+VoiceOver adjustment reads the category, value, and share of pie slices. On a candlestick chart, it moves through visible candles and reads the date and raw OHLC values. Both charts provide an audio graph descriptor on iOS 15 and later. The candlestick audio graph plays closing prices. App localization can override the English format strings through the standard `Localizable.strings` table.

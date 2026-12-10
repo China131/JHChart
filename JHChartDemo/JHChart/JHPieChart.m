@@ -7,6 +7,7 @@
 //
 
 #import "JHPieChart.h"
+#import "JHChartAccessibilityInternal.h"
 #import "JHPieItemsView.h"
 #import "JHPieForeBGView.h"
 #import "JHShowInfoView.h"
@@ -49,6 +50,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 @property (nonatomic) double allValueCount;
 @property (nonatomic) double valueUnit;
 @property (nonatomic) NSInteger saveIndex;
+@property (nonatomic) NSInteger spokenIndex;
 @property (nonatomic) CGFloat chartArcLength;
 @property (nonatomic) NSUInteger legendRowCount;
 @property (nonatomic) CGRect renderedBounds;
@@ -73,6 +75,10 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 /// 初始化图例和点击状态。
 - (void)configurePieDefaults {
     _showDescripotion = YES;
+    _spokenIndex = -1;
+    self.isAccessibilityElement = YES;
+    self.accessibilityLabel = NSLocalizedString(@"Pie chart", nil);
+    self.accessibilityTraits |= UIAccessibilityTraitAdjustable;
     _saveIndex = NSNotFound;
     _layersArr = [NSMutableArray array];
 }
@@ -87,8 +93,9 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 - (NSString *)descriptionAtIndex:(NSUInteger)index {
     id value = _displayValues[index];
     NSString *name = index < _displayTitles.count ? _displayTitles[index] : @"";
-    return [NSString stringWithFormat:@"%@ 数量:%@ 占比:%.1f%%", name, value,
-            ([value doubleValue] / _valueUnit) / _allValueCount * 100];
+    if (!name.length) name = [NSString localizedStringWithFormat:NSLocalizedString(@"Category %lu", nil), (unsigned long)index + 1];
+    return [NSString localizedStringWithFormat:NSLocalizedString(@"%@, value %@, share %.1f%%", nil), name, value,
+            _allValueCount ? ([value doubleValue] / _valueUnit) / _allValueCount * 100 : 0];
 }
 
 /// 绘制与当前扇区对应的图例。
@@ -109,7 +116,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
         CGRect textRect = CGRectMake(x, y, MAX(0, columnWidth - 14), ceil(font.lineHeight));
         NSString *text;
         if (i == count) {
-            text = [NSString stringWithFormat:@"+%lu 项", (unsigned long)(_displayValues.count - count)];
+            text = [NSString localizedStringWithFormat:NSLocalizedString(@"+%lu more", nil), (unsigned long)(_displayValues.count - count)];
         } else {
             [self drawQuartWithColor:[self colorAtIndex:i] andBeginPoint:CGPointMake(x, y) andContext:context];
             textRect.origin.x += 14;
@@ -147,6 +154,8 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     _displayTitles = nil;
     _displayColors = nil;
     _allValueCount = 0;
+    _spokenIndex = -1;
+    [self invalidateChartAccessibility];
 }
 
 /// 只推进仍属于这一轮绘制的扇区动画。
@@ -200,6 +209,8 @@ static NSArray<UIColor *> *JHPiePalette(void) {
         _allValueCount = 0;
         for (id value in values) _allValueCount += [value doubleValue] / _valueUnit;
     }
+    _spokenIndex = -1;
+    [self invalidateChartAccessibility];
     [self renderPieWithDuration:duration];
     if (_pieForeView) _staticRenderingInputs = inputs;
 }
@@ -340,8 +351,40 @@ static NSArray<UIColor *> *JHPiePalette(void) {
         }
     }
     _saveIndex = deselect ? NSNotFound : (NSInteger)i;
+    _spokenIndex = deselect ? -1 : (NSInteger)i;
+    self.accessibilityValue = deselect ? self.chartAccessibilitySummary : [self descriptionAtIndex:i];
     _showInfoView.hidden = deselect;
     if (!deselect) [_showInfoView updateFrameTo:(CGRect){point, _showInfoView.bounds.size}
                                      andBGColor:[self colorAtIndex:i] andShowContentString:[self descriptionAtIndex:i]];
 }
+
+/// 逐个读取饼图类别和占比。
+- (void)accessibilityIncrement { [self moveSpokenSlice:1]; }
+
+/// 反方向浏览相同顺序的扇区。
+- (void)accessibilityDecrement { [self moveSpokenSlice:-1]; }
+
+/// 随当前快照读取，下标与视觉图例一致。
+- (void)moveSpokenSlice:(NSInteger)delta {
+    if (!_displayValues.count) return;
+    _spokenIndex = MAX(0, MIN((NSInteger)_displayValues.count - 1, _spokenIndex + delta));
+    self.accessibilityValue = [self descriptionAtIndex:(NSUInteger)_spokenIndex];
+}
+
+/// 饼图按类别公开原始量，逐项朗读同时提供占比。
+- (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
+    if (_allValueCount <= 0) return nil;
+    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:_displayValues.count];
+    for (NSUInteger i = 0; i < _displayValues.count; i++) {
+        NSString *title = i < _displayTitles.count ? [_displayTitles[i] description] : nil;
+        [labels addObject:title.length ? title : [NSString localizedStringWithFormat:NSLocalizedString(@"Category %lu", nil), (unsigned long)i + 1]];
+    }
+    return [self descriptorWithXValues:labels direction:AXChartContentDirectionRadialClockwise
+                           seriesCount:1 continuous:NO xLabels:^NSString *(NSUInteger index) {
+        return [self descriptionAtIndex:index];
+    } values:^double(NSUInteger series, NSUInteger index) {
+        return [self.displayValues[index] doubleValue];
+    }];
+}
+
 @end

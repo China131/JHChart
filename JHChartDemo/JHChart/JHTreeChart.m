@@ -1,0 +1,147 @@
+#import "JHTreeChart.h"
+
+@interface JHTreeChart () <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UITableView *treeTable;
+@property (nonatomic, strong) JHHierarchyNode *submittedRoot;
+@property (nonatomic, strong) NSHashTable<JHHierarchyNode *> *expandedNodes;
+@property (nonatomic, strong) NSHashTable<JHHierarchyNode *> *knownNodes;
+@property (nonatomic, copy) NSArray<JHHierarchyNode *> *visibleNodes;
+@property (nonatomic, copy) NSArray<NSNumber *> *visibleDepths;
+@end
+
+@implementation JHTreeChart
+
+/// 初次打开根节点，表格按需重用节点视图。
+- (void)configureTree {
+    _initialExpandedDepth = 1;
+    _expandedNodes = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    _knownNodes = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    _visibleNodes = @[];
+    _treeTable = [[UITableView alloc] initWithFrame:self.bounds style:UITableViewStylePlain];
+    _treeTable.dataSource = self;
+    _treeTable.delegate = self;
+    _treeTable.rowHeight = 44;
+    _treeTable.separatorStyle = UITableViewCellSeparatorStyleNone;
+    _treeTable.backgroundColor = UIColor.clearColor;
+    [self addSubview:_treeTable];
+}
+/// 使用标准 UIKit 初始化路径。
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) [self configureTree];
+    return self;
+}
+/// 解档后同样创建节点列表。
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super initWithCoder:coder])) [self configureTree];
+    return self;
+}
+/// 布局统一使用图表内边距。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _treeTable.frame = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+}
+
+/// 新树重建展开状态，再按深度优先顺序展示可见行。
+- (void)showAnimation {
+    if (_submittedRoot != _root) {
+        _submittedRoot = _root;
+        [_expandedNodes removeAllObjects];
+        [_knownNodes removeAllObjects];
+        [self buildTreeRows:YES];
+    }
+    [self buildTreeRows:NO];
+}
+
+/// 使用显式栈支持深树，折叠分支不进入可见列表。
+- (void)buildTreeRows:(BOOL)initial {
+    NSMutableArray<JHHierarchyNode *> *pending = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *depths = [NSMutableArray array];
+    NSMutableArray<JHHierarchyNode *> *nodes = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *visibleDepths = [NSMutableArray array];
+    if (_submittedRoot) {
+        [pending addObject:_submittedRoot];
+        [depths addObject:@0];
+    }
+    while (pending.count) {
+        JHHierarchyNode *node = pending.lastObject;
+        NSNumber *depth = depths.lastObject;
+        [pending removeLastObject];
+        [depths removeLastObject];
+        if (initial) {
+            if ([_knownNodes containsObject:node]) continue;
+            [_knownNodes addObject:node];
+            if (node.children.count && depth.unsignedIntegerValue < _initialExpandedDepth) [_expandedNodes addObject:node];
+        } else {
+            [nodes addObject:node];
+            [visibleDepths addObject:depth];
+        }
+        if (initial || [self isNodeExpanded:node]) {
+            for (JHHierarchyNode *child in node.children.reverseObjectEnumerator) {
+                [pending addObject:child];
+                [depths addObject:@(depth.unsignedIntegerValue + 1)];
+            }
+        }
+    }
+    if (!initial) {
+        _visibleNodes = nodes;
+        _visibleDepths = visibleDepths;
+        [_treeTable reloadData];
+    }
+}
+
+/// 清空显示与展开状态，允许再次提交当前数据。
+- (void)clear {
+    _submittedRoot = nil;
+    [_expandedNodes removeAllObjects];
+    [_knownNodes removeAllObjects];
+    [self buildTreeRows:NO];
+}
+/// 节点状态按节点对象查询。
+- (BOOL)isNodeExpanded:(JHHierarchyNode *)node { return [_expandedNodes containsObject:node]; }
+
+/// 保留折叠分支内部状态，重新展开时恢复上次浏览位置。
+- (BOOL)setNode:(JHHierarchyNode *)node expanded:(BOOL)expanded {
+    if (!node.children.count || ![_knownNodes containsObject:node]) return NO;
+    if ([self isNodeExpanded:node] == expanded) return YES;
+    if (expanded) [_expandedNodes addObject:node];
+    else [_expandedNodes removeObject:node];
+    [self buildTreeRows:NO];
+    return YES;
+}
+
+/// UITableView 仅为可见节点请求视图。
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return _visibleNodes.count;
+}
+
+/// 从父子深度生成缩进和可见展开状态。
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"node"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"node"];
+    JHHierarchyNode *node = _visibleNodes[indexPath.row];
+    BOOL expanded = [self isNodeExpanded:node];
+    NSString *symbol = node.children.count ? (expanded ? @"▾ " : @"▸ ") : @"• ";
+    cell.textLabel.text = [symbol stringByAppendingString:node.title];
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    if (@available(iOS 10.0, *)) cell.textLabel.adjustsFontForContentSizeCategory = YES;
+    cell.indentationLevel = MIN(12, _visibleDepths[indexPath.row].integerValue);
+    cell.indentationWidth = 15;
+    cell.accessibilityLabel = node.title;
+    cell.accessibilityValue = node.children.count ? (expanded ? NSLocalizedString(@"Expanded", nil) : NSLocalizedString(@"Collapsed", nil)) : nil;
+    if (node.children.count) cell.accessibilityTraits |= UIAccessibilityTraitButton;
+    else cell.accessibilityTraits &= ~UIAccessibilityTraitButton;
+    return cell;
+}
+
+/// 分支点击切换展开，叶子和分支都可以返回业务节点。
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    JHHierarchyNode *node = _visibleNodes[indexPath.row];
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (node.children.count) {
+        BOOL expanded = ![self isNodeExpanded:node];
+        [self setNode:node expanded:expanded];
+        if (_nodeExpansionHandler) _nodeExpansionHandler(self, node, expanded);
+    }
+    if (_nodeSelectionHandler) _nodeSelectionHandler(self, node);
+}
+@end

@@ -32,3 +32,7 @@
 #import "JHViolinChart.h"
 #import "JHVolumeProfileChart.h"
 #import "JHNetworkChart.h"
+#import "JHParetoChart.h"
+#import "JHOrderBookDepthChart.h"
+#import "JHDumbbellChart.h"
+#import "JHTreeChart.h"
