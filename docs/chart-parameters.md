@@ -2,7 +2,7 @@
 
 Configure charts on the main thread. Give each view a frame or Auto Layout constraints, set its data and options, and call `showAnimation` to draw or refresh it. The tables give the initial setting or describe the effective fallback when a value is omitted. Dimensions and font sizes are in points unless specified. Collection indexes start at zero.
 
-All chart classes inherit [JHChart](#jhchart). The [README](../README.md#detailed-usage) has runnable examples and previews.
+All chart classes inherit [JHChart](#jhchart). The [chart examples](chart-examples.md) include runnable snippets and previews.
 
 | Charts | Parameter sections |
 | --- | --- |
