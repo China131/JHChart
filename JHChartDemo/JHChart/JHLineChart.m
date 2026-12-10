@@ -7,6 +7,7 @@
 //
 
 #import "JHLineChart.h"
+#import "JHChartAccessibilityInternal.h"
 #import "JHMarkerPixels.h"
 #import "JHPathSampling.h"
 #define kXandYSpaceForSuperView 20.0
@@ -67,6 +68,12 @@ static CGPoint JHLineStackedCrossing(const CGPoint *points, const JHLineStackedB
     CGFloat firstY = negative ? bases[left].negativeY : bases[left].positiveY;
     CGFloat secondY = negative ? bases[right].negativeY : bases[right].positiveY;
     return CGPointMake(points[left].x + (points[right].x - points[left].x) * t, firstY + (secondY - firstY) * t);
+}
+
+/// 阶梯的跳变位置与路径遍历方向无关，反向闭合填充时也经过相同的 X。
+static CGFloat JHLineStepX(CGFloat start, CGFloat end, JHLineChartStepMode mode) {
+    if (mode == JHLineChartStepModeCenter) return start + (end - start) / 2;
+    return mode == JHLineChartStepModeAfter ? MAX(start, end) : MIN(start, end);
 }
 
 /// 根据原始点坐标计算标记圆的外接矩形。
@@ -280,6 +287,12 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 }
 @end
 
+enum { JHLineViewportBlockSize = 16 };
+typedef struct {
+    NSUInteger lowest, highest;
+    BOOL hasGap;
+} JHLineViewportBlock;
+
 @interface JHLineChart ()
 
 @property (assign, nonatomic)   CGFloat  xLength;
@@ -289,6 +302,10 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 @property (nonatomic, strong) NSArray<NSData *> *stackedBases;
 @property (nonatomic, strong) JHLineMarkerCache *markerCache;
 @property (nonatomic, copy) NSArray *xLabels;
+@property (nonatomic) BOOL hasExplicitXLabels;
+@property (nonatomic, copy) NSArray *displayXOverrides;
+@property (nonatomic, copy) NSArray *displayYTicks;
+@property (nonatomic) NSUInteger leftSeriesCount;
 @property (nonatomic, copy) NSArray *displaySeries;
 @property (nonatomic) NSUInteger firstDataIndex;
 @property (nonatomic) NSUInteger leftXCount;
@@ -297,6 +314,28 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 @property (nonatomic) CGFloat renderedScale;
 @property (nonatomic) BOOL customYScale;
 @property (nonatomic) BOOL drawingAxes;
+@property (nonatomic) double viewportStart;
+@property (nonatomic) double viewportEnd;
+@property (nonatomic) BOOL viewportDirty;
+@property (nonatomic) double gestureStart;
+@property (nonatomic) double gestureEnd;
+@property (nonatomic) double pinchAnchor;
+@property (nonatomic, strong) NSData *continuousCoordinates;
+@property (nonatomic, strong) NSArray<NSData *> *cachedViewportStacks;
+@property (nonatomic, strong) CALayer *plotLayer;
+@property (nonatomic, strong) NSArray<NSData *> *viewportRawValues;
+@property (nonatomic, strong) NSArray<NSData *> *viewportBlocks;
+@property (nonatomic, strong) NSData *viewportUpperTicks;
+@property (nonatomic, strong) NSData *viewportOtherTicks;
+@property (nonatomic) double viewportScaleMinimum;
+@property (nonatomic) CGFloat viewportUpperSpacing;
+@property (nonatomic) CGFloat viewportOtherSpacing;
+@property (nonatomic) BOOL sampledViewport;
+@property (nonatomic) NSInteger accessibilitySampleIndex;
+
+@property (nonatomic, strong) CAShapeLayer *selectionGuide;
+@property (nonatomic, strong) CATextLayer *selectionText;
+@property (nonatomic, strong) NSArray<UIGestureRecognizer *> *lineGestures;
 @property (assign , nonatomic) BOOL  isEndAnimation ;
 @property (nonatomic,strong) NSMutableArray * layerArr;
 @end
@@ -345,6 +384,11 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     _referenceLineColor = UIColor.redColor;
     _showValueLeadingLine = YES;
     _valueFontSize = 8;
+    _viewportEnd = 1;
+    _accessibilitySampleIndex = -1;
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits |= UIAccessibilityTraitAdjustable;
+    self.accessibilityLabel = NSLocalizedString(@"Line chart", nil);
     _showPointDescription = YES;
     [self configChartXAndYLength];
     [self configChartOrigin];
@@ -365,15 +409,36 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
  *  清除图标内容
  */
 - (void)clear {
+    _displaySeries = nil;
+    _xLabels = nil;
+    _displayXOverrides = nil;
+    _displayYTicks = nil;
     _valueArr = nil;
     _valueBaseRightYLineArray = nil;
     _markerCache = nil;
+    _cachedViewportStacks = nil;
+    _continuousCoordinates = nil;
+    _viewportRawValues = nil;
+    _viewportBlocks = nil;
+    _viewportDirty = NO;
+    _accessibilitySampleIndex = -1;
+    [self invalidateChartAccessibility];
     [self removePlottedSeries];
+}
+
+/// 保留显式指定分类标签的意图，连续轴默认从日期或数值生成标签。
+- (void)setXLineDataArr:(NSArray *)labels {
+    _xLineDataArr = labels;
+    _hasExplicitXLabels = YES;
 }
 
 /// 使旧动画完成回调失效，仅移除本组件创建的图层。
 - (void)removePlottedSeries {
     _renderGeneration++;
+    [_plotLayer removeFromSuperlayer];
+    _plotLayer = nil;
+    _selectionGuide.hidden = YES;
+    _selectionText.hidden = YES;
     _isEndAnimation = NO;
     for (CALayer *layer in _layerArr) {
         [layer removeAllAnimations];
@@ -382,7 +447,6 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     [_layerArr removeAllObjects];
     _pointSeries = nil;
     _stackedBases = nil;
-    _displaySeries = nil;
     [self setNeedsDisplay];
 }
 
@@ -411,7 +475,15 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 
 /// 单点落在原点，跨原点时左右分别按对应刻度数均分。
 - (CGFloat)xForIndex:(NSUInteger)index {
-    if (![self hasNegativeX]) return self.chartOrigin.x + index * _perXLen;
+    if (![self hasNegativeX]) {
+        if (_continuousCoordinates || _enablesViewportInteraction) {
+            double start = _enablesViewportInteraction ? _viewportStart : 0;
+            double span = _enablesViewportInteraction ? _viewportEnd - start : 1;
+            return self.chartOrigin.x + MAX(0, _xLength - kXandYSpaceForSuperView) *
+                ([self axisFractionAtIndex:index] - start) / span;
+        }
+        return self.chartOrigin.x + index * _perXLen;
+    }
     CGFloat span = MAX(0, _xLength / 2 - kXandYSpaceForSuperView);
     if (index < _leftXCount) {
         return self.chartOrigin.x - span * (_leftXCount - index) / _leftXCount;
@@ -552,6 +624,11 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     _yLineDataArr = [ticks copy];
     _customYScale = ticks.count > 0;
     if (!_customYScale) [self updateYScale];
+    if (_displaySeries) {
+        _displayYTicks = [[NSArray alloc] initWithArray:_yLineDataArr ?: @[] copyItems:YES];
+        _viewportDirty = YES;
+        [self setNeedsLayout];
+    }
     [self setNeedsDisplay];
 }
 
@@ -629,11 +706,12 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 
 /// 获取一侧的刻度；不完整的双轴配置留空，等待调用方补齐。
 - (NSArray *)ticksForSide:(NSUInteger)side {
+    NSArray *ticks = _displayYTicks ?: _yLineDataArr;
     if (![self hasRightAxis] && ![self hasNegativeY]) {
-        return [_yLineDataArr.firstObject isKindOfClass:NSArray.class] ? _yLineDataArr.firstObject : _yLineDataArr;
+        return [ticks.firstObject isKindOfClass:NSArray.class] ? ticks.firstObject : ticks;
     }
-    if (_yLineDataArr.count != 2 || ![_yLineDataArr[side] isKindOfClass:NSArray.class]) return @[];
-    return _yLineDataArr[side];
+    if (ticks.count != 2 || ![ticks[side] isKindOfClass:NSArray.class]) return @[];
+    return ticks[side];
 }
 
 /// 只有可用宽度时才格式化和测量文字，旋转标签直接写入绘图上下文。
@@ -664,9 +742,12 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 /// 稀疏绘制密集的水平刻线，始终保留标签对应的刻线及原始数据坐标。
 - (void)drawXTicksInContext:(CGContextRef)context {
     CGFloat labelEnd = -CGFLOAT_MAX, lastTickX = -CGFLOAT_MAX;
-    for (NSUInteger i = 0; i < _xLabels.count; i++) {
+    NSRange range = [self viewportIndexesIncludingNeighbors:NO];
+    NSUInteger stride = (_enablesViewportInteraction || _continuousCoordinates)
+        ? MAX((NSUInteger)1, range.length / (NSUInteger)MAX(1, _xLength / 12)) : 1;
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i += stride) {
         CGPoint point = CGPointMake([self xForIndex:i], self.chartOrigin.y);
-        CGFloat nextLabelEnd = [self drawXLabel:_xLabels[i] atPoint:point afterX:labelEnd context:context];
+        CGFloat nextLabelEnd = [self drawXLabel:[self displayLabelAtIndex:i] atPoint:point afterX:labelEnd context:context];
         if (!_showXDescVertical && (nextLabelEnd > labelEnd || point.x - lastTickX >= JHMinimumTickSpacing)) {
             [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x, point.y - 3)
                      andIsDottedLine:NO andColor:self.xAndYLineColor];
@@ -703,7 +784,12 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         [self drawText:_topDescription context:context atPoint:CGRectMake(left, CGRectGetMinY(self.bounds), MAX(0, _xLength), self.contentInsets.top)
              WithColor:_xAndYNumberColor font:[UIFont systemFontOfSize:self.xDescTextFontSize]];
     }
-    if (_isEndAnimation) [self drawPositionLineWithContext:context];
+    if (_isEndAnimation) {
+        CGContextSaveGState(context);
+        if (_plotLayer) CGContextClipToRect(context, _plotLayer.frame);
+        [self drawPositionLineWithContext:context];
+        CGContextRestoreGState(context);
+    }
 }
 
 /// 参考线与数据点使用同一个坐标变换，超出显式刻度范围时不绘制。
@@ -731,7 +817,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 
 /// 数据索引按水平刻度排列，跨轴时将左右刻度拼到同一序列。
 - (NSArray *)currentXLabels {
-    if (![self hasNegativeX]) return [_xLineDataArr copy];
+    if (![self hasNegativeX]) return [(_continuousCoordinates ? _xValues : _xLineDataArr) copy];
     if (_xLineDataArr.count != 2 || ![_xLineDataArr[0] isKindOfClass:NSArray.class] ||
         ![_xLineDataArr[1] isKindOfClass:NSArray.class]) return @[];
     return [_xLineDataArr[0] arrayByAddingObjectsFromArray:_xLineDataArr[1]];
@@ -783,7 +869,6 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 
 /// 用本次数据生成与标签一一对应的点，堆叠时同时保存带状填充的两侧基底。
 - (void)configValueDataArrayWithStack:(NSArray<NSData *> *)stackedValues {
-    _leftXCount = ([self hasNegativeX] && _xLabels.count) ? [_xLineDataArr[0] count] : 0;
     _perXLen = _xLabels.count > 1 ? MAX(0, _xLength - kXandYSpaceForSuperView) / (_xLabels.count - 1) : 0;
     BOOL hasNegativeY = [self hasNegativeY];
     BOOL hasRightAxis = [self hasRightAxis];
@@ -794,26 +879,34 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     CGFloat otherSpacing = (other == upper) ? upperSpacing : [self spacingForTicks:other];
     NSData *upperTicks = JHLineTickMagnitudes(upper, minimum);
     NSData *otherTicks = (other == upper) ? upperTicks : JHLineTickMagnitudes(other, minimum);
-    _firstDataIndex = [self hasNegativeX] ? 0 : MAX(0, _drawPathFromXIndex);
-    NSMutableArray *seriesSnapshot = [NSMutableArray array];
-    for (NSArray *series in _valueArr) [seriesSnapshot addObject:[series copy]];
-    if (hasRightAxis) {
-        for (NSArray *series in _valueBaseRightYLineArray) [seriesSnapshot addObject:[series copy]];
-    }
-    _displaySeries = seriesSnapshot;
+    NSRange viewport = [self viewportIndexesIncludingNeighbors:YES];
+    _firstDataIndex = MAX(viewport.location, [self hasNegativeX] ? 0 : MAX(0, _drawPathFromXIndex));
+    _viewportUpperTicks = upperTicks;
+    _viewportOtherTicks = otherTicks;
+    _viewportScaleMinimum = minimum;
+    _viewportUpperSpacing = upperSpacing;
+    _viewportOtherSpacing = otherSpacing;
+    _sampledViewport = _enablesViewportInteraction && ![self hasNegativeX] && !stackedValues &&
+        !_hasPoint && !_showPointDescription && !_showValueLeadingLine &&
+        JHPathShouldSample(viewport.length, _xLength * 8, MAX(1, _renderedScale));
+    if (_sampledViewport && !_viewportRawValues) [self prepareViewportExtrema];
     NSMutableArray<NSData *> *pointSeries = [NSMutableArray arrayWithCapacity:_displaySeries.count];
     NSMutableArray<NSData *> *stackedBases = stackedValues ? [NSMutableArray arrayWithCapacity:_displaySeries.count] : nil;
     CGFloat originY = self.chartOrigin.y;
     for (NSUInteger m = 0; m < _displaySeries.count; m++) {
         NSArray *series = _displaySeries[m];
-        NSUInteger limit = MIN(series.count, _xLabels.count);
+        NSUInteger limit = MIN(series.count, NSMaxRange(viewport));
         NSUInteger start = MIN(_firstDataIndex, limit);
+        if (_sampledViewport) {
+            [pointSeries addObject:[self sampledViewportPointsForSeries:m start:start end:limit]];
+            continue;
+        }
         NSMutableData *points = [NSMutableData dataWithLength:(limit - start) * sizeof(CGPoint)];
         CGPoint *coordinates = points.mutableBytes;
         const JHLineStackedValue *values = stackedValues[m].bytes;
         NSMutableData *bases = stackedValues ? [NSMutableData dataWithLength:(limit - start) * sizeof(JHLineStackedBase)] : nil;
         JHLineStackedBase *base = bases.mutableBytes;
-        BOOL rightSeries = m >= _valueArr.count;
+        BOOL rightSeries = m >= _leftSeriesCount;
         for (NSUInteger i = start; i < limit; i++) {
             double value = values ? values[i].top : JHLineSampleValue(series[i]);
             BOOL secondAxis = rightSeries || (hasNegativeY && value < 0);
@@ -835,27 +928,58 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 
 /// 启动本轮绘制，静态模式立即展示最终结果。
 - (void)showAnimation {
+    [self prepareContinuousAxis];
+    _xLabels = [[NSArray alloc] initWithArray:[self currentXLabels] ?: @[] copyItems:YES];
+    _displayXOverrides = _continuousCoordinates && _hasExplicitXLabels && _xLineDataArr.count == _xLabels.count
+        ? [[NSArray alloc] initWithArray:_xLineDataArr copyItems:YES] : nil;
+    _leftXCount = [self hasNegativeX] && _xLabels.count ? [_xLineDataArr[0] count] : 0;
+    _leftSeriesCount = _valueArr.count;
+    NSMutableArray *seriesSnapshot = [NSMutableArray arrayWithCapacity:_leftSeriesCount];
+    for (NSArray *series in _valueArr) {
+        [seriesSnapshot addObject:[[NSArray alloc] initWithArray:series copyItems:YES]];
+    }
+    if ([self hasRightAxis]) {
+        for (NSArray *series in _valueBaseRightYLineArray) {
+            [seriesSnapshot addObject:[[NSArray alloc] initWithArray:series copyItems:YES]];
+        }
+    }
+    _displaySeries = seriesSnapshot;
+    _cachedViewportStacks = [self stackedAreaValuesForLabelCount:_xLabels.count];
+    if (!_customYScale) [self updateYScaleWithStack:_cachedViewportStacks];
+    _displayYTicks = [[NSArray alloc] initWithArray:_yLineDataArr ?: @[] copyItems:YES];
+    _accessibilitySampleIndex = -1;
+    _viewportRawValues = nil;
+    _viewportBlocks = nil;
+    [self invalidateChartAccessibility];
     [self renderLineWithDuration:self.animationDuration];
 }
 
 /// 首次布局和尺寸变化时重新投影已有数据，避免重复启动动画。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (_pointSeries && (!CGRectEqualToRect(_renderedBounds, self.bounds) || _renderedScale != self.contentScaleFactor)) {
+    if (_pointSeries && (_viewportDirty || !CGRectEqualToRect(_renderedBounds, self.bounds) ||
+                         _renderedScale != self.contentScaleFactor)) {
         [self renderLineWithDuration:0];
     }
 }
 
 /// 让坐标轴、数据路径和说明使用同一轮布局。
 - (void)renderLineWithDuration:(NSTimeInterval)duration {
+    _viewportDirty = NO;
     [self removePlottedSeries];
     _renderedBounds = self.bounds;
     _renderedScale = self.contentScaleFactor;
     [self configChartXAndYLength];
     [self configChartOrigin];
-    _xLabels = [self currentXLabels];
-    NSArray<NSData *> *stackedValues = [self stackedAreaValuesForLabelCount:_xLabels.count];
-    if (!_customYScale) [self updateYScaleWithStack:stackedValues];
+    NSArray<NSData *> *stackedValues = _cachedViewportStacks;
+    if (_enablesViewportInteraction && ![self hasNegativeX]) {
+        CGRect plot = CGRectMake(self.chartOrigin.x, CGRectGetMinY(self.bounds) + self.contentInsets.top, _xLength, _yLength);
+        _plotLayer = [CALayer layer];
+        _plotLayer.frame = plot;
+        _plotLayer.bounds = plot;
+        _plotLayer.masksToBounds = YES;
+        [self.layer insertSublayer:_plotLayer atIndex:0];
+    }
     [self configValueDataArrayWithStack:stackedValues];
     NSData *stackSelection = [self sharedStackedPathSelection];
     NSUInteger generation = _renderGeneration;
@@ -877,8 +1001,10 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 /// 相邻堆叠色带使用同一组 X 坐标，避免独立简化后出现缝隙。
 - (NSData *)sharedStackedPathSelection {
     CGFloat scale = MAX(1, _renderedScale);
-    if (!_stackedBases || !JHPathShouldSample(_xLabels.count, _perXLen * _xLabels.count, scale)) return nil;
-    NSMutableData *selection = [NSMutableData dataWithLength:_xLabels.count];
+    NSUInteger count = 0;
+    for (NSData *points in _pointSeries) count = MAX(count, JHLinePointCount(points));
+    if (!_stackedBases || !JHPathShouldSample(count, _xLength, scale)) return nil;
+    NSMutableData *selection = [NSMutableData dataWithLength:count];
     for (NSUInteger i = 0; i < _pointSeries.count; i++) {
         JHLineKeepPathPoints(_pointSeries[i], _stackedBases[i], scale, selection);
     }
@@ -924,7 +1050,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
             CGPoint point = coordinates[i];
             if (!isfinite(point.y)) break;
             if (keep && !keep[i]) continue;
-            JHLineAppendSegment(run, previous, point, _pathCurve, scale);
+            [self appendSegment:run from:previous to:point scale:scale];
             previous = point;
         }
         if (area) {
@@ -956,21 +1082,40 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         BOOL hasLeftCrossing = start > 0 && isfinite(coordinates[start - 1].y);
         BOOL hasRightCrossing = i < count && isfinite(coordinates[i].y);
         UIBezierPath *run = [UIBezierPath bezierPath];
-        CGPoint previous = hasLeftCrossing ? JHLineStackedCrossing(coordinates, baseline, start - 1, negative) : coordinates[start];
-        [run moveToPoint:previous];
-        for (NSUInteger j = hasLeftCrossing ? start : start + 1; j <= end; j++) {
+        CGPoint previous = coordinates[start];
+        if (hasLeftCrossing && _stepMode != JHLineChartStepModeNone) {
+            CGFloat x = JHLineStepX(coordinates[start - 1].x, previous.x, _stepMode);
+            CGFloat baseY = negative ? baseline[start].negativeY : baseline[start].positiveY;
+            [run moveToPoint:CGPointMake(x, baseY)];
+            [run addLineToPoint:CGPointMake(x, previous.y)];
+            [run addLineToPoint:previous];
+        } else if (hasLeftCrossing) {
+            CGPoint crossing = JHLineStackedCrossing(coordinates, baseline, start - 1, negative);
+            [run moveToPoint:crossing];
+            [self appendSegment:run from:crossing to:previous scale:scale];
+        } else {
+            [run moveToPoint:previous];
+        }
+        for (NSUInteger j = start + 1; j <= end; j++) {
             if (keep && !keep[j]) continue;
-            JHLineAppendSegment(run, previous, coordinates[j], _pathCurve, scale);
+            [self appendSegment:run from:previous to:coordinates[j] scale:scale];
             previous = coordinates[j];
         }
-        if (hasRightCrossing) [run addLineToPoint:JHLineStackedCrossing(coordinates, baseline, end, negative)];
+        if (hasRightCrossing && _stepMode != JHLineChartStepModeNone) {
+            CGFloat x = JHLineStepX(previous.x, coordinates[i].x, _stepMode);
+            CGFloat baseY = negative ? baseline[end].negativeY : baseline[end].positiveY;
+            [run addLineToPoint:CGPointMake(x, previous.y)];
+            [run addLineToPoint:CGPointMake(x, baseY)];
+        } else if (hasRightCrossing) {
+            [run addLineToPoint:JHLineStackedCrossing(coordinates, baseline, end, negative)];
+        }
         [path appendPath:run];
         previous = CGPointMake(coordinates[end].x, negative ? baseline[end].negativeY : baseline[end].positiveY);
         [run addLineToPoint:previous];
         for (NSUInteger j = end; j > start; j--) {
             if (keep && !keep[j - 1]) continue;
             CGPoint point = CGPointMake(coordinates[j - 1].x, negative ? baseline[j - 1].negativeY : baseline[j - 1].positiveY);
-            JHLineAppendSegment(run, previous, point, _pathCurve, scale);
+            [self appendSegment:run from:previous to:point scale:scale];
             previous = point;
         }
         [run closePath];
@@ -993,7 +1138,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
             delay.duration = duration;
             [fill addAnimation:delay forKey:@"waitForStroke"];
         }
-        [self.layer addSublayer:fill];
+        [(_plotLayer ?: self.layer) addSublayer:fill];
         [_layerArr addObject:fill];
     }
     CAShapeLayer *stroke = [CAShapeLayer layer];
@@ -1009,7 +1154,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         animation.duration = duration;
         [stroke addAnimation:animation forKey:@"strokeEnd"];
     }
-    [self.layer addSublayer:stroke];
+    [(_plotLayer ?: self.layer) addSublayer:stroke];
     [_layerArr addObject:stroke];
 }
 
@@ -1032,7 +1177,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     layer.frame = area;
     layer.bounds = area;
     layer.contentsScale = scale;
-    [self.layer addSublayer:layer];
+    [(_plotLayer ?: self.layer) addSublayer:layer];
     [_layerArr addObject:layer];
     [layer setNeedsDisplay];
 }
@@ -1120,7 +1265,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
             marker.position = center;
             marker.path = [UIBezierPath bezierPathWithOvalInRect:marker.bounds].CGPath;
             marker.fillColor = color.CGColor;
-            [self.layer addSublayer:marker];
+            [(_plotLayer ?: self.layer) addSublayer:marker];
             [_layerArr addObject:marker];
         }
     }
@@ -1144,7 +1289,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     markers.path = path;
     markers.fillColor = color.CGColor;
     CGPathRelease(path);
-    [self.layer addSublayer:markers];
+    [(_plotLayer ?: self.layer) addSublayer:markers];
     [_layerArr addObject:markers];
 }
 
@@ -1189,7 +1334,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
             }
             if (_showPointDescription) {
                 NSUInteger index = _firstDataIndex + i;
-                NSString *label = [NSString stringWithFormat:@"(%@,%@)", _xLabels[index], _displaySeries[m][index]];
+                NSString *label = [NSString stringWithFormat:@"(%@,%@)", [self displayLabelAtIndex:index], _displaySeries[m][index]];
                 CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(100, 25) textFont:_valueFontSize aimString:label];
                 UIColor *color = m < _pointNumberColorArr.count ? _pointNumberColorArr[m] : UIColor.orangeColor;
                 CGRect rect = [self labelRectForPoint:p size:size occupied:occupied];
@@ -1200,5 +1345,392 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
             }
         }
     }
+}
+
+/// 将业务坐标归一化一次，平移缩放不再逐点转换 NSDate。
+- (void)prepareContinuousAxis {
+    _continuousCoordinates = nil;
+    if ([self hasNegativeX] || !_xValues.count) return;
+    NSMutableData *data = [NSMutableData dataWithLength:_xValues.count * sizeof(double)];
+    double *values = data.mutableBytes;
+    BOOL dates = [_xValues.firstObject isKindOfClass:NSDate.class];
+    for (NSUInteger i = 0; i < _xValues.count; i++) {
+        id input = _xValues[i];
+        if (![input isKindOfClass:dates ? NSDate.class : NSNumber.class]) return;
+        double value = dates ? [input timeIntervalSinceReferenceDate] : [input doubleValue];
+        if (!isfinite(value) || (i && value < values[i - 1])) return;
+        values[i] = value;
+    }
+    double first = values[0], span = values[_xValues.count - 1] - first;
+    if (!isfinite(span)) {
+        for (NSUInteger i = 0; i < _xValues.count; i++) values[i] *= 0.5;
+        first = values[0];
+        span = values[_xValues.count - 1] - first;
+    }
+    for (NSUInteger i = 0; i < _xValues.count; i++) values[i] = span > 0 ? (values[i] - first) / span : 0;
+    _continuousCoordinates = data;
+}
+
+/// 保留分类轴文字，日期只在生成可见刻度或选择提示时格式化。
+- (id)displayLabelAtIndex:(NSUInteger)index {
+    id label = _xLabels[index];
+    if (!_continuousCoordinates) return label;
+    if (_displayXOverrides && _displayXOverrides[index] != NSNull.null) return _displayXOverrides[index];
+    if (![label isKindOfClass:NSDate.class]) return label;
+    return _xDateFormatter ? [_xDateFormatter stringFromDate:label] :
+        [NSDateFormatter localizedStringFromDate:label dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
+}
+
+/// 读取连续坐标或兼容分类下标。
+- (double)axisFractionAtIndex:(NSUInteger)index {
+    if (_continuousCoordinates) return ((const double *)_continuousCoordinates.bytes)[index];
+    return _xLabels.count > 1 ? index / (double)(_xLabels.count - 1) : 0;
+}
+
+/// 搜索范围端点，重复 X 值保留明确的左右边界。
+- (NSUInteger)axisIndexForFraction:(double)value upper:(BOOL)upper {
+    NSUInteger first = 0, last = _xLabels.count;
+    while (first < last) {
+        NSUInteger middle = first + (last - first) / 2;
+        double candidate = [self axisFractionAtIndex:middle];
+        if (candidate < value || (upper && candidate == value)) first = middle + 1;
+        else last = middle;
+    }
+    return first;
+}
+
+/// 绘制多保留两端相邻样本，让跨视口边缘的线段连续。
+- (NSRange)viewportIndexesIncludingNeighbors:(BOOL)neighbors {
+    if (!_enablesViewportInteraction || [self hasNegativeX]) return NSMakeRange(0, _xLabels.count);
+    NSUInteger first = [self axisIndexForFraction:_viewportStart upper:NO];
+    NSUInteger last = [self axisIndexForFraction:_viewportEnd upper:YES];
+    if (neighbors && first) first--;
+    if (neighbors && last < _xLabels.count) last++;
+    return NSMakeRange(first, last - first);
+}
+
+/// 合并同一帧到达的手势事件，保留全局 Y 轴刻度。
+- (BOOL)setViewportFromFraction:(double)start toFraction:(double)end {
+    if (!isfinite(start) || !isfinite(end) || start < 0 || end > 1 || end - start < 0.000001) return NO;
+    if (_viewportStart != start || _viewportEnd != end) {
+        _viewportStart = start;
+        _viewportEnd = end;
+        _viewportDirty = YES;
+        [self setNeedsLayout];
+    }
+    return YES;
+}
+
+/// 只为选择了交互的调用方安装识别器。
+- (void)setEnablesViewportInteraction:(BOOL)enabled {
+    if (_enablesViewportInteraction == enabled) return;
+    _enablesViewportInteraction = enabled;
+    if (enabled) {
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleLinePan:)];
+        pan.maximumNumberOfTouches = 1;
+        UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(handleLinePinch:)];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(inspectLine:)];
+        UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(inspectLine:)];
+        [tap requireGestureRecognizerToFail:press];
+        _lineGestures = @[pan, pinch, tap, press];
+        for (UIGestureRecognizer *recognizer in _lineGestures) [self addGestureRecognizer:recognizer];
+    } else {
+        for (UIGestureRecognizer *recognizer in _lineGestures) [self removeGestureRecognizer:recognizer];
+        _lineGestures = nil;
+    }
+    _viewportDirty = YES;
+    [self setNeedsLayout];
+}
+
+/// 手势位移映射到当前窗口覆盖的业务范围。
+- (void)handleLinePan:(UIPanGestureRecognizer *)gesture {
+    if ([self hasNegativeX]) return;
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        _gestureStart = _viewportStart;
+        _gestureEnd = _viewportEnd;
+    }
+    if (gesture.state == UIGestureRecognizerStateChanged) {
+        double span = _gestureEnd - _gestureStart;
+        double start = _gestureStart - [gesture translationInView:self].x * span / MAX(1, _xLength - kXandYSpaceForSuperView);
+        [self shiftViewportTo:start span:span];
+    }
+}
+
+/// 双指缩放保持手指中心处的数据值稳定。
+- (void)handleLinePinch:(UIPinchGestureRecognizer *)gesture {
+    if ([self hasNegativeX]) return;
+    double anchor = ([gesture locationInView:self].x - self.chartOrigin.x) / MAX(1, _xLength - kXandYSpaceForSuperView);
+    anchor = MAX(0, MIN(1, anchor));
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        _gestureStart = _viewportStart;
+        _gestureEnd = _viewportEnd;
+        _pinchAnchor = _gestureStart + (_gestureEnd - _gestureStart) * anchor;
+    }
+    if (gesture.state == UIGestureRecognizerStateChanged) {
+        double span = MAX(0.00001, MIN(1, (_gestureEnd - _gestureStart) / MAX(0.001, gesture.scale)));
+        [self shiftViewportTo:_pinchAnchor - span * anchor span:span];
+    }
+}
+
+/// 保持窗口宽度并在两端停止。
+- (void)shiftViewportTo:(double)start span:(double)span {
+    start = MAX(0, MIN(1 - span, start));
+    [self setViewportFromFraction:start toFraction:MIN(1, start + span)];
+}
+
+/// 单击或长按拖动时检查原始数据。
+- (void)inspectLine:(UIGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged ||
+        ([gesture isKindOfClass:UITapGestureRecognizer.class] && gesture.state == UIGestureRecognizerStateEnded)) {
+        [self selectSampleNearPoint:[gesture locationInView:self]];
+    }
+}
+
+/// 在每个已投影系列里二分定位附近的样本，按屏幕距离选择系列。
+- (BOOL)selectSampleNearPoint:(CGPoint)point {
+    CGRect plot = CGRectMake(CGRectGetMinX(self.bounds) + self.contentInsets.left,
+                             CGRectGetMinY(self.bounds) + self.contentInsets.top, _xLength, _yLength);
+    if (!CGRectContainsPoint(plot, point)) return NO;
+    if (_sampledViewport) return [self selectOriginalViewportPoint:point plot:plot];
+    NSUInteger series = NSNotFound, index = NSNotFound;
+    CGPoint selected = CGPointZero;
+    NSRange visible = [self viewportIndexesIncludingNeighbors:NO];
+    double best = INFINITY;
+    for (NSUInteger m = 0; m < _pointSeries.count; m++) {
+        NSData *data = _pointSeries[m];
+        const CGPoint *points = data.bytes;
+        NSUInteger count = JHLinePointCount(data), low = 0, high = count;
+        while (low < high) {
+            NSUInteger middle = low + (high - low) / 2;
+            if (points[middle].x < point.x) low = middle + 1;
+            else high = middle;
+        }
+        for (NSUInteger side = 0; side < 2; side++) {
+            NSUInteger cursor = low;
+            while (side ? cursor < count : cursor > 0) {
+                NSUInteger i = side ? cursor++ : --cursor;
+                CGPoint sample = points[i];
+                if (fabs(sample.x - point.x) >= best) break;
+                if (!NSLocationInRange(_firstDataIndex + i, visible)) continue;
+                if (!isfinite(sample.y) || !CGRectContainsPoint(CGRectInset(plot, -0.5, -0.5), sample)) continue;
+                double distance = hypot(sample.x - point.x, sample.y - point.y);
+                if (distance >= best) continue;
+                best = distance;
+                selected = sample;
+                series = m;
+                index = _firstDataIndex + i;
+            }
+        }
+    }
+    if (index == NSNotFound) {
+        _selectionGuide.hidden = YES;
+        _selectionText.hidden = YES;
+        return NO;
+    }
+    double value = JHLineSampleValue(_displaySeries[series][index]);
+    [self showSelectionAtPoint:selected plot:plot
+                          text:[NSString stringWithFormat:@"%@  %.8g", [self displayLabelAtIndex:index], value]];
+    if (_selectionHandler) _selectionHandler(self, series, index, value);
+    return YES;
+}
+
+/// 选择提示复用两个图层，避免拖动时重新绘制数据系列。
+- (void)showSelectionAtPoint:(CGPoint)point plot:(CGRect)plot text:(NSString *)text {
+    if (!_selectionGuide) {
+        _selectionGuide = [CAShapeLayer layer];
+        _selectionGuide.strokeColor = UIColor.grayColor.CGColor;
+        _selectionGuide.fillColor = UIColor.clearColor.CGColor;
+        _selectionGuide.lineDashPattern = @[@3, @3];
+        _selectionText = [CATextLayer layer];
+        _selectionText.fontSize = 12;
+        _selectionText.alignmentMode = kCAAlignmentCenter;
+        _selectionText.backgroundColor = UIColor.darkGrayColor.CGColor;
+        _selectionText.foregroundColor = UIColor.whiteColor.CGColor;
+        _selectionText.cornerRadius = 4;
+        _selectionText.truncationMode = kCATruncationEnd;
+        [self.layer addSublayer:_selectionGuide];
+        [self.layer addSublayer:_selectionText];
+    }
+    UIBezierPath *path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(point.x - 4, point.y - 4, 8, 8)];
+    [path moveToPoint:CGPointMake(point.x, CGRectGetMinY(plot))];
+    [path addLineToPoint:CGPointMake(point.x, CGRectGetMaxY(plot))];
+    CGFloat width = MIN(plot.size.width, ceil([text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12]}].width) + 12);
+    CGFloat x = MAX(CGRectGetMinX(plot), MIN(CGRectGetMaxX(plot) - width, point.x - width / 2));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _selectionGuide.hidden = NO;
+    _selectionText.hidden = NO;
+    _selectionGuide.path = path.CGPath;
+    _selectionText.contentsScale = self.contentScaleFactor;
+    _selectionText.string = text;
+    _selectionText.frame = CGRectMake(x, CGRectGetMinY(plot), width, 18);
+    [CATransaction commit];
+}
+
+/// 阶梯折线在左端、中点或右端发生变化。
+- (void)appendSegment:(UIBezierPath *)path from:(CGPoint)start to:(CGPoint)end scale:(CGFloat)scale {
+    if (_stepMode == JHLineChartStepModeNone) {
+        JHLineAppendSegment(path, start, end, _pathCurve, scale);
+        return;
+    }
+    CGFloat x = JHLineStepX(start.x, end.x, _stepMode);
+    [path addLineToPoint:CGPointMake(x, start.y)];
+    [path addLineToPoint:CGPointMake(x, end.y)];
+    [path addLineToPoint:end];
+}
+
+/// 为 VoiceOver 提供原始值和真实时间或数值坐标。
+- (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
+    NSArray *axis = _xLabels;
+    if (!_continuousCoordinates && [axis.firstObject isKindOfClass:NSNumber.class]) {
+        NSMutableArray *labels = [NSMutableArray arrayWithCapacity:axis.count];
+        for (id value in axis) [labels addObject:[value description]];
+        axis = labels;
+    }
+    return [self descriptorWithXValues:axis direction:AXChartContentDirectionLeftToRight
+                           seriesCount:_displaySeries.count continuous:YES xLabels:^NSString *(NSUInteger index) {
+        return [[self displayLabelAtIndex:index] description];
+    } values:^double(NSUInteger series, NSUInteger index) {
+        NSArray *values = self.displaySeries[series];
+        return index < values.count ? JHLineSampleValue(values[index]) : NAN;
+    }];
+}
+
+/// 缓存每块的极值和断点。连续缩放过程中只重新投影可见块。
+- (void)prepareViewportExtrema {
+    NSMutableArray *allValues = [NSMutableArray arrayWithCapacity:_displaySeries.count];
+    NSMutableArray *allBlocks = [NSMutableArray arrayWithCapacity:_displaySeries.count];
+    for (NSArray *series in _displaySeries) {
+        NSUInteger count = MIN(series.count, _xLabels.count);
+        NSMutableData *values = [NSMutableData dataWithLength:count * sizeof(double)];
+        NSMutableData *blocks = [NSMutableData dataWithLength:((count + JHLineViewportBlockSize - 1) /
+            JHLineViewportBlockSize) * sizeof(JHLineViewportBlock)];
+        double *raw = values.mutableBytes;
+        JHLineViewportBlock *extrema = blocks.mutableBytes;
+        for (NSUInteger start = 0; start < count; start += JHLineViewportBlockSize) {
+            JHLineViewportBlock *block = extrema + start / JHLineViewportBlockSize;
+            double minimum = INFINITY, maximum = -INFINITY;
+            for (NSUInteger i = start; i < MIN(count, start + JHLineViewportBlockSize); i++) {
+                double value = raw[i] = JHLineSampleValue(series[i]);
+                if (!isfinite(value)) {
+                    block->hasGap = YES;
+                    continue;
+                }
+                if (value < minimum) { minimum = value; block->lowest = i; }
+                if (value > maximum) { maximum = value; block->highest = i; }
+            }
+        }
+        [allValues addObject:values];
+        [allBlocks addObject:blocks];
+    }
+    _viewportRawValues = allValues;
+    _viewportBlocks = allBlocks;
+}
+
+/// 使用正常折线的轴刻度投影原始样本。
+- (CGPoint)viewportPointForSeries:(NSUInteger)series index:(NSUInteger)index {
+    const double *values = _viewportRawValues[series].bytes;
+    double value = values[index];
+    BOOL second = series >= _leftSeriesCount || ([self hasNegativeY] && value < 0);
+    CGFloat y = isfinite(value) ? self.chartOrigin.y - JHLineHeightForValue(value, _viewportScaleMinimum,
+        second ? _viewportOtherSpacing : _viewportUpperSpacing, second ? _viewportOtherTicks : _viewportUpperTicks) : NAN;
+    return CGPointMake([self xForIndex:index], y);
+}
+
+/// 完全落在一个物理像素列内的块只保留首尾与极值。有断点或跨列的块逐点处理。
+- (NSData *)sampledViewportPointsForSeries:(NSUInteger)series start:(NSUInteger)start end:(NSUInteger)end {
+    const JHLineViewportBlock *blocks = _viewportBlocks[series].bytes;
+    CGFloat scale = MAX(1, _renderedScale);
+    NSMutableData *data = [NSMutableData dataWithCapacity:MIN(end - start, (NSUInteger)MAX(1, _xLength * scale * 6)) * sizeof(CGPoint)];
+    for (NSUInteger i = start; i < end;) {
+        NSUInteger blockEnd = i + JHLineViewportBlockSize;
+        if (i % JHLineViewportBlockSize == 0 && blockEnd <= end && !blocks[i / JHLineViewportBlockSize].hasGap &&
+            floor([self xForIndex:i] * scale / 2) == floor([self xForIndex:blockEnd - 1] * scale / 2)) {
+            JHLineViewportBlock block = blocks[i / JHLineViewportBlockSize];
+            NSUInteger indexes[] = {i, MIN(block.lowest, block.highest), MAX(block.lowest, block.highest), blockEnd - 1};
+            for (NSUInteger j = 0; j < 4; j++) {
+                if (j && indexes[j] == indexes[j - 1]) continue;
+                CGPoint point = [self viewportPointForSeries:series index:indexes[j]];
+                [data appendBytes:&point length:sizeof(point)];
+            }
+            i = blockEnd;
+        } else {
+            CGPoint point = [self viewportPointForSeries:series index:i++];
+            [data appendBytes:&point length:sizeof(point)];
+        }
+    }
+    return data;
+}
+
+/// 路径抽样时以源数据二分命中，各个系列仍可选到真实点。
+- (BOOL)selectOriginalViewportPoint:(CGPoint)point plot:(CGRect)plot {
+    double fraction = _viewportStart + (point.x - self.chartOrigin.x) /
+        MAX(1, _xLength - kXandYSpaceForSuperView) * (_viewportEnd - _viewportStart);
+    NSUInteger middle = [self axisIndexForFraction:fraction upper:NO];
+    NSRange range = [self viewportIndexesIncludingNeighbors:NO];
+    NSUInteger series = NSNotFound, index = NSNotFound;
+    CGPoint selected = CGPointZero;
+    double best = INFINITY;
+    for (NSUInteger m = 0; m < _viewportRawValues.count; m++) {
+        NSUInteger end = MIN(NSMaxRange(range), _viewportRawValues[m].length / sizeof(double));
+        if (end <= range.location) continue;
+        NSUInteger start = MAX(_firstDataIndex, range.location);
+        if (end <= start) continue;
+        NSUInteger split = MAX(start, MIN(middle, end));
+        for (NSUInteger side = 0; side < 2; side++) {
+            NSUInteger cursor = split;
+            while (side ? cursor < end : cursor > start) {
+                NSUInteger i = side ? cursor++ : --cursor;
+                CGPoint sample = [self viewportPointForSeries:m index:i];
+                if (fabs(sample.x - point.x) >= best) break;
+                if (!isfinite(sample.y) || !CGRectContainsPoint(CGRectInset(plot, -0.5, -0.5), sample)) continue;
+                double distance = hypot(sample.x - point.x, sample.y - point.y);
+                if (distance < best) {
+                    best = distance;
+                    selected = sample;
+                    series = m;
+                    index = i;
+                }
+            }
+        }
+    }
+    if (index == NSNotFound) {
+        _selectionGuide.hidden = YES;
+        _selectionText.hidden = YES;
+        return NO;
+    }
+    double value = ((const double *)_viewportRawValues[series].bytes)[index];
+    [self showSelectionAtPoint:selected plot:plot
+                          text:[NSString stringWithFormat:@"%@  %.8g", [self displayLabelAtIndex:index], value]];
+    if (_selectionHandler) _selectionHandler(self, series, index, value);
+    return YES;
+}
+
+/// VoiceOver 可逐个读取原始样本，即使音频图表使用抽样。
+- (void)accessibilityIncrement {
+    [self moveAccessibilitySampleBy:1];
+}
+
+/// 反向浏览同一个原始序列。
+- (void)accessibilityDecrement {
+    [self moveAccessibilitySampleBy:-1];
+}
+
+/// 按原始索引报告每个有效系列的数值。
+- (void)moveAccessibilitySampleBy:(NSInteger)delta {
+    if (!_displaySeries.count || !_xLabels.count) return;
+    NSInteger position = MAX(0, MIN((NSInteger)_xLabels.count - 1, _accessibilitySampleIndex + delta));
+    _accessibilitySampleIndex = position;
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:[[self displayLabelAtIndex:position] description]];
+    for (NSUInteger i = 0; i < _displaySeries.count; i++) {
+        NSArray *values = _displaySeries[i];
+        double value = (NSUInteger)position < values.count ? JHLineSampleValue(values[position]) : NAN;
+        if (!isfinite(value)) continue;
+        NSString *name = i < self.chartAccessibilitySeriesNames.count ? self.chartAccessibilitySeriesNames[i] :
+            [NSString stringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)i + 1];
+        NSString *number = [NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterDecimalStyle];
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", name, number]];
+    }
+    self.accessibilityValue = [parts componentsJoinedByString:@", "];
 }
 @end

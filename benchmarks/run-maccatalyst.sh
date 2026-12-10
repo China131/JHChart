@@ -37,7 +37,7 @@ fi
 xcrun clang -O2 -fobjc-arc -target "$arch-apple-ios14.0-macabi" -isysroot "$sdk" \
   -isystem "$catalyst/usr/include" -iframework "$catalyst/System/Library/Frameworks" \
   -F"$catalyst/System/Library/Frameworks" -L"$catalyst/usr/lib" \
-  -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
+  -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics -weak_framework Accessibility \
   -I "$source" "$root/benchmarks/JHChartBenchmark.m" "$source"/*.m -o "$benchmark"
 if [ "${JHCHART_BENCHMARK_MEMORY:-0}" = 1 ]; then
   /usr/bin/time -l "$benchmark" "$@"

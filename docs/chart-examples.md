@@ -898,3 +898,121 @@ chart.valueDataArr = values;
 ```
 
 Use `JHWaveChartUpType` for positive amplitudes or `JHWaveChartUpAndDownType` to center zero vertically. The X-axis labels follow sample indices, so use an empty string at each unlabeled sample. [JHWaveChart parameters](chart-parameters.md#jhwavechart)
+
+## Interactive time series and step lines
+
+Set `xValues` to ascending dates or numeric coordinates. Equal X values are permitted. Each series uses the corresponding indexes. Enable viewport interaction for pan, pinch, tap and drag-to-inspect.
+
+```objc
+JHLineChart *chart = [[JHLineChart alloc] initWithFrame:frame];
+chart.xLineDataArr = @[];
+chart.xValues = @[openingTime, firstUpdate, closingTime];
+chart.valueArr = @[@[@100, @80, @93]];
+chart.stepMode = JHLineChartStepModeAfter;
+chart.enablesViewportInteraction = YES;
+chart.hasPoint = NO;
+chart.showPointDescription = NO;
+chart.showValueLeadingLine = NO;
+chart.animationDuration = 0;
+chart.chartTitle = @"Inventory";
+chart.chartAccessibilitySummary = @"Inventory changes at recorded events.";
+chart.chartAccessibilityXTitle = @"Time";
+chart.chartAccessibilityYTitle = @"Items";
+chart.chartAccessibilitySeriesNames = @[@"Inventory"];
+chart.selectionHandler = ^(JHLineChart *chart, NSUInteger series, NSUInteger index, double value) {
+    NSLog(@"Series %lu, event %lu, inventory %.0f", (unsigned long)series, (unsigned long)index, value);
+};
+[chart showAnimation];
+[chart setViewportFromFraction:0.5 toFraction:1.0];
+```
+
+Choose `JHLineChartStepModeAfter` to hold the previous value until the next X coordinate. `Before` changes at the earlier point and `Center` changes at their midpoint. Use `setViewportFromFraction:toFraction:` to control the view programmatically. Viewport interaction and continuous coordinates work in the first and first/fourth quadrant layouts. Legacy layouts with a negative X quadrant keep their index-based axis.
+
+The [SwiftUI demo](../JHChartDemo/JHSwiftUIExample.swift) uses a `UIViewRepresentable` and sends the original sample index back to SwiftUI state. Call `showAnimation()` when the data changes. On iOS 15 and later, line and bar charts expose audio graphs and VoiceOver summaries. VoiceOver adjustment reads the original samples or categories, including values omitted by audio-graph sampling.
+
+## Interactive column and line combinations
+
+Set `pinsValueAxis` on a vertical column chart to keep the value axis in view and `enablesCategoryZoom` to enable category-axis pinch. Implement `columnChart:didSelectLineValue:atGroup:` for overlay marker taps and `columnChart:columnItem:didClickAtIndexPath:` for bar or segment taps. Both use original group indexes.
+
+```objc
+chart.pinsValueAxis = YES;
+chart.enablesCategoryZoom = YES;
+chart.isShowLineChart = YES;
+chart.lineValueArray = @[@10, @12, @9, @14];
+chart.delegate = self;
+[chart showAnimation];
+```
+
+## Merged table cells
+
+Use rectangular spans in the body. A span can cover rows, columns, or both. The upper-left cell supplies text or a custom view and receives all taps in its span. Put multi-row headings in the body when they need spans.
+
+```objc
+table.dataArr = @[@[@"Store A", @"Monday", @120],
+                  @[@"", @"Tuesday", @138]];
+table.cellSpans = @[
+    [[JHTableCellSpan alloc] initWithRows:NSMakeRange(0, 2) columns:NSMakeRange(0, 1)]
+];
+[table showAnimation];
+```
+
+Provide scalar content at the anchor. The first valid span wins when ranges overlap. Cells outside the table dimensions are skipped.
+
+## Bullet chart
+
+```objc
+JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:frame];
+NSArray *bands = @[@60, @85, @110];
+chart.items = @[
+    [[JHBulletItem alloc] initWithTitle:@"Store A" value:81 target:85 rangeLimits:bands],
+    [[JHBulletItem alloc] initWithTitle:@"Store B" value:96 target:90 rangeLimits:bands]
+];
+[chart showAnimation];
+```
+
+The chart draws all rows on a shared scale. The dark marker is the target and the narrow filled bar is the actual value. `itemIndexAtPoint:` returns the original row.
+
+## Violin plot
+
+```objc
+JHViolinChart *chart = [[JHViolinChart alloc] initWithFrame:frame];
+chart.groupTitles = @[@"Service A", @"Service B"];
+chart.sampleGroups = @[@[@20, @21, @21, @22, @24], @[@13, @15, @22, @29, @35]];
+[chart showAnimation];
+```
+
+The mirrored width shows estimated density. The thin vertical mark covers Q1 through Q3 and the horizontal mark is the median. `quartiles` returns exact interpolated quantiles for each finite group. Set `bandwidth` in data units to override automatic smoothing.
+
+## Volume profile
+
+```objc
+JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:frame];
+chart.minimumPrice = @110;
+chart.maximumPrice = @114;
+chart.binCount = 4;
+chart.samples = @[
+    [[JHPriceVolumeSample alloc] initWithPrice:111.2 volume:25],
+    [[JHPriceVolumeSample alloc] initWithPrice:112.6 volume:90],
+    [[JHPriceVolumeSample alloc] initWithPrice:113.1 volume:40]
+];
+[chart showAnimation];
+```
+
+Supply trade or price-aggregated records for the time range you want to analyze. Prices are displayed low to high from bottom to top. `pointOfControlIndex` is the largest bin and `valueArea` is the contiguous interval grown around it to reach the requested share. Use `binVolumes`, `binEdges` and `binIndexAtPoint:` to show a readout or coordinate the profile with another chart.
+
+## Network graph
+
+```objc
+JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:frame];
+chart.nodeTitles = @[@"Gateway", @"Orders", @"Queue"];
+chart.links = @[
+    [[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:1],
+    [[JHNetworkLink alloc] initWithSourceIndex:1 targetIndex:2],
+    [[JHNetworkLink alloc] initWithSourceIndex:2 targetIndex:0]
+];
+chart.directed = YES;
+chart.networkLayout = JHNetworkLayoutCircular;
+[chart showAnimation];
+```
+
+Layered layout uses breadth-first traversal. Circular layout and optional normalized positions offer predictable placement for cyclic graphs. Pan or pinch to inspect the graph. Tap a node to get its original index through `selectionHandler`.

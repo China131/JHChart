@@ -122,6 +122,20 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 @property (nonatomic, strong) JHTableViewportView *viewportView;
 @property (nonatomic) CGRect viewportTableBounds;
 @property (nonatomic) CGSize viewportScrollSize;
+@property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<JHTableCellSpan *> *> *spansByRow;
+@property (nonatomic, strong) NSData *columnEdges;
+@end
+
+@implementation JHTableCellSpan
+
+/// 以原始正文坐标保存矩形，表格根据当前数据边界校验。
+- (instancetype)initWithRows:(NSRange)rows columns:(NSRange)columns {
+    if (!(self = [super init])) return nil;
+    _rows = rows;
+    _columns = columns;
+    return self;
+}
+
 @end
 
 @implementation JHTableChart
@@ -318,6 +332,15 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     CGFloat visibleBottom = CGRectGetMaxY(visibleRect);
     [self layoutThroughY:visibleBottom];
     NSUInteger first = [self firstRowEndingAfterY:visibleTop];
+    NSUInteger visibleLast = [self firstRowEndingAfterY:visibleBottom];
+    if (_spansByRow.count) {
+        NSUInteger required = 0;
+        NSUInteger measured = _rowBottoms.length / sizeof(CGFloat);
+        for (NSUInteger row = first; row < MIN(measured, visibleLast + 1); row++) {
+            for (JHTableCellSpan *span in _spansByRow[@(row)]) required = MAX(required, NSMaxRange(span.rows));
+        }
+        if (required > measured) [self measureRowsThroughY:CGFLOAT_MAX rowLimit:required];
+    }
     __attribute__((objc_precise_lifetime)) NSData *rowBottoms = _rowBottoms;
     NSArray<NSArray *> *rows = _layoutRows;
     [self removeTableContentViews];
@@ -420,7 +443,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     for (NSUInteger column = 1; column < _columnCount; column++) {
         columnX += [self widthForColumn:column - 1];
         [self drawLineWithContext:context andStarPoint:CGPointMake(columnX, columnTop)
-                     andEndPoint:CGPointMake(columnX, _beginSpace + _tableHeight) andIsDottedLine:NO andColor:_lineColor];
+                     andEndPoint:CGPointMake(columnX, _spansByRow.count ? _lastY : _beginSpace + _tableHeight) andIsDottedLine:NO andColor:_lineColor];
     }
 
     /*        列名分割线         */
@@ -436,13 +459,22 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
         NSArray *rowValues = rows[row];
         CGFloat bottom = bottoms[row];
         CGFloat height = bottom - _lastY;
-        [self drawLineWithContext:context andStarPoint:CGPointMake(_beginSpace, bottom)
+        NSArray<JHTableCellSpan *> *spans = _spansByRow[@(row)];
+        if (_spansByRow.count) {
+            [self drawGridAtRow:row top:_lastY bottom:bottom spans:spans context:context];
+        } else {
+            [self drawLineWithContext:context andStarPoint:P_M(_beginSpace, bottom)
                 andEndPoint:CGPointMake(_beginSpace + _tableWidth, bottom) andIsDottedLine:NO andColor:_lineColor];
+        }
 
         CGFloat x = _beginSpace;
         for (NSUInteger column = 0; column < rowValues.count; column++) {
             id value = rowValues[column];
             CGFloat width = [self widthForColumn:column];
+            if (spans.count && [self spanInRow:spans column:column]) {
+                x += width;
+                continue;
+            }
             if ([value isKindOfClass:NSArray.class]) {
                 NSArray *values = value;
                 CGFloat cellHeight = values.count ? height / values.count : 0;
@@ -462,6 +494,9 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
                                row:row column:column subRow:0 context:context];
             }
             x += width;
+        }
+        for (JHTableCellSpan *span in spans) {
+            if (row == MAX(first, span.rows.location)) [self drawMergedCell:span bottoms:bottoms context:context];
         }
         _lastY = bottom;
     }
@@ -568,11 +603,12 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
         _columnCount = _colTitleArr.count;
         for (NSArray *row in _layoutRows) _columnCount = MAX(_columnCount, row.count);
         [self configColWidthArr];
+        [self prepareCellSpans];
         _rowBottoms = [NSMutableData data];
         _tableHeight = (_colTitleArr.count ? self.colTitleHeight : 0) +
                        (_tableTitleString.length ? _tableChartTitleItemsHeight : 0);
     }
-    [self measureRowsThroughY:bottom];
+    [self measureRowsThroughY:bottom rowLimit:_layoutRows.count];
 }
 
 
@@ -600,7 +636,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 }
 
 /// 从已经测完的行继续累计，滚回前面的行时直接复用已有坐标。
-- (void)measureRowsThroughY:(CGFloat)bottom {
+- (void)measureRowsThroughY:(CGFloat)bottom rowLimit:(NSUInteger)limit {
     NSUInteger start = _rowBottoms.length / sizeof(CGFloat);
     if (start >= _layoutRows.count || _beginSpace + _tableHeight > bottom) return;
     NSCache<NSString *, NSNumber *> *sharedMeasurements = nil;
@@ -617,11 +653,21 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
         }
     }
     for (NSUInteger index = start;
-         index < _layoutRows.count && _beginSpace + _tableHeight <= bottom; index++) {
+         index < limit && _beginSpace + _tableHeight <= bottom; index++) {
         NSArray *row = _layoutRows[index];
         CGFloat height = _minHeightItems;
         for (NSUInteger i = 0; i < row.count; i++) {
             id value = row[i];
+            JHTableCellSpan *span = _spansByRow.count ? [self spanInRow:_spansByRow[@(index)] column:i] : nil;
+            if (span) {
+                if (_automaticallySizesRows && index == span.rows.location && i == span.columns.location) {
+                    const CGFloat *edges = _columnEdges.bytes;
+                    CGFloat width = edges[NSMaxRange(span.columns)] - edges[i] - 2;
+                    CGFloat minimumOtherRows = (span.rows.length - 1) * _minHeightItems;
+                    height = MAX(height, [self measuredBodyTextHeight:[value description] width:width] + 8 - minimumOtherRows);
+                }
+                continue;
+            }
             NSArray *subrows = [value isKindOfClass:NSArray.class] ? value : nil;
             height = MAX(height, subrows.count * _minHeightItems);
             if (!_automaticallySizesRows) continue;
@@ -713,6 +759,13 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     if (![delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)]) return;
     NSUInteger row = [self firstRowEndingAfterY:point.y];
     if (row >= _rowBottoms.length / sizeof(CGFloat)) return;
+    JHTableCellSpan *span = [self spanInRow:_spansByRow[@(row)] column:column];
+    if (span) {
+        row = span.rows.location;
+        column = span.columns.location;
+        [delegate tableChart:self didSelectCellAtRow:row column:column subRow:0 value:_layoutRows[row][column]];
+        return;
+    }
     NSArray *values = _layoutRows[row];
     if (column >= values.count) return;
     id value = values[column];
@@ -827,4 +880,115 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     _viewportView.layer.contents = nil;
 }
 
+
+/// 修改合并区域时重建表格布局和单元格高度。
+- (void)setCellSpans:(NSArray<JHTableCellSpan *> *)cellSpans {
+    _cellSpans = [cellSpans copy];
+    _fullHeightRows = nil;
+    _fullHeightInputs = nil;
+    _rowBottoms = nil;
+    _spansByRow = nil;
+    [self setNeedsDisplay];
+}
+
+/// 按行保存稀疏的列区间，不为合并矩形中的每个单元格分配对象。
+- (void)prepareCellSpans {
+    _spansByRow = nil;
+    _columnEdges = nil;
+    if (!_cellSpans.count) return;
+    NSMutableDictionary<NSNumber *, NSMutableArray<JHTableCellSpan *> *> *rows = [NSMutableDictionary dictionary];
+    for (JHTableCellSpan *span in _cellSpans) {
+        NSRange rowRange = span.rows, columns = span.columns;
+        if (rowRange.location >= _layoutRows.count || columns.location >= _columnCount ||
+            !rowRange.length || rowRange.length > _layoutRows.count - rowRange.location ||
+            !columns.length || columns.length > _columnCount - columns.location ||
+            (rowRange.length == 1 && columns.length == 1)) continue;
+        NSArray *anchor = _layoutRows[rowRange.location];
+        if (columns.location >= anchor.count || [anchor[columns.location] isKindOfClass:NSArray.class]) continue;
+        BOOL intersects = NO;
+        for (NSUInteger row = rowRange.location; row < NSMaxRange(rowRange) && !intersects; row++) {
+            for (JHTableCellSpan *existing in rows[@(row)]) {
+                if (NSIntersectionRange(existing.columns, columns).length) {
+                    intersects = YES;
+                    break;
+                }
+            }
+        }
+        if (intersects) continue;
+        for (NSUInteger row = rowRange.location; row < NSMaxRange(rowRange); row++) {
+            NSNumber *key = @(row);
+            if (!rows[key]) rows[key] = [NSMutableArray array];
+            [rows[key] addObject:span];
+        }
+    }
+    for (NSMutableArray *spans in rows.allValues) {
+        [spans sortUsingComparator:^NSComparisonResult(JHTableCellSpan *left, JHTableCellSpan *right) {
+            return [@(left.columns.location) compare:@(right.columns.location)];
+        }];
+    }
+    _spansByRow = rows;
+    if (!rows.count) return;
+    NSMutableData *edges = [NSMutableData dataWithLength:(_columnCount + 1) * sizeof(CGFloat)];
+    CGFloat *positions = edges.mutableBytes;
+    positions[0] = _beginSpace;
+    for (NSUInteger i = 0; i < _columnCount; i++) positions[i + 1] = positions[i] + [self widthForColumn:i];
+    _columnEdges = edges;
+}
+
+/// 使用有序的跨度定位单元格。
+- (JHTableCellSpan *)spanInRow:(NSArray<JHTableCellSpan *> *)spans column:(NSUInteger)column {
+    NSUInteger low = 0, high = spans.count;
+    while (low < high) {
+        NSUInteger middle = low + (high - low) / 2;
+        JHTableCellSpan *span = spans[middle];
+        if (column < span.columns.location) high = middle;
+        else if (column >= NSMaxRange(span.columns)) low = middle + 1;
+        else return span;
+    }
+    return nil;
+}
+
+/// 对外暴露有效区域，与同坐标的点击回调一致。
+- (JHTableCellSpan *)cellSpanAtRow:(NSUInteger)row column:(NSUInteger)column {
+    [self layoutThroughY:0];
+    return [self spanInRow:_spansByRow[@(row)] column:column];
+}
+
+/// 跳过合并区域内部的行线和列线，批量描边可见网格。
+- (void)drawGridAtRow:(NSUInteger)row top:(CGFloat)top bottom:(CGFloat)bottom
+                spans:(NSArray<JHTableCellSpan *> *)spans context:(CGContextRef)context {
+    const CGFloat *edges = _columnEdges.bytes;
+    CGContextBeginPath(context);
+    NSUInteger interval = 0;
+    for (NSUInteger column = 1; column < _columnCount; column++) {
+        while (interval < spans.count && NSMaxRange(spans[interval].columns) <= column) interval++;
+        if (interval < spans.count && spans[interval].columns.location < column) continue;
+        CGContextMoveToPoint(context, edges[column], top);
+        CGContextAddLineToPoint(context, edges[column], bottom);
+    }
+    CGFloat left = edges[0];
+    for (JHTableCellSpan *span in spans) {
+        if (row + 1 >= NSMaxRange(span.rows)) continue;
+        CGFloat right = edges[span.columns.location];
+        CGContextMoveToPoint(context, left, bottom);
+        CGContextAddLineToPoint(context, right, bottom);
+        left = edges[NSMaxRange(span.columns)];
+    }
+    CGContextMoveToPoint(context, left, bottom);
+    CGContextAddLineToPoint(context, edges[_columnCount], bottom);
+    CGContextSetStrokeColorWithColor(context, _lineColor.CGColor);
+    CGContextSetLineWidth(context, 0.3);
+    CGContextStrokePath(context);
+}
+
+/// 视口从合并区域中间开始时也绘制锚点内容和自定义视图。
+- (void)drawMergedCell:(JHTableCellSpan *)span bottoms:(const CGFloat *)bottoms context:(CGContextRef)context {
+    const CGFloat *edges = _columnEdges.bytes;
+    NSUInteger row = span.rows.location, column = span.columns.location;
+    CGFloat top = row ? bottoms[row - 1] : _beginSpace + (_colTitleArr.count ? self.colTitleHeight : 0) +
+        (_tableTitleString.length ? _tableChartTitleItemsHeight : 0);
+    CGRect frame = CGRectMake(edges[column], top, edges[NSMaxRange(span.columns)] - edges[column],
+                              bottoms[NSMaxRange(span.rows) - 1] - top);
+    [self drawDataCell:_layoutRows[row][column] frame:frame row:row column:column subRow:0 context:context];
+}
 @end

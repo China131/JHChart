@@ -14,7 +14,8 @@ let package = Package(
             publicHeadersPath: ".",
             linkerSettings: [
                 .linkedFramework("UIKit"),
-                .linkedFramework("QuartzCore")
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("Accessibility")
             ]
         )
     ]

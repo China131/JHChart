@@ -912,7 +912,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         [groups[style] addObject:marker];
     }
     NSMutableArray *sorted = [NSMutableArray arrayWithCapacity:groups.count];
-    for (NSUInteger style = 0; style < groups.count; style++) {
+    for (NSUInteger style = JHFinancialMarkerStyleBuy; style <= JHFinancialMarkerStyleEvent; style++) {
         [sorted addObject:needsSort[style] ? JHFinancialSortMarkers(groups[style]) : groups[style]];
     }
     _markersByStyle = sorted;

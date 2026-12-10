@@ -71,6 +71,12 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
         case 32: [self showVerticalColumns:JHDemoColumnsGrouped]; break;
         case 33: [self showWave:JHWaveChartUpType]; break;
         case 34: [self showWave:JHWaveChartUpAndDownType]; break;
+        case 35: [self showStepTimeSeries]; break;
+        case 36: [self showBulletChart]; break;
+        case 37: [self showViolinChart]; break;
+        case 38: [self showVolumeProfile]; break;
+        case 39: [self showNetworkChart]; break;
+        case 40: [self showMergedTable]; break;
         default: break;
     }
 }
@@ -326,10 +332,26 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     } else {
         NSMutableArray *stacks = [NSMutableArray arrayWithCapacity:monthlyValues.count];
         for (NSArray<NSNumber *> *month in monthlyValues) [stacks addObject:@[month]];
+        NSMutableArray *labels = [NSMutableArray array];
+        NSMutableArray *trendValues = [NSMutableArray array];
+        for (NSUInteger i = 0; i < 36; i++) {
+            if (i >= stacks.count) [stacks addObject:@[@[@(10 + i % 13), @(7 + i % 11)]]];
+            [labels addObject:[NSString stringWithFormat:@"%lu-%02lu", 2024UL + i / 12, 1UL + i % 12]];
+            [trendValues addObject:@(12 + i % 9 + 10 * sin(i / 7.0))];
+        }
+        chart.xShowInfoText = labels;
         chart.valueArr = stacks;
         chart.columnBGcolorsArr = @[@[blue, teal]];
         chart.isShowLineChart = YES;
-        chart.lineValueArray = @[@17, @24, @22, @28, @35];
+        chart.lineValueArray = trendValues;
+        chart.pinsValueAxis = YES;
+        chart.enablesCategoryZoom = YES;
+        chart.accessibilityIdentifier = @"mixed-column-chart";
+        chart.chartTitle = @"销量与趋势";
+        chart.chartAccessibilityXTitle = @"月份";
+        chart.chartAccessibilityYTitle = @"数量";
+        chart.chartAccessibilitySeriesNames = @[@"销量", @"趋势"];
+        chart.chartAccessibilitySummary = @"三年每月销量及趋势，支持滚动、缩放和独立选中折线。";
         UIColor *trend = [UIColor colorWithRed:0.74 green:0.30 blue:0.12 alpha:1];
         chart.lineChartPathColor = trend;
         chart.lineChartValuePointColor = trend;
@@ -1124,7 +1146,12 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 }
 
 -(void)columnChart:(JHColumnChart*)chart columnItem:(JHColumnItem *)item didClickAtIndexPath:(JHIndexPath *)indexPath{
-    NSLog(@"%@",indexPath);
+    self.navigationItem.title = [NSString stringWithFormat:@"柱 · 第 %lu 组", (unsigned long)indexPath.section + 1];
+}
+
+/// 显示折线所选的原始组和数值。
+- (void)columnChart:(JHColumnChart *)chart didSelectLineValue:(double)value atGroup:(NSUInteger)group {
+    self.navigationItem.title = [NSString stringWithFormat:@"线 · %@ · %.1f", chart.xShowInfoText[group], value];
 }
 
 /// 在导航栏显示选中的原始单元格值。
@@ -1153,4 +1180,120 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 
 
 
+
+/// 阶梯线按事件实际时间绘图，用近一年高密度数据验证手势。
+- (void)showStepTimeSeries {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:340]];
+    chart.contentInsets = UIEdgeInsetsMake(34, 44, 34, 18);
+    chart.animationDuration = 0;
+    chart.enablesViewportInteraction = YES;
+    chart.stepMode = JHLineChartStepModeAfter;
+    chart.hasPoint = NO;
+    chart.showPointDescription = NO;
+    chart.showValueLeadingLine = NO;
+    chart.showYLevelLine = YES;
+    chart.accessibilityIdentifier = @"step-time-series";
+    chart.chartTitle = @"库存变动";
+    chart.topDescription = @"双指缩放 · 滑动浏览 · 长按查看原始值";
+    chart.chartAccessibilityXTitle = @"实际变动时间";
+    chart.chartAccessibilityYTitle = @"库存";
+    chart.chartAccessibilitySeriesNames = @[@"库存"];
+    chart.chartAccessibilitySummary = @"不等间隔的库存变动，库存量维持不变直到下一次记录。";
+    NSDate *origin = [NSDate dateWithTimeIntervalSince1970:1735689600];
+    NSMutableArray *times = [NSMutableArray array], *stock = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1200; i++) {
+        [times addObject:[origin dateByAddingTimeInterval:i * 25000 + i * i % 20000]];
+        [stock addObject:@(85 + 30 * cos(i / 22.0) - 2 * (i % 12))];
+    }
+    chart.xLineDataArr = @[];
+    chart.xValues = times;
+    chart.valueArr = @[stock];
+    [chart setViewportFromFraction:0.87 toFraction:1];
+    __weak typeof(self) weakSelf = self;
+    chart.selectionHandler = ^(JHLineChart *sender, NSUInteger series, NSUInteger index, double value) {
+        weakSelf.navigationItem.title = [NSString stringWithFormat:@"库存 %.0f · 第 %lu 次记录", value, (unsigned long)index + 1];
+    };
+    [self showExampleChart:chart];
+}
+
+/// 并排比较不同业务单元的实际值和目标。
+- (void)showBulletChart {
+    JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:[self exampleFrameWithHeight:220]];
+    NSArray *ranges = @[@60, @85, @110];
+    chart.items = @[
+        [[JHBulletItem alloc] initWithTitle:@"一店" value:81 target:85 rangeLimits:ranges],
+        [[JHBulletItem alloc] initWithTitle:@"二店" value:96 target:90 rangeLimits:ranges],
+        [[JHBulletItem alloc] initWithTitle:@"三店" value:58 target:75 rangeLimits:ranges],
+        [[JHBulletItem alloc] initWithTitle:@"四店" value:106 target:100 rangeLimits:ranges],
+    ];
+    [self showExampleChart:chart];
+}
+
+/// 显示中位数接近但分布形状不同的延迟数据。
+- (void)showViolinChart {
+    JHViolinChart *chart = [[JHViolinChart alloc] initWithFrame:[self exampleFrameWithHeight:300]];
+    NSMutableArray *first = [NSMutableArray array], *second = [NSMutableArray array], *third = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 240; i++) {
+        double noise = sin(i * 2.13) * 6 + cos(i * 0.731) * 3;
+        [first addObject:@(35 + noise)];
+        [second addObject:@((i % 2 ? 22 : 48) + noise)];
+        [third addObject:@(42 + noise * 2 + i % 8)];
+    }
+    chart.sampleGroups = @[first, second, third];
+    chart.groupTitles = @[@"服务 A", @"服务 B", @"服务 C"];
+    chart.groupColors = @[UIColor.blueColor, UIColor.purpleColor, UIColor.orangeColor];
+    [self showExampleChart:chart];
+}
+
+/// 用模拟的按价成交记录展示成交量峰值和价值区。
+- (void)showVolumeProfile {
+    JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:[self exampleFrameWithHeight:320]];
+    NSMutableArray *trades = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 500; i++) {
+        double price = 116 + 5 * sin(i * 0.132) + 1.4 * cos(i * 0.83);
+        [trades addObject:[[JHPriceVolumeSample alloc] initWithPrice:price volume:6 + i % 19]];
+    }
+    chart.minimumPrice = @109;
+    chart.maximumPrice = @123;
+    chart.binCount = 22;
+    [self showExampleChart:chart];
+}
+
+/// 展示有环、双向连接及自连的服务拓扑。
+- (void)showNetworkChart {
+    JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:[self exampleFrameWithHeight:340]];
+    chart.contentInsets = UIEdgeInsetsMake(16, 16, 16, 48);
+    chart.nodeTitles = @[@"客户端", @"网关", @"订单", @"支付", @"缓存", @"消息队列", @"报表", @"日志"];
+    NSArray *pairs = @[@[@0,@1], @[@1,@2], @[@1,@3], @[@2,@4], @[@3,@5], @[@5,@2], @[@2,@3], @[@3,@2], @[@6,@6]];
+    NSMutableArray *links = [NSMutableArray array];
+    for (NSArray<NSNumber *> *pair in pairs) {
+        [links addObject:[[JHNetworkLink alloc] initWithSourceIndex:pair[0].unsignedIntegerValue
+                                                      targetIndex:pair[1].unsignedIntegerValue]];
+    }
+    chart.links = links;
+    chart.directed = YES;
+    __weak typeof(self) weakSelf = self;
+    chart.selectionHandler = ^(JHNetworkChart *sender, NSUInteger index) {
+        weakSelf.navigationItem.title = sender.nodeTitles[index];
+    };
+    [self showExampleChart:chart];
+}
+
+/// 展示跨行组别和跨列标题，点击合并区域任一点返回左上单元格。
+- (void)showMergedTable {
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:[self exampleFrameWithHeight:0]];
+    table.tableTitleString = @"周报";
+    table.minHeightItems = 36;
+    table.automaticallySizesRows = YES;
+    table.dataArr = @[@[@"", @"请求指标", @"", @"备注"], @[@"一区", @"总量", @"成功率", @"对照组"],
+                      @[@"", @"2200", @"98.7%", @"上周"], @[@"二区", @"3100", @"99.1%", @"本周"],
+                      @[@"", @"2700", @"97.9%", @"上周"]];
+    table.cellSpans = @[
+        [[JHTableCellSpan alloc] initWithRows:NSMakeRange(0, 1) columns:NSMakeRange(1, 2)],
+        [[JHTableCellSpan alloc] initWithRows:NSMakeRange(1, 2) columns:NSMakeRange(0, 1)],
+        [[JHTableCellSpan alloc] initWithRows:NSMakeRange(3, 2) columns:NSMakeRange(0, 1)],
+    ];
+    table.delegate = self;
+    [self showExampleChart:table];
+}
 @end

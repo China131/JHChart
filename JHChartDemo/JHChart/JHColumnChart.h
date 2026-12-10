@@ -11,6 +11,8 @@
 @protocol JHColumnChartDelegate<NSObject>
 
 @optional
+/// Reports the original group index when the overlay marker is selected.
+- (void)columnChart:(JHColumnChart *)chart didSelectLineValue:(double)value atGroup:(NSUInteger)group;
 - (void)columnChart:(JHColumnChart *)chart columnItem:(UIView *)item didClickAtIndexRow:(NSIndexPath *)indexPath; //1.2.0
 - (void)columnChart:(JHColumnChart *)chart columnItem:(JHColumnItem *)item didClickAtIndexPath:(JHIndexPath *)indexPath;//1.2.1
 @end
@@ -128,4 +130,14 @@ typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
 
 
 
+/// Keeps the vertical chart's value axis visible during horizontal scrolling.
+@property (nonatomic) BOOL pinsValueAxis;
+/// Enables pinch zoom along the category axis.
+@property (nonatomic) BOOL enablesCategoryZoom;
+/// Current category scaling, clamped to 0.25–4. The initial value is 1.
+@property (nonatomic, readonly) CGFloat categoryScale;
+/// Changes category scale while keeping the supplied view point stationary where possible.
+- (void)setCategoryScale:(CGFloat)scale anchoredAtPoint:(CGPoint)point;
+/// Returns the original group of the nearest overlay marker within the hit radius.
+- (NSUInteger)lineGroupAtPoint:(CGPoint)point;
 @end

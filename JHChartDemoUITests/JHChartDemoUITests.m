@@ -37,7 +37,7 @@
     for (NSUInteger pass = 0; pass < 8 && !cell.hittable; pass++) [table swipeUp];
     XCTAssertTrue(cell.hittable);
     [cell tap];
-    XCTAssertTrue([self.app.buttons[@"价格轴"] waitForExistenceWithTimeout:5]);
+    XCTAssertTrue([self.app.navigationBars[name] waitForExistenceWithTimeout:5]);
 }
 
 /// 点按 1 分钟分段中心，验证该触点由周期控件接收。
@@ -66,4 +66,39 @@
     XCTAssertTrue(self.app.buttons[@"定位时间"].hittable);
 }
 
+
+/// 通过真实长按把普通折线的原始库存值带到示例页面。
+- (void)testStepLineLongPressReportsOriginalValue {
+    [self openDemo:@"阶梯折线与时间轴"];
+    XCUIElement *chart = self.app.otherElements[@"step-time-series"];
+    if (!chart.exists) chart = [self.app descendantsMatchingType:XCUIElementTypeAny][@"step-time-series"].firstMatch;
+    XCTAssertTrue([chart waitForExistenceWithTimeout:5]);
+    [[chart coordinateWithNormalizedOffset:CGVectorMake(0.55, 0.5)] pressForDuration:0.8];
+    NSPredicate *valueTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"库存 "];
+    XCUIElement *value = [self.app.navigationBars.staticTexts matchingPredicate:valueTitle].firstMatch;
+    XCTAssertTrue([value waitForExistenceWithTimeout:5]);
+}
+
+/// SwiftUI 改变状态后以新数据继续渲染，展示对选择的反馈。
+- (void)testSwiftUIExampleUpdatesData {
+    [self openDemo:@"SwiftUI 趋势图"];
+    XCUIElement *button = self.app.buttons[@"Change data"];
+    XCTAssertTrue([button waitForExistenceWithTimeout:5]);
+    [button tap];
+    XCTAssertTrue(self.app.staticTexts[@"Touch and hold a sample to read its value."].exists);
+}
+
+/// 柱内的折线标记和同一柱的空白位置产生不同事件。
+- (void)testMixedChartSelectsLineAndBarIndependently {
+    [self openDemo:@"柱线组合图"];
+    XCUIElement *chart = [self.app descendantsMatchingType:XCUIElementTypeAny][@"mixed-column-chart"].firstMatch;
+    XCTAssertTrue([chart waitForExistenceWithTimeout:5]);
+    XCUICoordinate *origin = [chart coordinateWithNormalizedOffset:CGVectorMake(0, 0)];
+    [[origin coordinateWithOffset:CGVectorMake(66, 216)] tap];
+    NSPredicate *lineTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"线 ·"];
+    XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:lineTitle].firstMatch waitForExistenceWithTimeout:5]);
+    [[origin coordinateWithOffset:CGVectorMake(66, 260)] tap];
+    NSPredicate *barTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"柱 ·"];
+    XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:barTitle].firstMatch waitForExistenceWithTimeout:5]);
+}
 @end

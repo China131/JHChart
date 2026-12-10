@@ -500,3 +500,26 @@ Call `regionsFromGeoJSONData:identifierProperty:error:` on `JHMapRegion` to pars
 `regionAtPoint:` accepts view coordinates and returns `nil` for background and polygon holes. Implement `mapChart:didSelectRegion:` for taps.
 
 [Public header](../JHChartDemo/JHChart/JHMapChart.h)
+
+## Interactive chart extensions
+
+| Chart | API | Behavior |
+| --- | --- | --- |
+| Line | `xValues`, `xDateFormatter` | A finite, nondecreasing numeric or date array defines the sample count. Equal values share a coordinate. Matching `xLineDataArr` entries override generated labels. Invalid input restores the legacy category axis. |
+| Line | `stepMode` | Before, after or center interpolation takes precedence over curved paths. The default draws the configured straight or curved path. |
+| Line | `enablesViewportInteraction`, `setViewportFromFraction:toFraction:`, `selectionHandler` | Opt-in navigation for the first and first/fourth quadrant layouts. The initial viewport is the full X domain. The selection callback reports original series, index and value. |
+| Column | `pinsValueAxis`, `enablesCategoryZoom`, `setCategoryScale:anchoredAtPoint:` | Fixed value axis for vertical columns and opt-in category zoom. The initial scale is 1 and the supported range is 0.25–4. |
+| Column | `lineGroupAtPoint:` and `columnChart:didSelectLineValue:atGroup:` | Hit tests and selects overlay markers using original group indexes. |
+| Table | `cellSpans`, `cellSpanAtRow:column:` | Uses body rows and columns with zero-based indexes. A span owns all covered clicks and uses the upper-left scalar cell for content. Invalid and later overlapping spans are ignored. |
+| Base | `chartAccessibilitySummary`, `chartAccessibilityXTitle`, `chartAccessibilityYTitle`, `chartAccessibilitySeriesNames` | Set names before submitting data. Line and column charts lazily provide an audio-graph descriptor on iOS 15 or later. VoiceOver also offers adjustable exploration of original values. Set `accessibilityChartDescriptor` to supply a custom descriptor. |
+
+## Bullet, violin, volume profile and network charts
+
+| Chart | Primary configuration | Result and interaction |
+| --- | --- | --- |
+| `JHBulletChart` | `items`, `bandColors`, `valueColor`, `targetColor` | Each item has a title, actual value, target and ascending band endpoints. Nonfinite values are skipped. `itemIndexAtPoint:` returns the row. |
+| `JHViolinChart` | `sampleGroups`, `groupTitles`, `groupColors`, `bandwidth` | Calculates KDE over 128 density positions per group. A zero bandwidth selects automatic smoothing. `quartiles` contains Q1, median and Q3 from sorted source values. |
+| `JHVolumeProfileChart` | `samples`, price bounds, `binCount`, `valueAreaFraction` | Equal-width bins include their lower bound and the final bin includes the upper bound. Defaults to 24 bins and a 70% value area. Ties select the lower price bin. Records with nonfinite prices, nonpositive volumes or out-of-range prices are ignored. |
+| `JHNetworkChart` | `nodeTitles`, `links`, `networkLayout`, `nodePositions`, `directed` | Draws cyclic or acyclic connections, self-links and isolated nodes. Invalid indexes are skipped. Provide one unit-square point per node to override automatic layout. Supports pan, pinch, `resetViewport`, and node selection. |
+
+[Runnable examples](chart-examples.md#interactive-time-series-and-step-lines)

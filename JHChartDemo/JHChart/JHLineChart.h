@@ -60,6 +60,16 @@ typedef NS_ENUM(NSInteger, JHLineChartAreaStacking) {
     JHLineChartAreaStackingPercent
 };
 
+typedef NS_ENUM(NSInteger, JHLineChartStepMode) {
+    JHLineChartStepModeNone,
+    JHLineChartStepModeAfter,
+    JHLineChartStepModeBefore,
+    JHLineChartStepModeCenter,
+};
+
+@class JHLineChart;
+typedef void (^JHLineChartSelectionHandler)(JHLineChart *chart, NSUInteger series, NSUInteger index, double value);
+
 @interface JHLineChart :JHChart
 
 /**
@@ -262,4 +272,21 @@ typedef NS_ENUM(NSInteger, JHLineChartAreaStacking) {
 
 
 
+/// Optional nondecreasing finite numbers or dates. The array defines the sample count.
+@property (nonatomic, copy) NSArray *xValues;
+/// Formats date values for ticks, VoiceOver and selection.
+@property (nonatomic, copy) NSDateFormatter *xDateFormatter;
+/// Step modes take precedence over pathCurve.
+@property (nonatomic) JHLineChartStepMode stepMode;
+/// Enables pan, pinch, tap and long-press inspection in layouts with nonnegative X.
+@property (nonatomic) BOOL enablesViewportInteraction;
+/// Receives the original series and sample indexes.
+@property (nonatomic, copy) JHLineChartSelectionHandler selectionHandler;
+/// Fractional window in the full X domain. The default window is [0, 1].
+@property (nonatomic, readonly) double viewportStart;
+@property (nonatomic, readonly) double viewportEnd;
+/// Applies a finite increasing window within [0, 1], or returns NO.
+- (BOOL)setViewportFromFraction:(double)start toFraction:(double)end;
+/// Resolves the nearest visible original sample and updates the selection overlay.
+- (BOOL)selectSampleNearPoint:(CGPoint)point;
 @end

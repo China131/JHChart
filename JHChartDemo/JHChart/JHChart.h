@@ -10,6 +10,8 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 
+@class AXChartDescriptor;
+
 #define P_M(x,y) CGPointMake(x, y)
 
 #define weakSelf(weakSelf)  __weak typeof(self) weakself = self;
@@ -158,4 +160,11 @@
                  labelOffset:(CGFloat)labelOffset
                    position:(CGFloat (^)(NSUInteger index))position
                     context:(CGContextRef)context;
+/// Optional VoiceOver summary and names. Configure these before calling showAnimation.
+@property (nonatomic, copy) NSString *chartAccessibilitySummary;
+@property (nonatomic, copy) NSString *chartAccessibilityXTitle;
+@property (nonatomic, copy) NSString *chartAccessibilityYTitle;
+@property (nonatomic, copy) NSArray<NSString *> *chartAccessibilitySeriesNames;
+/// A caller-supplied descriptor can also be assigned on supported systems.
+@property (nonatomic, strong) AXChartDescriptor *accessibilityChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0));
 @end

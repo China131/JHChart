@@ -27,3 +27,8 @@
 #import "JHHierarchyChart.h"
 #import "JHSankeyChart.h"
 #import "JHMapChart.h"
+
+#import "JHBulletChart.h"
+#import "JHViolinChart.h"
+#import "JHVolumeProfileChart.h"
+#import "JHNetworkChart.h"

@@ -29,6 +29,13 @@
 - (void)tableChart:(JHTableChart *)chart didSelectColumnTitleAtIndex:(NSInteger)column;
 - (void)tableChartDidSelectTitle:(JHTableChart *)chart;
 @end
+/// A rectangular span of body cells, with content owned by its upper-left cell.
+@interface JHTableCellSpan : NSObject
+@property (nonatomic, readonly) NSRange rows;
+@property (nonatomic, readonly) NSRange columns;
+- (instancetype)initWithRows:(NSRange)rows columns:(NSRange)columns;
+@end
+
 @interface JHTableChart : JHChart
 /**
  *  Table name, if it is empty, does not display a table name
@@ -132,4 +139,8 @@
  */
 - (CGFloat)heightFromThisDataSource;
 
+/// Rectangular body merges. Out-of-bounds and overlapping spans are skipped in input order.
+@property (nonatomic, copy) NSArray<JHTableCellSpan *> *cellSpans;
+/// Returns the anchor span for a merged cell, or nil for an ordinary cell.
+- (JHTableCellSpan *)cellSpanAtRow:(NSUInteger)row column:(NSUInteger)column;
 @end

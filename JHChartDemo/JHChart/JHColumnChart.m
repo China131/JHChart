@@ -7,6 +7,7 @@
 //
 
 #import "JHColumnChart.h"
+#import "JHChartAccessibilityInternal.h"
 #import "JHIndexPath.h"
 #import "JHColumnItem.h"
 
@@ -157,7 +158,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                                   values:(id)values colors:(id)colors;
 @end
 
-@interface JHColumnChart ()<JHColumnItemActionDelegate, UIScrollViewDelegate>
+@interface JHColumnChart ()<JHColumnItemActionDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate>
 
 //背景图
 @property (nonatomic,strong)UIScrollView *BGScrollView;
@@ -182,6 +183,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 @property (nonatomic , strong) NSMutableArray * drawLineValue;
 @property (nonatomic, copy) NSArray<NSArray *> *displayGroups;
 @property (nonatomic, copy) NSArray<NSNumber *> *displayLineValues;
+@property (nonatomic, copy) NSArray<NSNumber *> *originalLineValues;
+@property (nonatomic, copy) NSArray *displayCategoryLabels;
 @property (nonatomic) double valueUnit;
 @property (nonatomic) BOOL hasRendered;
 @property (nonatomic) BOOL renderedHorizontally;
@@ -191,9 +194,28 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 @property (nonatomic, strong) JHColumnOverlayLayer *overlayViewport;
 @property (nonatomic, weak) CAShapeLayer *animatedOverlayLine;
 @property (nonatomic) NSRange mountedRange;
+@property (nonatomic) CGFloat categoryScale;
+@property (nonatomic) CGFloat pinchStartScale;
+@property (nonatomic) CGFloat renderedCategoryScale;
+@property (nonatomic) CGFloat categoryOrigin;
+@property (nonatomic) CGFloat tileOrigin;
+@property (nonatomic) CGFloat tileLayoutScale;
+@property (nonatomic) NSInteger accessibilityCategoryIndex;
+@property (nonatomic) double zoomAnchorInContent;
+@property (nonatomic) CGFloat zoomAnchorInView;
+@property (nonatomic, strong) UIPinchGestureRecognizer *categoryPinch;
+@property (nonatomic, strong) UIView *zoomPreview;
+@property (nonatomic) CGPoint zoomPreviewCenter;
+@property (nonatomic, strong) UITapGestureRecognizer *lineTap;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *lineGroups;
+@property (nonatomic, strong) CALayer *pinnedAxis;
+@property (nonatomic, strong) CAShapeLayer *lineSelection;
+
 @end
 
 @implementation JHColumnChart
+
+@synthesize categoryScale = _categoryScale;
 
 -(NSMutableArray *)drawLineValue{
     if (!_drawLineValue) {
@@ -276,6 +298,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 初始化坐标轴和混合折线的颜色。
 - (void)configureColumnDefaults {
+    _accessibilityCategoryIndex = -1;
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits |= UIAccessibilityTraitAdjustable;
+    self.accessibilityLabel = NSLocalizedString(@"Bar chart", nil);
     _needXandYLine = YES;
     _gridLineCount = 5;
     _isShowYLine = YES;
@@ -335,7 +361,11 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 - (void)prepareColumnValues {
     double largest = 0;
     _displayGroups = JHColumnValues(_valueArr, 1, 0, &largest);
-    _displayLineValues = _isShowLineChart ? JHColumnValues(_lineValueArray, 1, NAN, &largest) : nil;
+    _originalLineValues = _isShowLineChart ? JHColumnValues(_lineValueArray, 1, NAN, &largest) : nil;
+    _displayLineValues = _originalLineValues;
+    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:_xShowInfoText.count];
+    for (id label in _xShowInfoText) [labels addObject:[[label description] copy]];
+    _displayCategoryLabels = labels;
     _valueUnit = 1;
     if (largest > 1e250) _valueUnit = 1e100;
     else if (_orientation == JHColumnChartOrientationHorizontal && largest > 0 && largest < 1e-250) _valueUnit = 1e-100;
@@ -347,26 +377,61 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 绘制本次数据，空结果清除上一轮所有柱、标签和折线。
 - (void)showAnimation {
-    [self renderChartAnimated:self.animationDuration > 0];
+    [self renderChartAnimated:self.animationDuration > 0 reuseData:NO];
 }
 
 /// 在 Auto Layout 确定尺寸后重新投影柱体。横条单独改变高度时只需调整视口。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (!_hasRendered || CGRectEqualToRect(_BGScrollView.frame, self.bounds)) return;
+    if (!_hasRendered) return;
+    if (_renderedCategoryScale != self.categoryScale) {
+        [self renderChartAnimated:NO reuseData:YES];
+        CGPoint offset = _BGScrollView.contentOffset;
+        CGFloat origin = _categoryOrigin;
+        CGFloat position = origin + _zoomAnchorInContent * self.categoryScale - _zoomAnchorInView;
+        if (_renderedHorizontally) {
+            offset.y = MIN(MAX(0, _BGScrollView.contentSize.height - _BGScrollView.bounds.size.height), MAX(0, position));
+        } else {
+            offset.x = MIN(MAX(0, _BGScrollView.contentSize.width - _BGScrollView.bounds.size.width), MAX(0, position));
+        }
+        [_BGScrollView setContentOffset:offset animated:NO];
+        return;
+    }
+    if (CGRectEqualToRect(_BGScrollView.frame, self.bounds)) return;
     if (_renderedHorizontally != (_orientation == JHColumnChartOrientationHorizontal)) return;
     if (_renderedHorizontally && CGRectGetWidth(_BGScrollView.frame) == CGRectGetWidth(self.bounds)) {
         _BGScrollView.frame = self.bounds;
         [self updateVisibleTilesAnimated:NO];
     } else {
-        [self renderChartAnimated:NO];
+        [self renderChartAnimated:NO reuseData:YES];
     }
 }
 
 /// 首次展示可以带动画，尺寸变化时立即应用新的坐标。
-- (void)renderChartAnimated:(BOOL)animated {
+- (void)renderChartAnimated:(BOOL)animated reuseData:(BOOL)reuseData {
+    NSArray *groups = reuseData ? _displayGroups : nil;
+    NSArray *overlay = reuseData ? _displayLineValues : nil;
+    NSArray *original = reuseData ? _originalLineValues : nil;
+    NSArray *categories = reuseData ? _displayCategoryLabels : nil;
+    BOOL canReuseTiles = reuseData && _tiles.count && CGRectEqualToRect(_BGScrollView.frame, self.bounds) &&
+        _renderedHorizontally == (_orientation == JHColumnChartOrientationHorizontal);
+    NSMutableArray<JHColumnTile *> *tiles = canReuseTiles ? _tiles : nil;
+    NSArray<NSValue *> *oldLine = canReuseTiles ? [_drawLineValue copy] : nil;
+    NSMutableArray<NSNumber *> *lineGroups = canReuseTiles ? _lineGroups : nil;
+    CGFloat oldScale = _renderedCategoryScale, oldOrigin = _categoryOrigin;
+    double unit = _valueUnit;
     [self clear];
-    [self prepareColumnValues];
+    if (reuseData) {
+        _displayGroups = groups;
+        _displayLineValues = overlay;
+        _originalLineValues = original;
+        _displayCategoryLabels = categories;
+        _valueUnit = unit;
+    } else {
+        [self prepareColumnValues];
+    }
+    _renderedCategoryScale = self.categoryScale;
+    _lineGroups = lineGroups ?: [NSMutableArray array];
     NSUInteger count = 0;
     BOOL singleColumnGroups = YES;
     for (NSArray *group in _displayGroups) {
@@ -384,25 +449,27 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _typeSpace = (_typeSpace <= 0 ? 15 : _typeSpace);
     self.BGScrollView.backgroundColor = _bgVewBackgoundColor;
     if (count >= JHColumnViewportThreshold) {
-        _tiles = [NSMutableArray array];
+        _tiles = tiles ?: [NSMutableArray array];
+        if (!tiles) _tileLayoutScale = self.categoryScale;
         _visibleTiles = [NSMutableDictionary dictionary];
         _detachedTiles = [NSCache new];
         _detachedTiles.countLimit = 48;
         _detachedTiles.totalCostLimit = JHColumnDetachedLayerBudget;
     }
     if (_renderedHorizontally) {
-        [self drawHorizontalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated];
+        [self drawHorizontalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated reusableTiles:canReuseTiles
+                                 oldLine:oldLine origin:oldOrigin scale:oldScale];
         return;
     }
     UIFont *categoryFont = [UIFont systemFontOfSize:self.xDescTextFontSize];
     UIFont *tickFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
     NSDictionary *tickAttributes = @{NSFontAttributeName:tickFont};
-    BOOL showsCategories = _xShowInfoText.count == _displayGroups.count;
+    BOOL showsCategories = _displayCategoryLabels.count == _displayGroups.count;
     CGFloat categoryLineHeight = ceil(categoryFont.lineHeight);
     CGFloat bottom = _originSize.y;
     if (bottom == 0 && showsCategories) {
         NSUInteger lines = 1;
-        for (id value in _xShowInfoText) lines = MAX(lines, JHColumnCategoryLineCount([value description]));
+        for (id value in _displayCategoryLabels) lines = MAX(lines, JHColumnCategoryLineCount([value description]));
         bottom = MIN(CGRectGetHeight(self.bounds), lines * categoryLineHeight + 6);
     }
     [self updateScaleWithBottomMargin:bottom];
@@ -417,10 +484,31 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         }
     }
     CGFloat axisY = CGRectGetHeight(self.bounds) - bottom;
-    _maxWidth = left + _drawFromOriginX + count * _columnWidth + (_displayGroups.count + 1) * _typeSpace;
+    _categoryOrigin = left + _drawFromOriginX;
+    if (!tiles) _tileOrigin = _categoryOrigin;
+    CGFloat columnWidth = _columnWidth * self.categoryScale;
+    CGFloat groupSpacing = _typeSpace * self.categoryScale;
+    _maxWidth = _categoryOrigin + count * columnWidth + (_displayGroups.count + 1) * groupSpacing;
     self.BGScrollView.contentSize = CGSizeMake(_maxWidth, 0);
 
     if (_needXandYLine) {
+        if (_pinsValueAxis) {
+            CALayer *axis = [CALayer layer];
+            axis.frame = CGRectMake(0, 0, left + 1, CGRectGetHeight(self.bounds));
+            axis.backgroundColor = (_bgVewBackgoundColor ?: self.backgroundColor ?: UIColor.whiteColor).CGColor;
+            axis.zPosition = 3;
+            [self.layer addSublayer:axis];
+            _pinnedAxis = axis;
+            if (self.isShowYLine) {
+                CAShapeLayer *rule = [CAShapeLayer layer];
+                UIBezierPath *line = [UIBezierPath bezierPath];
+                [line moveToPoint:CGPointMake(left, axisY)];
+                [line addLineToPoint:CGPointMake(left, 20)];
+                rule.path = line.CGPath;
+                rule.strokeColor = (_colorForXYLine ?: UIColor.blackColor).CGColor;
+                [axis addSublayer:rule];
+            }
+        }
         
         CAShapeLayer *layer = [CAShapeLayer layer];
         
@@ -428,7 +516,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         
         UIBezierPath *bezier = [UIBezierPath bezierPath];
         
-        if (self.isShowYLine) {
+        if (self.isShowYLine && !_pinsValueAxis) {
             [bezier moveToPoint:P_M(left, axisY)];
             [bezier addLineToPoint:P_M(left, 20)];
         }
@@ -486,7 +574,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             textLayer.string = text;
             
             textLayer.foregroundColor = (_drawTextColorForX_Y==nil?[UIColor blackColor].CGColor:_drawTextColorForX_Y.CGColor);
-            [_BGScrollView.layer addSublayer:textLayer];
+            [(_pinnedAxis ?: _BGScrollView.layer) addSublayer:textLayer];
             [self.layerArr addObject:textLayer];
 
         }
@@ -526,23 +614,32 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     
     
 
-    CGFloat groupX = left + _drawFromOriginX + _typeSpace;
+    if (canReuseTiles) {
+        [self mountRescaledTilesWithOldLine:oldLine origin:oldOrigin scale:oldScale];
+        return;
+    }
+    CGFloat groupX = _categoryOrigin + groupSpacing;
     CGFloat baseline = axisY - 1;
-    CGFloat scale = _perHeight, columnWidth = _columnWidth;
+    CGFloat scale = _perHeight;
+    CGFloat builtOrigin = _categoryOrigin, builtScale = self.categoryScale;
     for (NSUInteger i = 0; i < _displayGroups.count; i++) {
         NSArray *group = _displayGroups[i];
         CGFloat groupWidth = group.count * columnWidth;
-        NSString *title = showsCategories ? [[_xShowInfoText[i] description] copy] : nil;
+        NSString *title = showsCategories ? [[_displayCategoryLabels[i] description] copy] : nil;
         NSArray *colors = [self displayColorsForGroup:group index:i singleColumnGroups:singleColumnGroups];
         if (_isShowLineChart && i < _displayLineValues.count && group.count && isfinite([_displayLineValues[i] doubleValue])) {
             CGPoint point = CGPointMake(groupX + groupWidth / 2, baseline - [_displayLineValues[i] doubleValue] * scale);
             [self.drawLineValue addObject:[NSValue valueWithCGPoint:point]];
+            [_lineGroups addObject:@(i)];
         }
         [self addTilesFrom:groupX count:group.count animated:animated render:^(JHColumnChart *chart, UIView *host, NSRange range, BOOL animate) {
+            CGFloat ratio = chart.categoryScale / builtScale;
+            CGFloat groupStart = chart.categoryOrigin + (groupX - builtOrigin) * ratio;
+            CGFloat barWidth = columnWidth * ratio;
             if (title && NSLocationInRange(group.count / 2, range)) {
                 CGFloat height = JHColumnCategoryLineCount(title) * categoryLineHeight + 1;
                 CATextLayer *label = [chart textLayerWithText:title fontSize:categoryFont.pointSize
-                                                       frame:CGRectMake(groupX, baseline + 6, groupWidth, height)
+                                                       frame:CGRectMake(groupStart, baseline + 6, groupWidth * ratio, height)
                                                    alignment:kCAAlignmentCenter];
                 label.font = (__bridge CFTypeRef)categoryFont;
                 label.truncationMode = kCATruncationNone;
@@ -551,15 +648,15 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             for (NSUInteger j = range.location; j < NSMaxRange(range); j++) {
                 CGFloat value = [chart totalForColumn:group[j]];
                 CGFloat height = value * scale;
-                CGFloat x = groupX + j * columnWidth;
-                CGRect frame = CGRectMake(x, baseline - height, columnWidth, height);
+                CGFloat x = groupStart + j * barWidth;
+                CGRect frame = CGRectMake(x, baseline - height, barWidth, height);
                 JHColumnItem *bar = [[JHColumnItem alloc] initWithFrame:frame perHeight:scale
                                                             valueArray:group[j] colors:colors[j]];
                 [chart addBar:bar toHost:host group:i index:j];
                 if (!animate) {
                     [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
                 } else {
-                    bar.frame = CGRectMake(x, baseline, columnWidth, 0);
+                    bar.frame = CGRectMake(x, baseline, barWidth, 0);
                     [UIView animateWithDuration:1 animations:^{ bar.frame = frame; } completion:^(BOOL finished) {
                         if (finished && bar.superview == host && (host == chart.BGScrollView || host.superview == chart.BGScrollView)) {
                             [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
@@ -568,10 +665,23 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                 }
             }
         }];
-        groupX += groupWidth + _typeSpace;
+        groupX += groupWidth + groupSpacing;
     }
     [self updateVisibleTilesAnimated:animated];
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
+}
+
+/// 分类缩放复用分块计划，仅重建可见柱和折线的投影坐标。
+- (void)mountRescaledTilesWithOldLine:(NSArray<NSValue *> *)oldLine origin:(CGFloat)origin scale:(CGFloat)scale {
+    CGFloat ratio = self.categoryScale / scale;
+    for (NSValue *value in oldLine) {
+        CGPoint point = value.CGPointValue;
+        if (_renderedHorizontally) point.y = _categoryOrigin + (point.y - origin) * ratio;
+        else point.x = _categoryOrigin + (point.x - origin) * ratio;
+        [self.drawLineValue addObject:[NSValue valueWithCGPoint:point]];
+    }
+    [self updateVisibleTilesAnimated:NO];
+    if (_drawLineValue.count) [self drawOverlayLineAnimated:NO];
 }
 
 /// 在本轮提交数据时完成颜色解析，滚动时沿用原组索引的颜色。
@@ -604,8 +714,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     for (NSUInteger i = 0; i < count; i += JHColumnsPerTile) {
         JHColumnTile *tile = [JHColumnTile new];
         tile.range = NSMakeRange(i, MIN(JHColumnsPerTile, count - i));
-        tile.start = start + i * _columnWidth;
-        tile.end = tile.start + tile.range.length * _columnWidth;
+        tile.start = start + i * _columnWidth * self.categoryScale;
+        tile.end = tile.start + tile.range.length * _columnWidth * self.categoryScale;
         tile.render = render;
         [_tiles addObject:tile];
     }
@@ -631,8 +741,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     CGFloat length = horizontal ? CGRectGetHeight(viewport) : CGRectGetWidth(viewport);
     if (length <= 0) return;
     CGFloat offset = horizontal ? CGRectGetMinY(viewport) : CGRectGetMinX(viewport);
-    CGFloat firstPosition = offset - length / 2;
-    CGFloat lastPosition = offset + length * 1.5;
+    CGFloat ratio = self.categoryScale / _tileLayoutScale;
+    CGFloat firstPosition = _tileOrigin + (offset - length / 2 - _categoryOrigin) / ratio;
+    CGFloat lastPosition = _tileOrigin + (offset + length * 1.5 - _categoryOrigin) / ratio;
     NSUInteger first = 0, upper = _tiles.count;
     while (first < upper) {
         NSUInteger middle = first + (upper - first) / 2;
@@ -660,9 +771,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             continue;
         }
         JHColumnTile *tile = _tiles[index];
-        CGFloat tileLength = tile.end - tile.start;
-        CGRect frame = horizontal ? CGRectMake(0, tile.start, CGRectGetWidth(viewport), tileLength)
-                                  : CGRectMake(tile.start, 0, tileLength, CGRectGetHeight(viewport));
+        CGFloat tileLength = (tile.end - tile.start) * ratio;
+        CGFloat position = _categoryOrigin + (tile.start - _tileOrigin) * ratio;
+        CGRect frame = horizontal ? CGRectMake(0, position, CGRectGetWidth(viewport), tileLength)
+                                  : CGRectMake(position, 0, tileLength, CGRectGetHeight(viewport));
         UIView *host = [[UIView alloc] initWithFrame:frame];
         host.bounds = frame;
         [_BGScrollView addSubview:host];
@@ -727,7 +839,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 }
 
 /// 依据共享数据源绘制横向分组条形图，数值范围跨零时可同时比较两侧。
-- (void)drawHorizontalBarsWithCount:(NSUInteger)count singleColumnGroups:(BOOL)singleColumnGroups animated:(BOOL)animated {
+- (void)drawHorizontalBarsWithCount:(NSUInteger)count singleColumnGroups:(BOOL)singleColumnGroups animated:(BOOL)animated
+                       reusableTiles:(BOOL)reusableTiles oldLine:(NSArray<NSValue *> *)oldLine origin:(CGFloat)oldOrigin
+                               scale:(CGFloat)oldScale {
     CGFloat width = CGRectGetWidth(self.bounds);
     if (width <= 0) {
         self.BGScrollView.contentSize = CGSizeZero;
@@ -738,7 +852,11 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     CGFloat categoryHeight = ceil(categoryFont.lineHeight);
     CGFloat numberHeight = ceil(numberFont.lineHeight);
     CGFloat top = 8 + numberHeight;
-    CGFloat contentHeight = top + count * _columnWidth + (_displayGroups.count + 1) * _typeSpace + MAX(0, _originSize.y);
+    _categoryOrigin = top;
+    if (!reusableTiles) _tileOrigin = top;
+    CGFloat barHeight = _columnWidth * self.categoryScale;
+    CGFloat groupSpacing = _typeSpace * self.categoryScale;
+    CGFloat contentHeight = top + count * barHeight + (_displayGroups.count + 1) * groupSpacing + MAX(0, _originSize.y);
     self.BGScrollView.contentSize = CGSizeMake(width, contentHeight);
 
     CGFloat minimum = 0, maximum = 0;
@@ -767,20 +885,28 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (_needXandYLine) [self drawHorizontalAxesFrom:left to:right top:top height:contentHeight
                                               minValue:minimum maxValue:maximum zeroX:zero];
 
-    CGFloat y = top + _typeSpace;
-    CGFloat barHeight = _columnWidth;
+    if (reusableTiles) {
+        [self mountRescaledTilesWithOldLine:oldLine origin:oldOrigin scale:oldScale];
+        return;
+    }
+    CGFloat y = top + groupSpacing;
+    CGFloat builtScale = self.categoryScale;
     for (NSUInteger i = 0; i < _displayGroups.count; i++) {
         NSArray *group = _displayGroups[i];
         CGFloat groupHeight = group.count * barHeight;
-        NSString *title = i < _xShowInfoText.count ? [[_xShowInfoText[i] description] copy] : nil;
+        NSString *title = i < _displayCategoryLabels.count ? [[_displayCategoryLabels[i] description] copy] : nil;
         NSArray *colors = [self displayColorsForGroup:group index:i singleColumnGroups:singleColumnGroups];
         if (_isShowLineChart && i < _displayLineValues.count && group.count && isfinite([_displayLineValues[i] doubleValue])) {
             CGPoint point = CGPointMake(zero + [_displayLineValues[i] doubleValue] * scale, y + groupHeight / 2);
             [self.drawLineValue addObject:[NSValue valueWithCGPoint:point]];
+            [_lineGroups addObject:@(i)];
         }
         [self addTilesFrom:y count:group.count animated:animated render:^(JHColumnChart *chart, UIView *host, NSRange range, BOOL animate) {
+            CGFloat ratio = chart.categoryScale / builtScale;
+            CGFloat groupStart = chart.categoryOrigin + (y - top) * ratio;
+            CGFloat itemHeight = barHeight * ratio;
             if (title && NSLocationInRange(group.count / 2, range)) {
-                CGRect labelFrame = CGRectMake(2, y + (groupHeight - categoryHeight) / 2, MAX(0, categoryWidth - 4), categoryHeight);
+                CGRect labelFrame = CGRectMake(2, groupStart + (groupHeight * ratio - categoryHeight) / 2, MAX(0, categoryWidth - 4), categoryHeight);
                 CATextLayer *label = [chart textLayerWithText:title fontSize:categoryFont.pointSize
                                                        frame:labelFrame alignment:kCAAlignmentRight];
                 [chart addLayer:label toHost:host];
@@ -788,8 +914,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             for (NSUInteger j = range.location; j < NSMaxRange(range); j++) {
                 id value = group[j];
                 CGPoint endpoints = [chart signedRangeForColumn:value];
-                CGRect frame = CGRectMake(zero + endpoints.x * scale, y + j * barHeight,
-                                          (endpoints.y - endpoints.x) * scale, barHeight);
+                CGRect frame = CGRectMake(zero + endpoints.x * scale, groupStart + j * itemHeight,
+                                          (endpoints.y - endpoints.x) * scale, itemHeight);
                 JHColumnItem *bar = [[JHColumnItem alloc] initWithHorizontalFrame:frame originX:zero - frame.origin.x
                                                                           scale:scale values:value colors:colors[j]];
                 [chart addBar:bar toHost:host group:i index:j];
@@ -805,7 +931,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                 }
             }
         }];
-        y += groupHeight + _typeSpace;
+        y += groupHeight + groupSpacing;
     }
     [self updateVisibleTilesAnimated:animated];
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
@@ -982,11 +1108,20 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// 移除图表自有内容并释放缓存，取消中的柱动画不能回写旧标签。
 - (void)clear {
+    [self invalidateChartAccessibility];
+    _accessibilityCategoryIndex = -1;
     _hasRendered = NO;
+    [_pinnedAxis removeFromSuperlayer];
+    _pinnedAxis = nil;
+    [_lineSelection removeFromSuperlayer];
+    _lineSelection = nil;
+    _lineGroups = nil;
     _renderedHorizontally = NO;
     _tiles = nil;
     _displayGroups = nil;
     _displayLineValues = nil;
+    _originalLineValues = nil;
+    _displayCategoryLabels = nil;
     _mountedRange = NSMakeRange(0, 0);
     for (UIView *tile in _visibleTiles.allValues) [tile removeFromSuperview];
     _visibleTiles = nil;
@@ -1009,6 +1144,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 /// 同时兼容两版点击回调。
 -(void)columnItem:(JHColumnItem *)item didClickAtIndexPath:(JHIndexPath *)indexPath{
     if (_delegate) {
+        if (_lineTap.state == UIGestureRecognizerStateRecognized) return;
         if ([_delegate respondsToSelector:@selector(columnChart:columnItem:didClickAtIndexPath:)]) {
             [_delegate columnChart:self columnItem:item didClickAtIndexPath:indexPath];
         }
@@ -1024,4 +1160,217 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 
 
+
+/// 激活柱图叠加折线选点，旧 delegate 继续接收柱体事件。
+- (void)setDelegate:(id<JHColumnChartDelegate>)delegate {
+    _delegate = delegate;
+    if (!_lineTap && [delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)]) {
+        _lineTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectOverlayPoint:)];
+        _lineTap.delegate = self;
+        [self addGestureRecognizer:_lineTap];
+    }
+    _lineTap.enabled = [delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)];
+}
+
+/// 仅折线标记附近的触点交给折线识别器。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    return recognizer != _lineTap || [self lineGroupAtPoint:[touch locationInView:self]] != NSNotFound;
+}
+
+/// 标记和柱体重叠时，柱体要等折线识别器失败后才接收此次点击。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer
+        shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    return recognizer == _lineTap && [other isKindOfClass:UITapGestureRecognizer.class] &&
+        [other.view isDescendantOfView:_BGScrollView];
+}
+
+/// 沿分类轴二分到半径左边界，再判断附近标记的屏幕距离。
+- (NSUInteger)linePointIndexAtPoint:(CGPoint)point {
+    if (!CGRectContainsPoint(self.bounds, point) ||
+        (_pinnedAxis && CGRectContainsPoint(_pinnedAxis.frame, point))) return NSNotFound;
+    CGPoint content = [self convertPoint:point toView:_BGScrollView];
+    CGFloat position = _renderedHorizontally ? content.y : content.x;
+    CGFloat radius = 14;
+    NSUInteger low = 0, high = _drawLineValue.count;
+    while (low < high) {
+        NSUInteger middle = low + (high - low) / 2;
+        CGPoint candidate = [_drawLineValue[middle] CGPointValue];
+        if ((_renderedHorizontally ? candidate.y : candidate.x) < position - radius) low = middle + 1;
+        else high = middle;
+    }
+    NSUInteger result = NSNotFound;
+    CGFloat distance = radius;
+    for (NSUInteger i = low; i < _drawLineValue.count; i++) {
+        CGPoint candidate = [_drawLineValue[i] CGPointValue];
+        if ((_renderedHorizontally ? candidate.y : candidate.x) > position + radius) break;
+        CGFloat next = hypot(candidate.x - content.x, candidate.y - content.y);
+        if (next < distance) {
+            result = i;
+            distance = next;
+        }
+    }
+    return result;
+}
+
+/// 返回与过滤后的折线点对应的原始数据组。
+- (NSUInteger)lineGroupAtPoint:(CGPoint)point {
+    NSUInteger index = [self linePointIndexAtPoint:point];
+    return index == NSNotFound ? NSNotFound : _lineGroups[index].unsignedIntegerValue;
+}
+
+/// 标记跟随滚动层，复用高亮图层并传回原始数值。
+- (void)selectOverlayPoint:(UITapGestureRecognizer *)tap {
+    id<JHColumnChartDelegate> delegate = self.delegate;
+    NSUInteger index = [self linePointIndexAtPoint:[tap locationInView:self]];
+    if (index == NSNotFound || ![delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)]) return;
+    NSUInteger group = _lineGroups[index].unsignedIntegerValue;
+    CGPoint point = [_drawLineValue[index] CGPointValue];
+    if (!_lineSelection) {
+        _lineSelection = [CAShapeLayer layer];
+        _lineSelection.zPosition = 3;
+        _lineSelection.strokeColor = (_lineChartPathColor ?: UIColor.blackColor).CGColor;
+        _lineSelection.fillColor = UIColor.clearColor.CGColor;
+        _lineSelection.lineWidth = 2;
+        [_BGScrollView.layer addSublayer:_lineSelection];
+    }
+    _lineSelection.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(point.x - 7, point.y - 7, 14, 14)].CGPath;
+    [delegate columnChart:self didSelectLineValue:_originalLineValues[group].doubleValue atGroup:group];
+}
+
+/// 显式启用缩放，避免改变已有滚动嵌套的手势行为。
+- (void)setEnablesCategoryZoom:(BOOL)enabled {
+    _enablesCategoryZoom = enabled;
+    if (enabled && !_categoryPinch) {
+        _categoryPinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinchCategories:)];
+        [self addGestureRecognizer:_categoryPinch];
+    }
+    _categoryPinch.enabled = enabled;
+    if (!enabled) [self removeZoomPreview];
+}
+
+/// 分类轴初始倍率为一。
+- (CGFloat)categoryScale {
+    return _categoryScale > 0 ? _categoryScale : 1;
+}
+
+/// 保存滚动前的锚点，本帧布局时按新倍率恢复。
+- (void)setCategoryScale:(CGFloat)scale anchoredAtPoint:(CGPoint)point {
+    if (!isfinite(scale) || scale <= 0) return;
+    scale = MAX(0.25, MIN(4, scale));
+    if (scale == self.categoryScale) return;
+    if (_hasRendered) {
+        CGPoint offset = _BGScrollView.contentOffset;
+        BOOL horizontal = _renderedHorizontally;
+        _zoomAnchorInView = horizontal ? point.y : point.x;
+        CGFloat along = horizontal ? offset.y : offset.x;
+        _zoomAnchorInContent = (along + _zoomAnchorInView - _categoryOrigin) / _renderedCategoryScale;
+    }
+    _categoryScale = scale;
+    [self setNeedsLayout];
+}
+
+/// 低延迟预览复用当前视口，密集数据只在手势结束时重排一次。
+- (void)pinchCategories:(UIPinchGestureRecognizer *)pinch {
+    CGPoint location = [pinch locationInView:self];
+    if (pinch.state == UIGestureRecognizerStateBegan) {
+        _pinchStartScale = self.categoryScale;
+        if (_tiles.count >= 512) {
+            UIView *snapshot = [_BGScrollView snapshotViewAfterScreenUpdates:NO];
+            if (!snapshot) return;
+            UIView *preview = [[UIView alloc] initWithFrame:self.bounds];
+            preview.clipsToBounds = YES;
+            preview.userInteractionEnabled = NO;
+            preview.backgroundColor = _BGScrollView.backgroundColor;
+            snapshot.frame = preview.bounds;
+            [preview addSubview:snapshot];
+            [self insertSubview:preview aboveSubview:_BGScrollView];
+            _zoomPreview = preview;
+            _zoomPreviewCenter = location;
+        }
+    }
+    if (pinch.state == UIGestureRecognizerStateChanged) {
+        CGFloat scale = MAX(0.25, MIN(4, _pinchStartScale * pinch.scale));
+        if (_zoomPreview) {
+            CGFloat ratio = scale / _pinchStartScale;
+            CGFloat shiftX = _renderedHorizontally ? 0 : (location.x - _zoomPreviewCenter.x * ratio);
+            CGFloat shiftY = _renderedHorizontally ? (location.y - _zoomPreviewCenter.y * ratio) : 0;
+            UIView *snapshot = _zoomPreview.subviews.firstObject;
+            CGPoint middle = CGPointMake(CGRectGetMidX(_zoomPreview.bounds), CGRectGetMidY(_zoomPreview.bounds));
+            snapshot.transform = _renderedHorizontally ? CGAffineTransformMakeScale(1, ratio) : CGAffineTransformMakeScale(ratio, 1);
+            snapshot.center = CGPointMake((_renderedHorizontally ? middle.x : middle.x * ratio) + shiftX,
+                                           (_renderedHorizontally ? middle.y * ratio : middle.y) + shiftY);
+        } else {
+            [self setCategoryScale:scale anchoredAtPoint:location];
+        }
+    }
+    if (pinch.state == UIGestureRecognizerStateEnded && _zoomPreview) {
+        [self setCategoryScale:_pinchStartScale * pinch.scale anchoredAtPoint:_zoomPreviewCenter];
+        CGFloat shift = _renderedHorizontally ? location.y - _zoomPreviewCenter.y : location.x - _zoomPreviewCenter.x;
+        _zoomAnchorInView += shift;
+        [self layoutIfNeeded];
+    }
+    if (pinch.state == UIGestureRecognizerStateEnded || pinch.state == UIGestureRecognizerStateCancelled ||
+        pinch.state == UIGestureRecognizerStateFailed) [self removeZoomPreview];
+}
+
+/// 取消手势或完成投影后释放预览。
+- (void)removeZoomPreview {
+    [_zoomPreview removeFromSuperview];
+    _zoomPreview = nil;
+}
+
+/// 柱型系列与叠加折线分别进入 VoiceOver 图表描述。
+- (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
+    if (!_displayGroups.count) return nil;
+    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:_displayGroups.count];
+    NSUInteger columns = 0;
+    for (NSUInteger i = 0; i < _displayGroups.count; i++) {
+        columns = MAX(columns, _displayGroups[i].count);
+        [labels addObject:i < _displayCategoryLabels.count ? [_displayCategoryLabels[i] description] : [@(i + 1) stringValue]];
+    }
+    return [self descriptorWithXValues:labels direction:_renderedHorizontally ? AXChartContentDirectionTopToBottom :
+        AXChartContentDirectionLeftToRight seriesCount:columns + (_displayLineValues.count > 0)
+        continuous:NO xLabels:^NSString *(NSUInteger index) {
+            return labels[index];
+        } values:^double(NSUInteger series, NSUInteger index) {
+            if (series == columns) {
+                return index < self.displayLineValues.count ? self.originalLineValues[index].doubleValue : NAN;
+            }
+            NSArray *group = self.displayGroups[index];
+            return series < group.count ? [self totalForColumn:group[series]] * self.valueUnit : NAN;
+        }];
+}
+
+/// VoiceOver 可逐组读取所有原始分段和叠加折线。
+- (void)accessibilityIncrement {
+    [self moveAccessibilityCategoryBy:1];
+}
+
+/// 反向浏览分类轴。
+- (void)accessibilityDecrement {
+    [self moveAccessibilityCategoryBy:-1];
+}
+
+/// 以当前类别为单位报告柱图原始值。
+- (void)moveAccessibilityCategoryBy:(NSInteger)delta {
+    if (!_displayGroups.count) return;
+    NSUInteger index = (NSUInteger)MAX(0, MIN((NSInteger)_displayGroups.count - 1, _accessibilityCategoryIndex + delta));
+    _accessibilityCategoryIndex = index;
+    NSString *label = index < _displayCategoryLabels.count ? [_displayCategoryLabels[index] description] : [@(index + 1) stringValue];
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:label];
+    NSArray *group = _displayGroups[index];
+    for (NSUInteger i = 0; i < group.count; i++) {
+        NSString *name = i < self.chartAccessibilitySeriesNames.count ? self.chartAccessibilitySeriesNames[i] :
+            [NSString stringWithFormat:NSLocalizedString(@"Bar %lu", nil), (unsigned long)i + 1];
+        NSArray *values = [group[i] isKindOfClass:NSArray.class] ? group[i] : @[group[i]];
+        NSMutableArray *segments = [NSMutableArray arrayWithCapacity:values.count];
+        for (NSNumber *value in values) [segments addObject:JHColumnLabel(value.doubleValue, _valueUnit, NO)];
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", name, [segments componentsJoinedByString:@", "]]];
+    }
+    if (index < _originalLineValues.count && isfinite(_originalLineValues[index].doubleValue)) {
+        NSString *value = JHColumnLabel(_originalLineValues[index].doubleValue, 1, NO);
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", NSLocalizedString(@"Line", nil), value]];
+    }
+    self.accessibilityValue = [parts componentsJoinedByString:@", "];
+}
 @end

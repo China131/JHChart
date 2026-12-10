@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import <Accessibility/AXAudiograph.h>
 #import "../JHChartDemo/JHChart/JHChartHeader.h"
 #import "../JHChartDemo/JHChart/JHFinancialIndicatorsInternal.h"
 #import "../JHChartDemo/JHChart/JHMarkerPixels.h"
@@ -580,6 +581,37 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 
 @interface JHRadarChart (TestSelection)
 - (void)handleAxisTap:(UITapGestureRecognizer *)tap;
+@end
+
+@interface JHColumnChart (OverlayTesting)
+- (void)selectOverlayPoint:(UITapGestureRecognizer *)tap;
+@end
+
+@interface JHNetworkChart (SelectionTesting)
+- (void)tapNetwork:(UITapGestureRecognizer *)gesture;
+@end
+
+@interface JHChartTestTap : UITapGestureRecognizer
+@property (nonatomic) CGPoint point;
+@end
+
+@implementation JHChartTestTap
+/// 将测试中的点击送入图表自身的命中和回调路径。
+- (CGPoint)locationInView:(UIView *)view { return self.point; }
+@end
+
+/// 记录柱图实际发送给业务方的组号和原始值。
+@interface JHOverlayRecorder : NSObject <JHColumnChartDelegate>
+@property (nonatomic) double value;
+@property (nonatomic) NSUInteger group;
+@end
+
+@implementation JHOverlayRecorder
+/// 捕获命中后代理收到的值与组索引。
+- (void)columnChart:(JHColumnChart *)chart didSelectLineValue:(double)value atGroup:(NSUInteger)group {
+    self.value = value;
+    self.group = group;
+}
 @end
 
 @interface JHChartDemoTests : XCTestCase <JHTableChartDelegate, JHColumnChartDelegate>
@@ -6037,4 +6069,563 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.subviews.count, 3u);
 }
 
+
+/// 非等距时间轴保留真实比例，缩放后选中仍返回原始下标。
+- (void)testContinuousLineViewportAndSelection {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
+    chart.animationDuration = 0;
+    chart.xValues = @[@0, @1, @60];
+    chart.xLineDataArr = @[];
+    chart.valueArr = @[@[@2, @4, @5]];
+    chart.enablesViewportInteraction = YES;
+    chart.stepMode = JHLineChartStepModeAfter;
+    chart.hasPoint = NO;
+    chart.showPointDescription = NO;
+    chart.showValueLeadingLine = NO;
+    __block NSUInteger picked = NSNotFound;
+    __block double value = NAN;
+    chart.selectionHandler = ^(JHLineChart *sender, NSUInteger series, NSUInteger index, double selected) {
+        picked = index;
+        value = selected;
+    };
+    [chart showAnimation];
+    NSArray *geometry = [chart valueForKey:@"pointSeries"];
+    const CGPoint *points = [geometry[0] bytes];
+    XCTAssertEqualWithAccuracy((points[1].x - points[0].x) / (points[2].x - points[0].x), 1.0 / 60, 0.0001);
+    XCTAssertFalse([chart setViewportFromFraction:0.9 toFraction:0.5]);
+    XCTAssertTrue([chart setViewportFromFraction:0 toFraction:0.05]);
+    [chart layoutIfNeeded];
+    geometry = [chart valueForKey:@"pointSeries"];
+    points = [geometry[0] bytes];
+    XCTAssertTrue([chart selectSampleNearPoint:points[1]]);
+    XCTAssertEqual(picked, 1u);
+    XCTAssertEqualWithAccuracy(value, 4, 0.001);
+    if (@available(iOS 15.0, *)) XCTAssertNotNil(chart.accessibilityChartDescriptor);
+    [chart clear];
+    XCTAssertFalse([chart selectSampleNearPoint:CGPointMake(40, 50)]);
+}
+
+/// 柱图滚动时固定轴位置，折线命中索引跳过空值且保留原始组号。
+- (void)testPinnedColumnAxisAndOverlaySelection {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 180, 180)];
+    chart.animationDuration = 0;
+    chart.pinsValueAxis = YES;
+    chart.isShowLineChart = YES;
+    chart.columnWidth = 32;
+    chart.valueArr = @[@[@1], @[@3], @[@2], @[@4], @[@5], @[@3], @[@4], @[@5]];
+    chart.lineValueArray = @[@1, NSNull.null, @3, @4, @5, @3, @4, @5];
+    [chart showAnimation];
+    UIScrollView *scroll = [chart valueForKey:@"BGScrollView"];
+    CALayer *axis = [chart valueForKey:@"pinnedAxis"];
+    XCTAssertNotNil(axis);
+    XCTAssertEqual(axis.superlayer, chart.layer);
+    CGRect fixedFrame = axis.frame;
+    scroll.contentOffset = CGPointMake(80, 0);
+    XCTAssertTrue(CGRectEqualToRect(axis.frame, fixedFrame));
+    NSArray<NSValue *> *line = [chart valueForKey:@"drawLineValue"];
+    CGPoint sample = [chart convertPoint:line[1].CGPointValue fromView:scroll];
+    XCTAssertEqual([chart lineGroupAtPoint:sample], 2u);
+    [chart setCategoryScale:2 anchoredAtPoint:CGPointMake(100, 50)];
+    [chart layoutIfNeeded];
+    XCTAssertEqualWithAccuracy(chart.categoryScale, 2, 0.001);
+    XCTAssertGreaterThan(scroll.contentOffset.x, 80);
+}
+
+/// 合并覆盖矩形，重叠和越界区域按文档处理。
+- (void)testMergedTableBoundsAndOverlaps {
+    JHTableChart *chart = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
+    chart.dataArr = @[@[@"Anchor", @"A", @"Independent"], @[@"B", @"C", @"Separate"]];
+    JHTableCellSpan *span = [[JHTableCellSpan alloc] initWithRows:NSMakeRange(0, 2) columns:NSMakeRange(0, 2)];
+    chart.cellSpans = @[span,
+        [[JHTableCellSpan alloc] initWithRows:NSMakeRange(1, 1) columns:NSMakeRange(1, 2)],
+        [[JHTableCellSpan alloc] initWithRows:NSMakeRange(0, 3) columns:NSMakeRange(2, 1)]];
+    chart.delegate = self;
+    [chart showAnimation];
+    XCTAssertEqual([chart cellSpanAtRow:1 column:1], span);
+    XCTAssertNil([chart cellSpanAtRow:1 column:2]);
+    DrawChart(chart);
+    [chart selectCellAtPoint:CGPointMake(150, 75)];
+    XCTAssertEqualObjects(self.selectedTableLocation, (@[@0, @0, @0]));
+    XCTAssertEqualObjects(self.selectedTableValue, @"Anchor");
+    chart.cellSpans = @[];
+    XCTAssertNil([chart cellSpanAtRow:1 column:1]);
+}
+
+/// 成交量比较按价位聚合，最后一个价位端点归入最后一箱。
+- (void)testVolumeProfileBinsValueAreaAndUpperEndpoint {
+    JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
+    chart.minimumPrice = @0;
+    chart.maximumPrice = @4;
+    chart.binCount = 4;
+    chart.samples = @[
+        [[JHPriceVolumeSample alloc] initWithPrice:0 volume:2],
+        [[JHPriceVolumeSample alloc] initWithPrice:1 volume:4],
+        [[JHPriceVolumeSample alloc] initWithPrice:2 volume:8],
+        [[JHPriceVolumeSample alloc] initWithPrice:4 volume:3],
+        [[JHPriceVolumeSample alloc] initWithPrice:5 volume:50],
+    ];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.binEdges, (@[@0, @1, @2, @3, @4]));
+    XCTAssertEqualObjects(chart.binVolumes, (@[@2, @4, @8, @3]));
+    XCTAssertEqual(chart.pointOfControlIndex, 2u);
+    XCTAssertTrue(NSEqualRanges(chart.valueArea, NSMakeRange(1, 2)));
+    XCTAssertEqual([chart binIndexAtPoint:CGPointMake(80, 20)], 3u);
+    DrawChart(chart);
+}
+
+/// 统计图在密度网格之外保留精确分位数，并处理单样本与空分组。
+- (void)testViolinQuartilesAndDegenerateGroups {
+    JHViolinChart *chart = [[JHViolinChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
+    chart.sampleGroups = @[@[@9, @1, @5, @3, @7], @[@2], @[]];
+    chart.groupTitles = @[@"Five", @"Single", @"Empty"];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.quartiles, (@[@[@3, @5, @7], @[@2, @2, @2], @[]]));
+    DrawChart(chart);
+}
+
+/// 子弹图和带环网络能绘制、命中并在清除后释放快照。
+- (void)testBulletAndCyclicNetworkHitTesting {
+    JHBulletChart *bullet = [[JHBulletChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
+    bullet.items = @[[[JHBulletItem alloc] initWithTitle:@"A" value:-5 target:2 rangeLimits:@[@-10, @0, @5]],
+                     [[JHBulletItem alloc] initWithTitle:@"B" value:8 target:5 rangeLimits:@[@0, @5, @10]]];
+    [bullet showAnimation];
+    XCTAssertEqual([bullet itemIndexAtPoint:CGPointMake(90, 140)], 1u);
+    DrawChart(bullet);
+    [bullet clear];
+    XCTAssertEqual([bullet itemIndexAtPoint:CGPointMake(90, 140)], NSNotFound);
+
+    JHNetworkChart *network = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    network.contentInsets = UIEdgeInsetsZero;
+    network.nodeTitles = @[@"A", @"B", @"C", @"D"];
+    network.nodePositions = @[[NSValue valueWithCGPoint:CGPointMake(0.2, 0.2)],
+        [NSValue valueWithCGPoint:CGPointMake(0.8, 0.2)], [NSValue valueWithCGPoint:CGPointMake(0.5, 0.8)],
+        [NSValue valueWithCGPoint:CGPointMake(0.2, 0.8)]];
+    network.links = @[[[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:1],
+        [[JHNetworkLink alloc] initWithSourceIndex:1 targetIndex:0],
+        [[JHNetworkLink alloc] initWithSourceIndex:2 targetIndex:2],
+        [[JHNetworkLink alloc] initWithSourceIndex:3 targetIndex:99]];
+    network.directed = YES;
+    [network showAnimation];
+    XCTAssertEqual([network nodeIndexAtPoint:CGPointMake(150, 160)], 2u);
+    DrawChart(network);
+    network.nodePositions = nil;
+    [network showAnimation];
+    XCTAssertEqual([[network valueForKey:@"displayLinks"] count], 3u);
+    DrawChart(network);
+}
+
+/// 密集窗口缩减路径点，命中极值时仍返回完整数据集中的索引。
+- (void)testDenseLineSamplingRetainsOriginalPeak {
+    NSUInteger count = 18000, peak = 8193;
+    NSMutableArray *labels = [NSMutableArray arrayWithCapacity:count];
+    NSMutableArray *values = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++) {
+        [labels addObject:@(i)];
+        [values addObject:i == peak ? @50 : @12];
+    }
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 0, 310, 200)];
+    chart.animationDuration = 0;
+    chart.enablesViewportInteraction = YES;
+    chart.hasPoint = NO;
+    chart.showPointDescription = NO;
+    chart.showValueLeadingLine = NO;
+    chart.xValues = labels;
+    chart.valueArr = @[values];
+    chart.contentScaleFactor = 1;
+    [chart showAnimation];
+    NSData *data = [[chart valueForKey:@"pointSeries"] firstObject];
+    NSUInteger projected = data.length / sizeof(CGPoint);
+    XCTAssertLessThan(projected, count / 2);
+    const CGPoint *points = data.bytes;
+    CGPoint top = CGPointMake(0, CGFLOAT_MAX);
+    for (NSUInteger i = 0; i < projected; i++) {
+        if (points[i].y < top.y) top = points[i];
+    }
+    __block NSUInteger picked = NSNotFound;
+    chart.selectionHandler = ^(JHLineChart *sender, NSUInteger series, NSUInteger index, double value) {
+        picked = index;
+        XCTAssertEqualWithAccuracy(value, 50, 0.001);
+    };
+    XCTAssertTrue([chart selectSampleNearPoint:top]);
+    XCTAssertEqual(picked, peak);
+}
+
+/// 缩放改变可见分块的坐标，同时复用预先生成的分块计划。
+- (void)testDenseColumnZoomReusesTileLayout {
+    NSMutableArray *values = [NSMutableArray arrayWithCapacity:600];
+    for (NSUInteger i = 0; i < 600; i++) [values addObject:@[@(i % 20 + 1)]];
+    for (NSUInteger direction = 0; direction < 2; direction++) {
+        JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
+        chart.orientation = (JHColumnChartOrientation)direction;
+        chart.animationDuration = 0;
+        chart.valueArr = values;
+        [chart showAnimation];
+        NSArray *tiles = [chart valueForKey:@"tiles"];
+        XCTAssertEqual(tiles.count, 600u);
+        UIScrollView *scroll = [chart valueForKey:@"BGScrollView"];
+        CGSize before = scroll.contentSize;
+        [chart setCategoryScale:1.5 anchoredAtPoint:CGPointMake(150, 80)];
+        [chart layoutIfNeeded];
+        XCTAssertTrue(tiles == [chart valueForKey:@"tiles"]);
+        XCTAssertGreaterThan(direction ? scroll.contentSize.height : scroll.contentSize.width,
+                             direction ? before.height : before.width);
+    }
+}
+
+/// 在下一批数据提交前，缩放和点击仍返回已显示的原始折线读数。
+- (void)testColumnOverlaySelectionUsesSubmittedValues {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
+    chart.animationDuration = 0;
+    chart.isShowLineChart = YES;
+    chart.valueArr = @[@[@1], @[@5], @[@4]];
+    NSMutableArray *values = [@[@1, @3, @4] mutableCopy];
+    chart.lineValueArray = values;
+    JHOverlayRecorder *recorder = [JHOverlayRecorder new];
+    chart.delegate = recorder;
+    [chart showAnimation];
+    [values removeAllObjects];
+    chart.lineValueArray = @[@7];
+    [chart setCategoryScale:1.5 anchoredAtPoint:CGPointMake(80, 80)];
+    [chart layoutIfNeeded];
+    UIScrollView *scroll = [chart valueForKey:@"BGScrollView"];
+    NSArray<NSValue *> *points = [chart valueForKey:@"drawLineValue"];
+    JHChartTestTap *tap = [JHChartTestTap new];
+    tap.point = [chart convertPoint:points[1].CGPointValue fromView:scroll];
+    [chart selectOverlayPoint:tap];
+    XCTAssertEqual(recorder.group, 1u);
+    XCTAssertEqual(recorder.value, 3);
+    [chart showAnimation];
+    points = [chart valueForKey:@"drawLineValue"];
+    XCTAssertEqual(points.count, 1u);
+    tap.point = [chart convertPoint:points[0].CGPointValue fromView:scroll];
+    [chart selectOverlayPoint:tap];
+    XCTAssertEqual(recorder.group, 0u);
+    XCTAssertEqual(recorder.value, 7);
+
+    chart.valueArr = nil;
+    [chart showAnimation];
+    chart.valueArr = @[@[@9]];
+    chart.frame = CGRectMake(0, 0, 360, 200);
+    [chart layoutIfNeeded];
+    XCTAssertEqual([[chart valueForKey:@"drawLineValue"] count], 0u);
+    [chart showAnimation];
+    XCTAssertEqual([[chart valueForKey:@"drawLineValue"] count], 1u);
+}
+
+/// 已提交的标签、曲线和堆叠量在缩放和尺寸变化后仍属于同一批数据。
+- (void)testLineLayoutKeepsSubmittedAxisAndSeriesTogether {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
+    chart.animationDuration = 0;
+    chart.enablesViewportInteraction = YES;
+    chart.contentFill = YES;
+    chart.areaStacking = JHLineChartAreaStackingAbsolute;
+    chart.xValues = @[@0, @10, @20];
+    NSMutableString *oldValue = [@"5" mutableCopy];
+    chart.valueArr = @[@[@2, oldValue, @8]];
+    [chart showAnimation];
+    [oldValue setString:@"999"];
+    chart.xValues = @[@0, @1, @2, @3, @20];
+    chart.valueArr = @[@[@1, @11, @21, @31, @41], @[@3, @3, @3, @3, @3]];
+    chart.frame = CGRectMake(0, 0, 360, 180);
+    [chart layoutIfNeeded];
+    NSArray<NSData *> *geometry = [chart valueForKey:@"pointSeries"];
+    XCTAssertEqual(geometry.count, 1u);
+    XCTAssertEqual(geometry[0].length, 3 * sizeof(CGPoint));
+    const CGPoint *points = geometry[0].bytes;
+    XCTAssertEqualWithAccuracy((points[1].x - points[0].x) / (points[2].x - points[0].x), 0.5, 1e-8);
+    [chart accessibilityIncrement];
+    [chart accessibilityIncrement];
+    XCTAssertTrue([chart.accessibilityValue hasPrefix:@"10,"]);
+    XCTAssertTrue([chart.accessibilityValue hasSuffix:@" 5"]);
+    [chart showAnimation];
+    geometry = [chart valueForKey:@"pointSeries"];
+    XCTAssertEqual(geometry.count, 2u);
+    XCTAssertEqual(geometry[0].length, 5 * sizeof(CGPoint));
+    points = geometry[0].bytes;
+    XCTAssertEqualWithAccuracy((points[1].x - points[0].x) / (points[4].x - points[0].x), 0.05, 1e-8);
+}
+
+/// 分箱下端点属于本档，相邻浮点数分别位于边界两侧，最高价属于末档。
+- (void)testVolumeProfileUsesPublishedBinEdges {
+    JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
+    chart.minimumPrice = @100;
+    chart.maximumPrice = @200;
+    chart.binCount = 10;
+    chart.samples = @[[[JHPriceVolumeSample alloc] initWithPrice:100 volume:1]];
+    [chart showAnimation];
+    NSArray<NSNumber *> *edges = chart.binEdges;
+    for (NSUInteger i = 1; i < chart.binCount; i++) {
+        double price = edges[i].doubleValue;
+        XCTAssertEqual(price, 100.0 + i * 10.0);
+        chart.samples = @[[[JHPriceVolumeSample alloc] initWithPrice:nextafter(price, -INFINITY) volume:1],
+                          [[JHPriceVolumeSample alloc] initWithPrice:price volume:2],
+                          [[JHPriceVolumeSample alloc] initWithPrice:nextafter(price, INFINITY) volume:4]];
+        [chart showAnimation];
+        XCTAssertEqual(chart.pointOfControlIndex, i);
+        XCTAssertEqualObjects(chart.binVolumes[i - 1], @1);
+        XCTAssertEqualObjects(chart.binVolumes[i], @6);
+    }
+}
+
+/// 跨数量级的数据保留每档的原始成交量，百分之百价值区覆盖两端的成交。
+- (void)testVolumeProfilePreservesSmallVolumesAndFullValueArea {
+    JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectZero];
+    chart.minimumPrice = @(-DBL_MAX);
+    chart.maximumPrice = @(DBL_MAX);
+    chart.binCount = 4;
+    chart.valueAreaFraction = 1;
+    chart.samples = @[[[JHPriceVolumeSample alloc] initWithPrice:-DBL_MAX volume:DBL_MIN],
+                      [[JHPriceVolumeSample alloc] initWithPrice:DBL_MAX volume:DBL_MAX]];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.binEdges[2], @0);
+    XCTAssertEqualObjects(chart.binVolumes.firstObject, @(DBL_MIN));
+    XCTAssertEqualObjects(chart.binVolumes.lastObject, @(DBL_MAX));
+    XCTAssertTrue(NSEqualRanges(chart.valueArea, NSMakeRange(0, 4)));
+}
+
+/// 整表高度在合并和拆分后均按即时列宽重新测量。
+- (void)testTableHeightFollowsMergingAndUnmerging {
+    JHTableChart *chart = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 200)];
+    chart.automaticallySizesRows = YES;
+    chart.minHeightItems = 10;
+    chart.dataArr = @[@[@"Some long table text that wraps onto several lines in a narrow column and needs less height when two columns are merged.", @"B"]];
+    CGFloat original = [chart heightFromThisDataSource];
+    JHTableCellSpan *span = [[JHTableCellSpan alloc] initWithRows:NSMakeRange(0, 1) columns:NSMakeRange(0, 2)];
+    chart.cellSpans = @[span];
+    CGFloat merged = [chart heightFromThisDataSource];
+    XCTAssertLessThan(merged, original);
+    chart.cellSpans = @[];
+    XCTAssertEqual([chart heightFromThisDataSource], original);
+}
+
+/// 八个日期使用日期格式，只有调用方提供的非空标签才覆盖日期。
+- (void)testEightDatesUseFormattedLabelsUnlessOverridden {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
+    chart.animationDuration = 0;
+    NSMutableArray *dates = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 8; i++) [dates addObject:[NSDate dateWithTimeIntervalSince1970:86400 * i]];
+    NSDateFormatter *format = [NSDateFormatter new];
+    format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    format.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    format.dateFormat = @"yyyy-MM-dd";
+    chart.xDateFormatter = format;
+    chart.xValues = dates;
+    chart.valueArr = @[@[@1, @2, @3, @4, @5, @6, @7, @8]];
+    [chart showAnimation];
+    [chart accessibilityIncrement];
+    XCTAssertTrue([chart.accessibilityValue hasPrefix:@"1970-01-01,"]);
+    if (@available(iOS 15.0, *)) XCTAssertEqualObjects(chart.accessibilityChartDescriptor.series[0].dataPoints[0].label, @"1970-01-01");
+    chart.xLineDataArr = @[@"Opening", NSNull.null, @"C", @"D", @"E", @"F", @"G", @"H"];
+    [chart showAnimation];
+    [chart accessibilityIncrement];
+    XCTAssertTrue([chart.accessibilityValue hasPrefix:@"Opening,"]);
+    [chart accessibilityIncrement];
+    XCTAssertTrue([chart.accessibilityValue hasPrefix:@"1970-01-02,"]);
+}
+
+/// 两侧的邻点只参与描边，在窗口内没有样本时不能产生选择事件。
+- (void)testViewportSelectionExcludesBothDrawingNeighbors {
+    JHLineChart *chart = [self lineChart];
+    chart.xValues = @[@0, @49, @50, @51, @100];
+    chart.valueArr = @[@[@5, @5, @5, @5, @5]];
+    chart.enablesViewportInteraction = YES;
+    __block NSUInteger picked = NSNotFound;
+    chart.selectionHandler = ^(JHLineChart *sender, NSUInteger series, NSUInteger index, double value) { picked = index; };
+    [chart showAnimation];
+    [chart setViewportFromFraction:0 toFraction:0.5];
+    [chart layoutIfNeeded];
+    NSArray<NSData *> *geometry = [chart valueForKey:@"pointSeries"];
+    const CGPoint *points = geometry[0].bytes;
+    XCTAssertTrue([chart selectSampleNearPoint:points[3]]);
+    XCTAssertEqual(picked, 2u);
+    [chart setViewportFromFraction:0.491 toFraction:0.499];
+    [chart layoutIfNeeded];
+    XCTAssertFalse([chart selectSampleNearPoint:CGPointMake(160, 100)]);
+}
+
+/// 正负跨越时分别验证前跳、后跳和居中阶梯的正负填充边界。
+- (void)testStackedStepSignChangesAtConfiguredX {
+    JHLineChart *chart = [self lineChart];
+    chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
+    chart.contentFill = YES;
+    chart.areaStacking = JHLineChartAreaStackingAbsolute;
+    chart.xLineDataArr = @[@"A", @"B"];
+    for (NSNumber *direction in @[@1, @(-1)]) {
+        double sign = direction.doubleValue;
+        chart.valueArr = @[@[@(10 * sign), @(-10 * sign)]];
+        for (NSNumber *mode in @[@(JHLineChartStepModeBefore), @(JHLineChartStepModeCenter), @(JHLineChartStepModeAfter)]) {
+            chart.stepMode = mode.integerValue;
+            [chart showAnimation];
+            NSArray<NSData *> *geometry = [chart valueForKey:@"pointSeries"];
+            const CGPoint *points = geometry[0].bytes;
+            CAShapeLayer *fill = (CAShapeLayer *)chart.layer.sublayers[0];
+            CGFloat jump = chart.stepMode == JHLineChartStepModeBefore ? 0 : chart.stepMode == JHLineChartStepModeCenter ? 0.5 : 1;
+            for (NSNumber *position in @[@0.1, @0.45, @0.55, @0.9]) {
+                CGFloat t = position.doubleValue, x = points[0].x + t * (points[1].x - points[0].x);
+                CGPoint firstSide = CGPointMake(x, (points[0].y + chart.chartOrigin.y) / 2);
+                CGPoint lastSide = CGPointMake(x, (points[1].y + chart.chartOrigin.y) / 2);
+                XCTAssertEqual(CGPathContainsPoint(fill.path, NULL, firstSide, NO), t < jump);
+                XCTAssertEqual(CGPathContainsPoint(fill.path, NULL, lastSide, NO), t > jump);
+            }
+        }
+    }
+}
+
+/// 音频下采样在桶内和跨桶缺测时都保留断点，且断点两侧存在有限值。
+- (void)testAudioGraphKeepsGapsAcrossSamplingThreshold {
+    if (@available(iOS 15.0, *)) {
+        for (NSNumber *size in @[@256, @257, @1024]) {
+            JHLineChart *chart = [self lineChart];
+            NSMutableArray *xs = [NSMutableArray array], *ys = [NSMutableArray array];
+            for (NSUInteger i = 0; i < size.unsignedIntegerValue; i++) {
+                [xs addObject:@(i)];
+                [ys addObject:(i == 1 || (i >= 61 && i < 161)) ? NSNull.null : @(i)];
+            }
+            chart.xValues = xs;
+            chart.valueArr = @[ys];
+            [chart showAnimation];
+            NSArray<AXDataPoint *> *points = chart.accessibilityChartDescriptor.series[0].dataPoints;
+            NSMutableArray *gaps = [NSMutableArray array];
+            for (NSUInteger i = 0; i < points.count; i++) {
+                if (points[i].yValue) continue;
+                [gaps addObject:@(points[i].xValue.number)];
+                XCTAssertGreaterThan(i, 0u);
+                XCTAssertLessThan(i + 1, points.count);
+                XCTAssertNotNil(points[i - 1].yValue);
+                XCTAssertNotNil(points[i + 1].yValue);
+            }
+            XCTAssertEqualObjects(gaps, (@[@1, @61]));
+        }
+    }
+}
+
+/// 内容未重载时，标题和视图几何的变化仍反映在无障碍描述上。
+- (void)testAudioGraphMetadataAndFrameRefreshIndependently {
+    if (@available(iOS 15.0, *)) {
+        UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 500, 500)];
+        JHLineChart *chart = [self lineChart];
+        [parent addSubview:chart];
+        chart.valueArr = @[@[@1, @2, @3]];
+        [chart showAnimation];
+        (void)chart.accessibilityChartDescriptor;
+        chart.chartTitle = @"Latency";
+        chart.chartAccessibilityXTitle = @"Time";
+        chart.chartAccessibilityYTitle = @"Milliseconds";
+        chart.chartAccessibilitySeriesNames = @[@"Server"];
+        chart.chartAccessibilitySummary = @"Three requests";
+        AXChartDescriptor *descriptor = chart.accessibilityChartDescriptor;
+        XCTAssertEqualObjects(descriptor.title, @"Latency");
+        XCTAssertEqualObjects(descriptor.xAxis.title, @"Time");
+        XCTAssertEqualObjects(descriptor.yAxis.title, @"Milliseconds");
+        XCTAssertEqualObjects(descriptor.series[0].name, @"Server");
+        XCTAssertEqualObjects(descriptor.summary, @"Three requests");
+        chart.frame = CGRectMake(30, 40, 360, 260);
+        [chart layoutIfNeeded];
+        CGRect expected = [chart convertRect:UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets) toView:parent];
+        XCTAssertTrue(CGRectEqualToRect(chart.accessibilityChartDescriptor.contentFrame, expected));
+    }
+}
+
+/// 稠密有向图的概览在节点选中时显示关联箭头，取消选择后恢复原图。
+- (void)testDenseNetworkOverviewReflectsNodeSelection {
+    JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    chart.directed = YES;
+    chart.nodeTitles = @[@"A", @"B"];
+    chart.nodePositions = @[[NSValue valueWithCGPoint:CGPointMake(0.2, 0.5)], [NSValue valueWithCGPoint:CGPointMake(0.8, 0.5)]];
+    JHNetworkLink *edge = [[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:1];
+    NSMutableArray *links = [NSMutableArray arrayWithCapacity:2001];
+    for (NSUInteger i = 0; i < 2001; i++) [links addObject:edge];
+    chart.links = links;
+    [chart showAnimation];
+    DrawChart(chart);
+    NSData *plain = UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]);
+    CGRect plot = UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets);
+    JHChartTestTap *tap = [JHChartTestTap new];
+    tap.point = CGPointMake(CGRectGetMinX(plot) + plot.size.width * 0.2, CGRectGetMidY(plot));
+    [chart tapNetwork:tap];
+    DrawChart(chart);
+    XCTAssertNotEqualObjects(UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]), plain);
+    tap.point = CGPointMake(CGRectGetMidX(plot), CGRectGetMidY(plot));
+    [chart tapNetwork:tap];
+    DrawChart(chart);
+    XCTAssertEqualObjects(UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]), plain);
+}
+
+/// 一档的十笔成交与另一档的一笔等量成交平局时，应选较低的价位。
+- (void)testEqualVolumeTotalsPreferTheLowerBin {
+    JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectZero];
+    chart.minimumPrice = @0;
+    chart.maximumPrice = @2;
+    chart.binCount = 2;
+    NSMutableArray *samples = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 10; i++) [samples addObject:[[JHPriceVolumeSample alloc] initWithPrice:0 volume:1]];
+    [samples addObject:[[JHPriceVolumeSample alloc] initWithPrice:1 volume:10]];
+    chart.samples = samples;
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.binVolumes, (@[@10, @10]));
+    XCTAssertEqual(chart.pointOfControlIndex, 0u);
+}
+
+/// 两端异号且跨度超过 double 上限时，有限横坐标仍保留真实比例。
+- (void)testContinuousAxisWithExtremeFiniteEndpoints {
+    JHLineChart *chart = [self lineChart];
+    chart.xValues = @[@(-DBL_MAX), @(DBL_MAX * 0.5), @(DBL_MAX)];
+    chart.valueArr = @[@[@2, @4, @8]];
+    [chart showAnimation];
+    NSArray<NSData *> *geometry = [chart valueForKey:@"pointSeries"];
+    const CGPoint *points = geometry[0].bytes;
+    XCTAssertEqualWithAccuracy((points[1].x - points[0].x) / (points[2].x - points[0].x), 0.75, 1e-8);
+}
+
+/// 密集折线选点同时经过抽样和普通绘制，切换视口不会混入待提交的新系列。
+- (void)testDenseViewportKeepsSubmittedValuesWhenSwitchingSamplingModes {
+    JHLineChart *chart = [self lineChart];
+    chart.hasPoint = NO;
+    chart.showPointDescription = NO;
+    chart.showValueLeadingLine = NO;
+    chart.enablesViewportInteraction = YES;
+    NSMutableArray *xs = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i <= 12000; i++) {
+        [xs addObject:@(i)];
+        [values addObject:@5];
+    }
+    chart.xValues = xs;
+    chart.valueArr = @[values];
+    [chart showAnimation];
+    XCTAssertTrue([[chart valueForKey:@"sampledViewport"] boolValue]);
+    [values removeAllObjects];
+    chart.valueArr = @[];
+    chart.xValues = @[@0, @1];
+    __block double selected = NAN;
+    chart.selectionHandler = ^(JHLineChart *sender, NSUInteger series, NSUInteger index, double value) { selected = value; };
+    for (NSNumber *end in @[@0.501, @1]) {
+        [chart setViewportFromFraction:end.doubleValue == 1 ? 0 : 0.5 toFraction:end.doubleValue];
+        [chart layoutIfNeeded];
+        XCTAssertEqual([[chart valueForKey:@"sampledViewport"] boolValue], end.doubleValue == 1);
+        selected = NAN;
+        XCTAssertTrue([chart selectSampleNearPoint:CGPointMake(145, 90)]);
+        XCTAssertEqual(selected, 5);
+    }
+    [chart showAnimation];
+    XCTAssertFalse([chart selectSampleNearPoint:CGPointMake(145, 90)]);
+}
+
+/// 修改手动纵轴刻度后，已提交的点随新刻度投影，恢复自动刻度亦如此。
+- (void)testRenderedLineRespondsToExplicitYTicks {
+    JHLineChart *chart = [self lineChart];
+    chart.valueArr = @[@[@5, @5, @5]];
+    chart.yLineDataArr = @[@0, @10];
+    [chart showAnimation];
+    NSArray<NSData *> *geometry = [chart valueForKey:@"pointSeries"];
+    CGFloat originalHeight = chart.chartOrigin.y - ((const CGPoint *)geometry[0].bytes)[0].y;
+    chart.yLineDataArr = @[@0, @20];
+    [chart layoutIfNeeded];
+    geometry = [chart valueForKey:@"pointSeries"];
+    CGFloat height = chart.chartOrigin.y - ((const CGPoint *)geometry[0].bytes)[0].y;
+    XCTAssertEqualWithAccuracy(height, originalHeight / 2, 0.001);
+    chart.yLineDataArr = nil;
+    [chart layoutIfNeeded];
+    geometry = [chart valueForKey:@"pointSeries"];
+    XCTAssertGreaterThan(chart.chartOrigin.y - ((const CGPoint *)geometry[0].bytes)[0].y, height);
+}
 @end

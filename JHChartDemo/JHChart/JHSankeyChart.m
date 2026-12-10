@@ -369,7 +369,8 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
 - (BOOL)drawRibbonTilesWithPalette:(NSArray *)palette context:(CGContextRef)context {
     NSUInteger ribbonCount = _ribbons.count;
     NSUInteger workers = MIN(4, NSProcessInfo.processInfo.activeProcessorCount);
-    if (ribbonCount < 512 || workers < 2) return NO;
+    NSUInteger paletteCount = palette.count;
+    if (ribbonCount < 512 || workers < 2 || !paletteCount) return NO;
     CGAffineTransform device = CGContextGetCTM(context);
     CGFloat scale = device.a;
     if (scale <= 0 || device.b != 0 || device.c != 0 || fabs(device.d) != scale ||
@@ -395,7 +396,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     JHSankeyRibbonPaint *ribbons = batch.mutableBytes;
     const CGRect *bounds = _ribbonBounds.bytes;
     for (NSUInteger i = 0; i < ribbonCount; i++) {
-        NSUInteger index = _renderedLinks[i].sourceIndex % paintColors.count;
+        NSUInteger index = _renderedLinks[i].sourceIndex % paletteCount;
         ribbons[i] = (JHSankeyRibbonPaint){_ribbons[i].CGPath, bounds[i], (__bridge CGColorRef)paintColors[index]};
     }
     JHSankeyRibbonTile tiles[4] = {0};

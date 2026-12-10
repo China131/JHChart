@@ -3,5 +3,6 @@ module JHChart {
     exclude header "JHMarkerPixels.h"
     exclude header "JHPathSampling.h"
     exclude header "JHFinancialIndicatorsInternal.h"
+    exclude header "JHChartAccessibilityInternal.h"
     export *
 }

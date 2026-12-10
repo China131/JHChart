@@ -695,6 +695,103 @@ static double ProcessCPUTime(void) {
 }
 @end
 
+#if __has_include("JHVolumeProfileChart.h")
+/// 使用相同数据多次执行缩放或提交，并记录主线程耗时。
+static void MeasureFeature(NSString *name, NSUInteger samples, NSUInteger items, void (^update)(NSUInteger)) {
+    NSMutableArray<NSNumber *> *times = [NSMutableArray arrayWithCapacity:samples];
+    for (NSUInteger i = 0; i < samples + 4; i++) {
+        @autoreleasepool {
+            CFTimeInterval start = CACurrentMediaTime();
+            update(i);
+            double elapsed = (CACurrentMediaTime() - start) * 1000;
+            if (i >= 4) [times addObject:@(elapsed)];
+        }
+    }
+    printf("%s,%lu,%lu,%.3f,%.3f\n", name.UTF8String, (unsigned long)items, (unsigned long)samples,
+           Percentile(times, 0.50), Percentile(times, 0.95));
+}
+
+/// 以常用密集图表尺寸测量滚动窗口、柱图重排、成交量分箱和密度估计。
+static void RunFeatureBenchmarks(NSUInteger samples) {
+    CGRect bounds = CGRectMake(0, 0, 390, 320);
+    puts("scenario,items,samples,p50_ms,p95_ms");
+    JHLineChart *line = [[JHLineChart alloc] initWithFrame:bounds];
+    NSUInteger lineCount = 100000;
+    NSMutableArray *x = [NSMutableArray arrayWithCapacity:lineCount];
+    for (NSUInteger i = 0; i < lineCount; i++) [x addObject:@(i * 60 + i % 7)];
+    line.xValues = x;
+    line.xLineDataArr = @[];
+    line.valueArr = @[Values(lineCount, 1, NO), Values(lineCount, 4, NO)];
+    line.enablesViewportInteraction = YES;
+    line.animationDuration = 0;
+    line.showPointDescription = NO;
+    line.showValueLeadingLine = NO;
+    line.hasPoint = NO;
+    [line showAnimation];
+    MeasureFeature(@"line-pan-1-percent", samples, lineCount, ^(NSUInteger step) {
+        double start = 0.25 + (step % 80) / 200.0;
+        [line setViewportFromFraction:start toFraction:start + 0.01];
+        [line layoutIfNeeded];
+        [line.layer displayIfNeeded];
+    });
+    MeasureFeature(@"line-zoom-dense", samples, lineCount, ^(NSUInteger step) {
+        [line setViewportFromFraction:0.02 toFraction:0.65 + (step % 10) * 0.03];
+        [line layoutIfNeeded];
+        [line.layer displayIfNeeded];
+    });
+
+    NSUInteger groups = 10000;
+    JHColumnChart *columns = [[JHColumnChart alloc] initWithFrame:bounds];
+    ColumnData(NO)(groups, 2)(columns);
+    columns.animationDuration = 0;
+    columns.pinsValueAxis = YES;
+    columns.isShowLineChart = YES;
+    [columns showAnimation];
+    MeasureFeature(@"column-zoom", samples, groups, ^(NSUInteger step) {
+        [columns setCategoryScale:1 + (step % 12) * 0.1 anchoredAtPoint:CGPointMake(210, 120)];
+        [columns layoutIfNeeded];
+    });
+
+    JHVolumeProfileChart *profile = [[JHVolumeProfileChart alloc] initWithFrame:bounds];
+    NSMutableArray *trades = [NSMutableArray arrayWithCapacity:lineCount];
+    for (NSUInteger i = 0; i < lineCount; i++) {
+        [trades addObject:[[JHPriceVolumeSample alloc] initWithPrice:120 + sin(i * 0.031) * 7 volume:1 + i % 73]];
+    }
+    profile.samples = trades;
+    MeasureFeature(@"volume-profile-submit", samples, lineCount, ^(NSUInteger step) {
+        [profile showAnimation];
+        [profile.layer displayIfNeeded];
+    });
+
+    JHViolinChart *violin = [[JHViolinChart alloc] initWithFrame:bounds];
+    violin.sampleGroups = @[Values(25000, 1, NO), Values(25000, 2, NO), Values(25000, 3, NO), Values(25000, 4, NO)];
+    MeasureFeature(@"violin-submit", samples, lineCount, ^(NSUInteger step) {
+        [violin showAnimation];
+        [violin.layer displayIfNeeded];
+    });
+
+    JHNetworkChart *network = [[JHNetworkChart alloc] initWithFrame:bounds];
+    NSUInteger nodeCount = 3000;
+    network.nodeTitles = Labels(nodeCount);
+    NSMutableArray *links = [NSMutableArray arrayWithCapacity:nodeCount * 3];
+    for (NSUInteger i = 0; i < nodeCount; i++) {
+        for (NSUInteger j = 0; j < 3; j++) {
+            [links addObject:[[JHNetworkLink alloc] initWithSourceIndex:i targetIndex:(i + 1 + j * 67) % nodeCount]];
+        }
+    }
+    network.links = links;
+    network.directed = YES;
+    MeasureFeature(@"network-submit-and-render", samples, nodeCount, ^(NSUInteger step) {
+        [network showAnimation];
+        [network.layer displayIfNeeded];
+    });
+    MeasureFeature(@"network-pan-overview", samples, nodeCount, ^(NSUInteger step) {
+        [network setViewportScale:1.5 translation:CGPointMake(-(double)(step % 30) * 3.0, -30)];
+        [network.layer displayIfNeeded];
+    });
+}
+#endif
+
 /// 运行所有公开图表类型及布局变体，可按名称筛选。
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
@@ -703,6 +800,12 @@ int main(int argc, const char *argv[]) {
         if ([filter isEqualToString:@"frame-callbacks"]) {
             return UIApplicationMain(argc, (char **)argv, nil, NSStringFromClass(JHChartFrameBenchmark.class));
         }
+#if __has_include("JHVolumeProfileChart.h")
+        if ([filter isEqualToString:@"new-features"]) {
+            RunFeatureBenchmarks(samples);
+            return 0;
+        }
+#endif
         if ([filter isEqualToString:@"animation"]) {
             RunAnimations(samples);
             return 0;

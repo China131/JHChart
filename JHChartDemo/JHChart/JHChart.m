@@ -6,7 +6,7 @@
 //  Copyright © 2016年 JH. All rights reserved.
 //
 
-#import "JHChart.h"
+#import "JHChartAccessibilityInternal.h"
 
 typedef struct {
     NSUInteger indexPlusOne;
@@ -18,12 +18,15 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
     return MAX(CGRectGetMinX(bounds), MIN(center - width / 2, CGRectGetMaxX(bounds) - width));
 }
 
-@interface JHChart()
+@interface JHChart() <AXChart>
+@property (nonatomic, strong) AXChartDescriptor *generatedChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0));
 
 
 
 @end
 @implementation JHChart
+
+@synthesize accessibilityChartDescriptor = _accessibilityChartDescriptor;
 
 /// 为程序创建的图表设置共同的绘图默认值。
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -264,4 +267,154 @@ static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
 #endif
 }
 
+
+/// 标题或数据变化后，在无障碍系统下次查询时重建描述。
+- (void)invalidateGeneratedDescriptor {
+    if (@available(iOS 15.0, macCatalyst 15.0, *)) _generatedChartDescriptor = nil;
+}
+
+/// 提交新数据或摘要后将逐项朗读的位置复位到摘要。
+- (void)invalidateChartAccessibility {
+    [self invalidateGeneratedDescriptor];
+    if (self.isAccessibilityElement) self.accessibilityValue = _chartAccessibilitySummary;
+}
+
+/// 更新图表标题后使自动生成的音频描述同步刷新。
+- (void)setChartTitle:(NSString *)title {
+    _chartTitle = [title copy];
+    [self invalidateGeneratedDescriptor];
+}
+
+/// 新摘要同时供标准朗读和音频图表使用。
+- (void)setChartAccessibilitySummary:(NSString *)summary {
+    _chartAccessibilitySummary = [summary copy];
+    [self invalidateChartAccessibility];
+}
+
+/// 替换横轴标题时重新生成轴描述。
+- (void)setChartAccessibilityXTitle:(NSString *)title {
+    _chartAccessibilityXTitle = [title copy];
+    [self invalidateGeneratedDescriptor];
+}
+
+/// 替换纵轴标题时重新生成轴描述。
+- (void)setChartAccessibilityYTitle:(NSString *)title {
+    _chartAccessibilityYTitle = [title copy];
+    [self invalidateGeneratedDescriptor];
+}
+
+/// 保存系列名字，使后续朗读与图表描述使用同一套名称。
+- (void)setChartAccessibilitySeriesNames:(NSArray<NSString *> *)names {
+    _chartAccessibilitySeriesNames = [names copy];
+    [self invalidateGeneratedDescriptor];
+}
+
+/// 优先返回调用方设置的描述。
+- (AXChartDescriptor *)accessibilityChartDescriptor {
+    if (_accessibilityChartDescriptor) return _accessibilityChartDescriptor;
+    if (!_generatedChartDescriptor) _generatedChartDescriptor = [self makeChartAccessibilityDescriptor];
+    _generatedChartDescriptor.contentFrame = [self convertRect:UIEdgeInsetsInsetRect(self.bounds, self.contentInsets) toView:self.superview];
+    return _generatedChartDescriptor;
+}
+
+/// 没有默认数据表示的图表仍可提供自定义描述。
+- (AXChartDescriptor *)makeChartAccessibilityDescriptor {
+    return nil;
+}
+
+/// 为音频图表逐桶保留有序极值，限制大数据集的无障碍对象数。
+- (AXChartDescriptor *)descriptorWithXValues:(NSArray *)xValues
+                                   direction:(AXChartDescriptorContentDirection)direction
+                                 seriesCount:(NSUInteger)seriesCount continuous:(BOOL)continuous
+                                     xLabels:(NSString *(^)(NSUInteger index))xLabels
+                                      values:(double (^)(NSUInteger series, NSUInteger index))values {
+    if (!xValues.count || !seriesCount) return nil;
+    id first = xValues.firstObject;
+    BOOL dates = [first isKindOfClass:NSDate.class];
+    BOOL numeric = dates || [first isKindOfClass:NSNumber.class];
+    NSMutableArray<AXDataSeriesDescriptor *> *series = [NSMutableArray array];
+    NSMutableIndexSet *used = [NSMutableIndexSet indexSet];
+    double minimum = INFINITY, maximum = -INFINITY;
+    NSUInteger bucketSize = MAX((NSUInteger)1, (xValues.count + 255) / 256);
+    for (NSUInteger m = 0; m < seriesCount; m++) {
+        NSMutableArray<AXDataPoint *> *points = [NSMutableArray array];
+        BOOL inGap = NO;
+        NSUInteger cursor = 0;
+        while (cursor < xValues.count) {
+            NSUInteger end = MIN(cursor - cursor % bucketSize + bucketSize, xValues.count);
+            NSUInteger low = NSNotFound, high = NSNotFound;
+            double lowValue = INFINITY, highValue = -INFINITY;
+            for (; cursor < end; cursor++) {
+                double value = values(m, cursor);
+                if (!isfinite(value)) {
+                    if (!continuous) continue;
+                    // 先输出缺口前的极值，再在下一轮记录断点，避免跨缺口合并。
+                    if (low != NSNotFound) break;
+                    if (!inGap) {
+                        AXDataPointValue *x = [self accessibilityXValue:xValues[cursor] numeric:numeric dates:dates index:cursor];
+                        [points addObject:[[AXDataPoint alloc] initWithX:x y:nil]];
+                        [used addIndex:cursor];
+                    }
+                    inGap = YES;
+                    continue;
+                }
+                inGap = NO;
+                if (value < lowValue) { lowValue = value; low = cursor; }
+                if (value > highValue) { highValue = value; high = cursor; }
+            }
+            if (low == NSNotFound) continue;
+            minimum = MIN(minimum, lowValue);
+            maximum = MAX(maximum, highValue);
+            NSUInteger indexes[] = {MIN(low, high), MAX(low, high)};
+            for (NSUInteger j = 0; j < (low == high ? 1 : 2); j++) {
+                NSUInteger i = indexes[j];
+                AXDataPointValue *xValue = [self accessibilityXValue:xValues[i] numeric:numeric dates:dates index:i];
+                AXDataPointValue *yValue = [AXDataPointValue valueWithNumber:values(m, i)];
+                [points addObject:[[AXDataPoint alloc] initWithX:xValue y:yValue additionalValues:nil label:xLabels(i)]];
+                [used addIndex:i];
+            }
+        }
+        if (points.count) {
+            NSString *name = m < _chartAccessibilitySeriesNames.count ? _chartAccessibilitySeriesNames[m] :
+                [NSString stringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)m + 1];
+            [series addObject:[[AXDataSeriesDescriptor alloc] initWithName:name isContinuous:continuous dataPoints:points]];
+        }
+    }
+    if (!series.count || !isfinite(minimum)) return nil;
+    NSString *xTitle = _chartAccessibilityXTitle ?: NSLocalizedString(@"X axis", nil);
+    id<AXDataAxisDescriptor> xAxis;
+    if (numeric) {
+        double a = [self accessibilityXValue:first numeric:YES dates:dates index:0].number;
+        double b = [self accessibilityXValue:xValues.lastObject numeric:YES dates:dates index:xValues.count - 1].number;
+        xAxis = [[AXNumericDataAxisDescriptor alloc] initWithTitle:xTitle lowerBound:MIN(a,b) upperBound:MAX(a,b)
+                                                 gridlinePositions:nil valueDescriptionProvider:^NSString *(double value) {
+            if (dates) return [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSinceReferenceDate:value]
+                                                              dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
+            return [NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterDecimalStyle];
+        }];
+    } else {
+        NSMutableOrderedSet *labels = [NSMutableOrderedSet orderedSet];
+        [used enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+            [labels addObject:[xValues[index] description]];
+        }];
+        xAxis = [[AXCategoricalDataAxisDescriptor alloc] initWithTitle:xTitle categoryOrder:labels.array];
+    }
+    AXNumericDataAxisDescriptor *yAxis = [[AXNumericDataAxisDescriptor alloc]
+        initWithTitle:_chartAccessibilityYTitle ?: NSLocalizedString(@"Values", nil)
+        lowerBound:minimum upperBound:maximum gridlinePositions:nil valueDescriptionProvider:^NSString *(double value) {
+            return [NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterDecimalStyle];
+        }];
+    AXChartDescriptor *descriptor = [[AXChartDescriptor alloc] initWithTitle:self.chartTitle ?: self.accessibilityLabel
+        summary:_chartAccessibilitySummary xAxisDescriptor:xAxis yAxisDescriptor:yAxis series:series];
+    descriptor.contentDirection = direction;
+    return descriptor;
+}
+
+/// 按坐标轴类型转换单个无障碍采样坐标。
+- (AXDataPointValue *)accessibilityXValue:(id)value numeric:(BOOL)numeric dates:(BOOL)dates index:(NSUInteger)index
+    API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
+    if (!numeric) return [AXDataPointValue valueWithCategory:[value description]];
+    double coordinate = dates ? [value timeIntervalSinceReferenceDate] : [value doubleValue];
+    return [AXDataPointValue valueWithNumber:isfinite(coordinate) ? coordinate : index];
+}
 @end

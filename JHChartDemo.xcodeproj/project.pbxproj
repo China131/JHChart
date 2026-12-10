@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C7C3372B9BA8719A127BC621 /* JHSwiftUIExample.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E69AE7EF77CDD13AD4DD30 /* JHSwiftUIExample.swift */; };
+		8ED1355B476C7E6799CB17D3 /* JHNetworkChart.m in Sources */ = {isa = PBXBuildFile; fileRef = EED306B73B5D47552BE47E9D /* JHNetworkChart.m */; };
+		FD5A22D84350D41FCC6A07D2 /* JHVolumeProfileChart.m in Sources */ = {isa = PBXBuildFile; fileRef = E3377DDF6F908FA97626DC21 /* JHVolumeProfileChart.m */; };
+		35DFDAEBA7CC114758AD2E3D /* JHViolinChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 0E5082D2398FD4F521C6FC42 /* JHViolinChart.m */; };
+		C4F62AE2A30ED537A87DD627 /* JHBulletChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 4A9F11E4DFBCE300BDFE0D63 /* JHBulletChart.m */; };
 		7D5EE5791EE67E4B00246792 /* 表格图demo-1.png in Resources */ = {isa = PBXBuildFile; fileRef = 7D5EE5781EE67E4B00246792 /* 表格图demo-1.png */; };
 		7D5EE57B1EE67E5500246792 /* 折线图demo-1.png in Resources */ = {isa = PBXBuildFile; fileRef = 7D5EE57A1EE67E5500246792 /* 折线图demo-1.png */; };
 		7DEA76351F09DD720060D893 /* JHColumnItem.m in Sources */ = {isa = PBXBuildFile; fileRef = 7DEA76341F09DD720060D893 /* JHColumnItem.m */; };
@@ -82,6 +87,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		E1A7A895F50BDBEE84A4F887 /* JHChartDemo-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHChartDemo-Bridging-Header.h"; sourceTree = "<group>"; };
+		08E69AE7EF77CDD13AD4DD30 /* JHSwiftUIExample.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JHSwiftUIExample.swift"; sourceTree = "<group>"; };
+		785B531A0CE2E6CB949D847F /* JHChartAccessibilityInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHChartAccessibilityInternal.h"; sourceTree = "<group>"; };
+		EED306B73B5D47552BE47E9D /* JHNetworkChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHNetworkChart.m"; sourceTree = "<group>"; };
+		131AC362435F03616FDF6EBB /* JHNetworkChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHNetworkChart.h"; sourceTree = "<group>"; };
+		E3377DDF6F908FA97626DC21 /* JHVolumeProfileChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHVolumeProfileChart.m"; sourceTree = "<group>"; };
+		FF1F91BFF247E31C6692EB71 /* JHVolumeProfileChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHVolumeProfileChart.h"; sourceTree = "<group>"; };
+		0E5082D2398FD4F521C6FC42 /* JHViolinChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHViolinChart.m"; sourceTree = "<group>"; };
+		DFB76BB21846049304D6D995 /* JHViolinChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHViolinChart.h"; sourceTree = "<group>"; };
+		4A9F11E4DFBCE300BDFE0D63 /* JHBulletChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHBulletChart.m"; sourceTree = "<group>"; };
+		DE24EFC57F9E67B01D5C8FB1 /* JHBulletChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHBulletChart.h"; sourceTree = "<group>"; };
 		7D5EE5781EE67E4B00246792 /* 表格图demo-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "表格图demo-1.png"; sourceTree = "<group>"; };
 		7D5EE57A1EE67E5500246792 /* 折线图demo-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo-1.png"; sourceTree = "<group>"; };
 		7DEA76331F09DD720060D893 /* JHColumnItem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JHColumnItem.h; sourceTree = "<group>"; };
@@ -232,6 +248,8 @@
 				AA5E2BB81CBA298F00FC19EE /* ViewController.m */,
 				AA00315E1CBCCFD500F4FDEB /* JHShowController.h */,
 				AA00315F1CBCCFD500F4FDEB /* JHShowController.m */,
+				E1A7A895F50BDBEE84A4F887 /* JHChartDemo-Bridging-Header.h */,
+				08E69AE7EF77CDD13AD4DD30 /* JHSwiftUIExample.swift */,
 				AA5E2BBA1CBA298F00FC19EE /* Main.storyboard */,
 				AA5E2BBD1CBA298F00FC19EE /* Assets.xcassets */,
 				AA5E2BBF1CBA298F00FC19EE /* LaunchScreen.storyboard */,
@@ -275,6 +293,15 @@
 				AA5E2BE91CBA2CE700FC19EE /* JHChart.m */,
 				AA5E2BE51CBA2B3100FC19EE /* JHLineChart.h */,
 				AA5E2BE61CBA2B3100FC19EE /* JHLineChart.m */,
+				785B531A0CE2E6CB949D847F /* JHChartAccessibilityInternal.h */,
+				EED306B73B5D47552BE47E9D /* JHNetworkChart.m */,
+				131AC362435F03616FDF6EBB /* JHNetworkChart.h */,
+				E3377DDF6F908FA97626DC21 /* JHVolumeProfileChart.m */,
+				FF1F91BFF247E31C6692EB71 /* JHVolumeProfileChart.h */,
+				0E5082D2398FD4F521C6FC42 /* JHViolinChart.m */,
+				DFB76BB21846049304D6D995 /* JHViolinChart.h */,
+				4A9F11E4DFBCE300BDFE0D63 /* JHBulletChart.m */,
+				DE24EFC57F9E67B01D5C8FB1 /* JHBulletChart.h */,
 				AAA60A891CD8A81A0094D6E5 /* JHPieChart.h */,
 				AAA60A8A1CD8A81A0094D6E5 /* JHPieChart.m */,
 				AAA60A8B1CD8A81A0094D6E5 /* JHPieForeBGView.h */,
@@ -526,6 +553,11 @@
 				7DEA76351F09DD720060D893 /* JHColumnItem.m in Sources */,
 				AAE935E81CBE0CCA002517EB /* JHWaveChart.m in Sources */,
 				AA5E2BE71CBA2B3100FC19EE /* JHLineChart.m in Sources */,
+				C7C3372B9BA8719A127BC621 /* JHSwiftUIExample.swift in Sources */,
+				8ED1355B476C7E6799CB17D3 /* JHNetworkChart.m in Sources */,
+				FD5A22D84350D41FCC6A07D2 /* JHVolumeProfileChart.m in Sources */,
+				35DFDAEBA7CC114758AD2E3D /* JHViolinChart.m in Sources */,
+				C4F62AE2A30ED537A87DD627 /* JHBulletChart.m in Sources */,
 				E922F8051D82A8B0000C7C77 /* JHRadarChart.m in Sources */,
 				7DEA76381F0A34200060D893 /* JHIndexPath.m in Sources */,
 				AA5E2BEA1CBA2CE700FC19EE /* JHChart.m in Sources */,
@@ -676,6 +708,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
+				SWIFT_OBJC_BRIDGING_HEADER = "JHChartDemo/JHChartDemo-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				OTHER_LDFLAGS = ("$(inherited)", "-weak_framework", Accessibility);
 				INFOPLIST_FILE = JHChartDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = JH.JHChartDemo;
@@ -690,6 +725,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
+				SWIFT_OBJC_BRIDGING_HEADER = "JHChartDemo/JHChartDemo-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				OTHER_LDFLAGS = ("$(inherited)", "-weak_framework", Accessibility);
 				INFOPLIST_FILE = JHChartDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = JH.JHChartDemo;

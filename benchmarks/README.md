@@ -348,3 +348,19 @@ benchmarks/run-maccatalyst.sh 120 frame-callbacks scatter-translucent-continuous
 benchmarks/run-maccatalyst.sh 120 frame-callbacks scatter-translucent-clustered 16000
 benchmarks/run-maccatalyst.sh 16 viewport scatter-translucent-clustered 16000 1180 820 2
 ```
+
+## 交互和新增图表
+
+运行 `./benchmarks/run-maccatalyst.sh 30 new-features` 可复现以下离屏用例。测量环境为 Intel Core i7-9750H、macOS 15.8.3，开启 Catalyst Release 优化。每项预热 4 次后采集 30 次，包含该场景的布局或绘制，数据构造在计时前完成。
+
+| 场景 | 规模 | P50（ms） | P95（ms） |
+|---|---:|---:|---:|
+| 普通折线平移，窗口覆盖 1% | 每系列 100,000 点，共 2 系列 | 1.80 | 2.88 |
+| 普通折线缩放，窗口覆盖约 63%–90% | 每系列 100,000 点，共 2 系列 | 11.00 | 13.33 |
+| 组合柱图重新缩放与重排 | 10,000 组 | 9.70 | 12.60 |
+| 价格成交量重新分箱并绘制 | 100,000 条记录 | 3.70 | 6.53 |
+| 小提琴图重新估计密度并绘制 | 4 组，共 100,000 样本 | 8.69 | 10.65 |
+| 关系图布局并生成总览 | 3,000 节点、9,000 条边 | 91.29 | 97.76 |
+| 关系图复用总览平移 | 3,000 节点、9,000 条边 | 1.05 | 1.50 |
+
+密集折线复用分块首尾与极值，组合柱图按视口重新挂载已有分块布局。密集关系图在平移和捏合期间复用总览，放大后静止时绘制可见的矢量细节。
