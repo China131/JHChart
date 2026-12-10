@@ -260,9 +260,3 @@ Version 2.2.0 adds K-line date navigation, adjustable price scales and trade ann
 Report reproducible issues on GitHub. Include the JHChart and iOS versions, the chart type and a small sample that shows the behavior. [GitHub Issues](https://github.com/China131/JHChart/issues)
 
 JHChart is available under the MIT license. [License text](LICENSE)
-
-### Contact
-
-- Email JHSilktree@icloud.com
-- [Jianshu](https://www.jianshu.com/users/f9333c379b76/latest_articles)
-- [Silktree blog](https://www.cnblogs.com/ToBeTheOne/)
