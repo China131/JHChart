@@ -4919,6 +4919,35 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertLessThan(elements.lines + elements.curves, 3000u);
 }
 
+/// 窄而陡的波段与原曲线相差不到半个像素，并在空间充足时恢复曲线。
+- (void)testWaveApproximatesNarrowCurvesWithinHalfAPixel {
+    JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 160, 100) andType:JHWaveChartUpAndDownType];
+    wave.contentInsets = UIEdgeInsetsZero;
+    wave.contentScaleFactor = 1;
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i <= 40; i++) [values addObject:i % 2 ? @10 : @(-10)];
+    values[20] = NSNull.null;
+    wave.valueDataArr = values;
+    CAShapeLayer *stroke = (id)wave.layer.sublayers.firstObject;
+    LinePathElements elements = {0};
+    CGPathApply(stroke.path, &elements, CountLinePathElement);
+    XCTAssertEqual(elements.curves, 0u);
+    CGPathRef tolerance = CGPathCreateCopyByStrokingPath(stroke.path, NULL, 1, kCGLineCapRound, kCGLineJoinRound, 1);
+    for (NSUInteger i = 1; i < 64; i++) {
+        double t = i / 64.0;
+        CGFloat x = 4 * t * (1.5 - 1.5 * t + t * t);
+        CGFloat y = 100 * (1 - t * t * (3 - 2 * t));
+        XCTAssertTrue(CGPathContainsPoint(tolerance, NULL, CGPointMake(x, y), NO));
+    }
+    XCTAssertFalse(CGPathContainsPoint(tolerance, NULL, CGPointMake(80, 50), NO));
+    CGPathRelease(tolerance);
+    wave.contentScaleFactor = 2;
+    [wave showAnimation];
+    elements = (LinePathElements){0};
+    CGPathApply(stroke.path, &elements, CountLinePathElement);
+    XCTAssertGreaterThan(elements.curves, 0u);
+}
+
 /// 密集波形的静态画布保留正负峰和缺测，并可切回原描边动画。
 - (void)testDenseWaveCanvasPaintsPeaksAndKeepsAnimation {
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 340, 230) andType:JHWaveChartUpAndDownType];
@@ -6539,17 +6568,206 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     chart.links = links;
     [chart showAnimation];
     DrawChart(chart);
-    NSData *plain = UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]);
+    UIImage *initial = [chart valueForKey:@"overviewImage"];
+    NSData *plain = UIImagePNGRepresentation(initial);
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertEqual(initial, [chart valueForKey:@"overviewImage"]);
     CGRect plot = UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets);
     JHChartTestTap *tap = [JHChartTestTap new];
     tap.point = CGPointMake(CGRectGetMinX(plot) + plot.size.width * 0.2, CGRectGetMidY(plot));
     [chart tapNetwork:tap];
     DrawChart(chart);
     XCTAssertNotEqualObjects(UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]), plain);
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertEqualObjects(UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]), plain);
     tap.point = CGPointMake(CGRectGetMidX(plot), CGRectGetMidY(plot));
     [chart tapNetwork:tap];
     DrawChart(chart);
     XCTAssertEqualObjects(UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]), plain);
+}
+
+/// 等价边可复用概览，连接、位置、面积和颜色变化必须刷新相应像素。
+- (void)testDenseNetworkOverviewTracksItsDrawingInputs {
+    JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    chart.nodeTitles = @[@"A", @"B"];
+    chart.nodePositions = @[[NSValue valueWithCGPoint:CGPointMake(0.2, 0.5)],
+                            [NSValue valueWithCGPoint:CGPointMake(0.8, 0.5)]];
+    NSMutableArray *links = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 2001; i++) {
+        [links addObject:[[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:1]];
+    }
+    chart.links = links;
+    [chart showAnimation];
+    DrawChart(chart);
+    UIImage *original = [chart valueForKey:@"overviewImage"];
+    NSData *positions = [chart valueForKey:@"positions"];
+    XCTAssertNotNil(original);
+    links[0] = [[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:1];
+    chart.links = links;
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertEqual(original, [chart valueForKey:@"overviewImage"]);
+    XCTAssertEqual(positions, [chart valueForKey:@"positions"]);
+    links[0] = [[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:0];
+    chart.links = links;
+    [chart showAnimation];
+    DrawChart(chart);
+    NSData *withLoop = UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]);
+    XCTAssertNotEqualObjects(withLoop, UIImagePNGRepresentation(original));
+    chart.nodePositions = @[[NSValue valueWithCGPoint:CGPointMake(0.2, 0.1)], chart.nodePositions[1]];
+    [chart showAnimation];
+    DrawChart(chart);
+    NSData *moved = UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]);
+    XCTAssertNotEqualObjects(moved, withLoop);
+    chart.nodeColor = UIColor.redColor;
+    DrawChart(chart);
+    UIImage *recolored = [chart valueForKey:@"overviewImage"];
+    XCTAssertNotEqualObjects(UIImagePNGRepresentation(recolored), moved);
+    chart.bounds = CGRectMake(0, 0, 400, 240);
+    DrawChart(chart);
+    UIImage *resized = [chart valueForKey:@"overviewImage"];
+    XCTAssertFalse(CGSizeEqualToSize(resized.size, recolored.size));
+    chart.nodePositions = nil;
+    chart.networkLayout = JHNetworkLayoutCircular;
+    [chart showAnimation];
+    NSData *circular = [chart valueForKey:@"positions"];
+    XCTAssertNotEqualObjects(circular, positions);
+    chart.networkLayout = JHNetworkLayoutLayered;
+    [chart showAnimation];
+    XCTAssertNotEqualObjects([chart valueForKey:@"positions"], circular);
+}
+
+/// 同一批重叠半透明节点只混合一次；不透明节点完全覆盖底图。
+- (void)testDenseNetworkPreservesOverlappingNodeOpacity {
+    JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.nodeTitles = @[@"A", @"B"];
+    NSValue *center = [NSValue valueWithCGPoint:CGPointMake(0.5, 0.5)];
+    chart.nodePositions = @[center, center];
+    JHNetworkLink *edge = [[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:1];
+    NSMutableArray *links = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 2001; i++) [links addObject:edge];
+    chart.links = links;
+    chart.linkColor = UIColor.clearColor;
+    [chart showAnimation];
+    for (NSNumber *alpha in @[@0.5, @1]) {
+        chart.nodeColor = [UIColor.blueColor colorWithAlphaComponent:alpha.doubleValue];
+        DrawChart(chart);
+        UIImageView *view = [[UIImageView alloc] initWithImage:[chart valueForKey:@"overviewImage"]];
+        ChartPixel pixel = PixelInChartLayer(view.layer, CGPointMake(50, 50));
+        XCTAssertEqualWithAccuracy(pixel.alpha, 255 * alpha.doubleValue, 2);
+        XCTAssertEqual(pixel.blue, pixel.alpha);
+    }
+}
+
+/// 交叉盘口在每个价格分别统计价格不低于它的买单和不高于它的卖单。
+- (void)testCrossedDepthBookUsesExecutableQuantitiesBetweenPrices {
+    JHOrderBookDepthChart *chart = [[JHOrderBookDepthChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+    chart.bids = @[[[JHOrderBookLevel alloc] initWithPrice:98 quantity:2],
+                   [[JHOrderBookLevel alloc] initWithPrice:100 quantity:7]];
+    chart.asks = @[[[JHOrderBookLevel alloc] initWithPrice:99 quantity:5],
+                   [[JHOrderBookLevel alloc] initWithPrice:101 quantity:8]];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.valueArr[0], (@[@9, @7, @7, NSNull.null]));
+    XCTAssertEqualObjects(chart.valueArr[1], (@[NSNull.null, @5, @5, @13]));
+    NSArray<NSData *> *series = [chart valueForKey:@"pointSeries"];
+    const CGPoint *bid = series[0].bytes;
+    CAShapeLayer *fill = (id)chart.layer.sublayers.firstObject;
+    CGFloat x = (bid[0].x + bid[1].x) / 2;
+    XCTAssertFalse(CGPathContainsPoint(fill.path, NULL, CGPointMake(x, (bid[0].y + bid[2].y) / 2), NO));
+    XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake(x, (bid[2].y + chart.chartOrigin.y) / 2), NO));
+}
+
+/// 同长度的刻度也可能换成另一组日期；再次点选应返回当前名称。
+- (void)testWaveSelectionFollowsReplacementLabels {
+    JHWaveChart *chart = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.xLineDataArr = @[@"Mon", @"Tue"];
+    chart.valueDataArr = @[@1, @2];
+    CGPoint point = CGPointMake(3, 20);
+    XCTAssertTrue([chart selectDataAtPoint:point]);
+    XCTAssertEqualObjects(chart.selectedData.title, @"Mon");
+    chart.xLineDataArr = @[@"Wed", @"Thu"];
+    XCTAssertNil(chart.selectedData);
+    XCTAssertTrue([chart selectDataAtPoint:point]);
+    XCTAssertEqualObjects(chart.selectedData.title, @"Wed");
+}
+
+/// 分别覆盖独立图层与密集画布，已提交点的命中位置和原始索引必须一致。
+- (void)testScatterHitUsesSubmittedVisibleGlyphs {
+    for (NSNumber *count in @[@4, @130]) {
+        JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+        chart.contentInsets = UIEdgeInsetsZero;
+        chart.xLineDataArray = @[@0, @10];
+        NSMutableArray *points = [NSMutableArray array];
+        for (NSUInteger i = 0; i < count.unsignedIntegerValue; i++) {
+            CGPoint p = i % 2 ? CGPointMake(5, 5) : CGPointZero;
+            [points addObject:[NSValue valueWithCGPoint:p]];
+        }
+        chart.valueDataArray = points;
+        [chart showAnimation];
+        chart.chartOrigin = CGPointMake(60, 60);
+        CGPoint center = CGPointMake(155, 10);
+        JHChartDataSelection *hit = [chart dataSelectionAtPoint:center];
+        XCTAssertNotNil(hit);
+        XCTAssertEqual(hit.index, points.count - 1);
+        chart.maxRadius = 0;
+        [chart showAnimation];
+        XCTAssertNil([chart dataSelectionAtPoint:center]);
+    }
+}
+
+/// 跨象限折线允许读数手势，只有自身的视口缩放和平移受限。
+- (void)testNegativeXAxisAllowsInspectionGestures {
+    JHLineChart *chart = [self lineChart];
+    chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndSecondQuardrant;
+    chart.enablesViewportInteraction = YES;
+    for (UIGestureRecognizer *gesture in chart.gestureRecognizers) {
+        BOOL viewport = [gesture isKindOfClass:UIPanGestureRecognizer.class] ||
+                        [gesture isKindOfClass:UIPinchGestureRecognizer.class];
+        XCTAssertEqual([chart gestureRecognizerShouldBegin:gesture], !viewport);
+    }
+    UIScrollView *scroll = [UIScrollView new];
+    [scroll addSubview:chart];
+    XCTAssertTrue([chart gestureRecognizerShouldBegin:scroll.panGestureRecognizer]);
+}
+
+/// 缩放或平移后允许命中部分可见的圆点，完全裁掉的邻近点不能被选中。
+- (void)testNetworkHitRespectsVisibleNodeDisc {
+    JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    chart.nodeTitles = @[@"A"];
+    chart.nodePositions = @[[NSValue valueWithCGPoint:CGPointMake(0, 0.5)]];
+    [chart showAnimation];
+    CGRect plot = UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets);
+    CGPoint tap = CGPointMake(CGRectGetMinX(plot) + 1, CGRectGetMidY(plot));
+    [chart setViewportScale:1 translation:CGPointMake(-8, 0)];
+    XCTAssertEqual([chart nodeIndexAtPoint:tap], NSNotFound);
+    [chart setViewportScale:1 translation:CGPointMake(-3, 0)];
+    XCTAssertEqual([chart nodeIndexAtPoint:tap], 0u);
+}
+
+/// 日历热力图的读数使用与网格相同的历法、语言和时区。
+- (void)testCalendarHeatmapReadoutUsesSubmittedCalendar {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 140, 140)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.showsColorScale = NO;
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:1720000000];
+    for (NSCalendarIdentifier identifier in @[NSCalendarIdentifierBuddhist, NSCalendarIdentifierGregorian]) {
+        NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:identifier];
+        calendar.locale = [NSLocale localeWithLocaleIdentifier:@"th_TH"];
+        calendar.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Bangkok"];
+        calendar.firstWeekday = [calendar component:NSCalendarUnitWeekday fromDate:date];
+        [chart setCalendarValues:@{date:@4} fromDate:date throughDate:date calendar:calendar];
+        [chart showAnimation];
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.locale = calendar.locale;
+        formatter.calendar = calendar;
+        formatter.timeZone = calendar.timeZone;
+        formatter.dateStyle = NSDateFormatterMediumStyle;
+        XCTAssertEqualObjects([chart dataSelectionAtPoint:CGPointMake(10, 10)].title, [formatter stringFromDate:date]);
+    }
 }
 
 /// 一档的十笔成交与另一档的一笔等量成交平局时，应选较低的价位。

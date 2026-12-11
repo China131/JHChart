@@ -79,6 +79,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 
 /// 修改 X 刻度后重新对齐波形与标签。
 - (void)setXLineDataArr:(NSArray *)xLineDataArr {
+    if (![_xLineDataArr isEqualToArray:xLineDataArr]) [self clearDataSelection];
     NSUInteger oldCount = MAX(_valueDataArr.count, _xLineDataArr.count);
     _xLineDataArr = [xLineDataArr copy];
     if (oldCount != MAX(_valueDataArr.count, _xLineDataArr.count) ||
@@ -184,7 +185,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
         }
     }
     const uint8_t *keep = selection.bytes;
-    CGMutablePathRef path = CGPathCreateMutable();
+    UIBezierPath *path = [UIBezierPath bezierPath];
     CGPoint previous = CGPointZero;
     BOOL hasPrevious = NO;
     for (NSUInteger i = 0; i < count; i++) {
@@ -194,20 +195,16 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
             continue;
         }
         if (keep && !keep[i]) continue;
-        if (hasPrevious && curveIsVisible) {
-            CGFloat middleX = (previous.x + point.x) / 2;
-            CGPathAddCurveToPoint(path, NULL, middleX, previous.y, middleX, point.y, point.x, point.y);
-        } else if (hasPrevious) {
-            CGPathAddLineToPoint(path, NULL, point.x, point.y);
+        if (hasPrevious) {
+            JHPathAppendSegment(path, previous, point, curveIsVisible, scale);
         } else {
-            CGPathMoveToPoint(path, NULL, point.x - 0.5, point.y);
-            CGPathAddLineToPoint(path, NULL, point.x, point.y);
+            [path moveToPoint:CGPointMake(point.x - 0.5, point.y)];
+            [path addLineToPoint:point];
         }
         previous = point;
         hasPrevious = YES;
     }
-    if (CGPathIsEmpty(path)) {
-        CGPathRelease(path);
+    if (path.empty) {
         [self removeWaveLayers];
         return;
     }
@@ -219,8 +216,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
         _waveLayer.lineWidth = 1.5;
         _waveLayer.lineCap = kCALineCapRound;
     }
-    _waveLayer.path = path;
-    CGPathRelease(path);
+    _waveLayer.path = path.CGPath;
     _waveLayer.strokeColor = self.xAndYLineColor.CGColor;
     [_waveLayer removeAnimationForKey:@"strokeEnd"];
     [self presentWaveAnimated:animated && [self effectiveAnimationDuration] > 0];

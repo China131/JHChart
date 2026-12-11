@@ -30,6 +30,7 @@ static const CGFloat JHScatterParallelWorkPixels = 4000000;
 typedef struct {
     CGRect bounds;
     NSUInteger colorIndex;
+    NSUInteger sourceIndex;
 } JHScatterDot;
 
 /// 从后往前找出完全被不透明散点覆盖的点，并保留抗锯齿边缘。
@@ -652,6 +653,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 @property (nonatomic, copy) NSArray *displayTicks;
 @property (nonatomic, strong) CALayer *pointsLayer;
 @property (nonatomic) CGRect renderedBounds;
+@property (nonatomic) CGPoint renderedOrigin;
 @property (nonatomic) BOOL hasRendered;
 @property (nonatomic, copy) NSArray *renderedInputs;
 @property (nonatomic, copy) NSArray<NSValue *> *renderedPoints;
@@ -684,6 +686,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 - (void)updateScaleWithTicks:(NSArray *)ticks {
     _displayTicks = ticks;
     self.chartOrigin = CGPointMake(CGRectGetMinX(self.bounds) + self.contentInsets.left, CGRectGetMaxY(self.bounds) - self.contentInsets.bottom);
+    _renderedOrigin = self.chartOrigin;
     _plotWidth = MAX(0, CGRectGetWidth(self.bounds) - self.contentInsets.left - self.contentInsets.right - 10);
     _plotHeight = MAX(0, CGRectGetHeight(self.bounds) - self.contentInsets.top - self.contentInsets.bottom - 10);
     _minX = [_displayTicks.firstObject doubleValue];
@@ -755,13 +758,13 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// 单个 X 刻度落在原点；有范围时保留区间比例。
 - (CGFloat)xForValue:(double)value {
     CGFloat span = _plotWidth - _bubbleInset * 2;
-    if (_maxX <= _minX) return self.chartOrigin.x + (_renderedBubbleSizes ? _plotWidth / 2 : 0);
-    return self.chartOrigin.x + _bubbleInset + JHScatterFraction(value, _minX, _maxX) * span;
+    if (_maxX <= _minX) return _renderedOrigin.x + (_renderedBubbleSizes ? _plotWidth / 2 : 0);
+    return _renderedOrigin.x + _bubbleInset + JHScatterFraction(value, _minX, _maxX) * span;
 }
 
 /// 气泡及其刻度沿可用高度共享同一归一化坐标。
 - (CGFloat)yForFraction:(CGFloat)fraction {
-    return self.chartOrigin.y - _bubbleInset - (_plotHeight - _bubbleInset * 2) * fraction;
+    return _renderedOrigin.y - _bubbleInset - (_plotHeight - _bubbleInset * 2) * fraction;
 }
 
 /// 由 Y 值所属的区间选择颜色，缺少配置时使用默认蓝色。
@@ -796,7 +799,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 - (void)drawRect:(CGRect)rect {
     if (!_hasRendered) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
-    CGPoint origin = self.chartOrigin;
+    CGPoint origin = _renderedOrigin;
     [self drawLineWithContext:context andStarPoint:origin andEndPoint:CGPointMake(origin.x, CGRectGetMinY(self.bounds) + self.contentInsets.top)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
     [self drawLineWithContext:context andStarPoint:origin
@@ -811,7 +814,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         CGFloat value = _minY * (1 - fraction) + _maxY * fraction;
         // 抹掉内部零刻度的插值误差，保留数据范围两端的小数。
         if (i > 0 && i < 6 && fabs(value) <= MAX(fabs(_minY), fabs(_maxY)) * DBL_EPSILON) value = 0;
-        NSString *format = _bubbleSizeArray || _maxY < 1 ? @"%.3g" : @"%.1f";
+        NSString *format = _renderedBubbleSizes || _maxY < 1 ? @"%.3g" : @"%.1f";
         NSString *text = [NSString stringWithFormat:format, value];
         CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];
         [self drawText:text andContext:context atPoint:CGPointMake(point.x - size.width - 3, point.y - size.height / 2)
@@ -900,7 +903,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         radius = fraction * MAX(0, _renderedRadius);
     }
     CGPoint center = CGPointMake([self xForValue:point.x], [self yForFraction:fraction]);
-    if (!isfinite(center.x) || !isfinite(center.y) || !isfinite(radius)) return CGRectNull;
+    if (!isfinite(center.x) || !isfinite(center.y) || !isfinite(radius) || radius <= 0) return CGRectNull;
     return CGRectMake(center.x - radius, center.y - radius, 2 * radius, 2 * radius);
 }
 
@@ -917,7 +920,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         CGPoint point = [_valueDataArray[i] CGPointValue];
         CGRect bounds = [self dotBoundsForPoint:point index:i];
         if (CGRectIsNull(bounds)) continue;
-        JHScatterDot dot = {bounds, MIN(defaultIndex, [self levelIndexForValue:point.y])};
+        JHScatterDot dot = {bounds, MIN(defaultIndex, [self levelIndexForValue:point.y]), i};
         [dots appendBytes:&dot length:sizeof(dot)];
     }
     if (!dots.length) {
@@ -957,12 +960,19 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     if (!_pointsLayer || !CGRectContainsPoint(self.bounds, point)) return nil;
     NSUInteger selected = NSNotFound;
     CGFloat bestDistance = INFINITY;
-    for (NSUInteger i = 0; i < _renderedPoints.count; i++) {
-        CGRect bounds = [self dotBoundsForPoint:_renderedPoints[i].CGPointValue index:i];
+    JHScatterPointsLayer *denseLayer = [_pointsLayer isKindOfClass:JHScatterPointsLayer.class] ? (id)_pointsLayer : nil;
+    NSData *geometry = denseLayer.dots;
+    const JHScatterDot *dots = geometry.bytes;
+    NSUInteger count = dots ? geometry.length / sizeof(*dots) : _renderedPoints.count;
+    for (NSUInteger i = 0; i < count; i++) {
+        CGRect bounds = dots ? dots[i].bounds : [self dotBoundsForPoint:_renderedPoints[i].CGPointValue index:i];
         if (CGRectIsNull(bounds)) continue;
-        CGFloat distance = hypot(point.x - CGRectGetMidX(bounds), point.y - CGRectGetMidY(bounds));
-        if (distance <= MAX(7, bounds.size.width / 2) && distance <= bestDistance) {
-            selected = i;
+        CGFloat dx = point.x - CGRectGetMidX(bounds), dy = point.y - CGRectGetMidY(bounds);
+        CGFloat limit = MIN(bestDistance, MAX(7, bounds.size.width / 2));
+        if (fabs(dx) > limit || fabs(dy) > limit) continue;
+        CGFloat distance = hypot(dx, dy);
+        if (distance <= limit) {
+            selected = dots ? dots[i].sourceIndex : i;
             bestDistance = distance;
         }
     }

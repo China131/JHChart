@@ -22,29 +22,6 @@ static const NSUInteger JHLineMarkerPhases = 64;
 static const CGFloat JHMinimumAnnotationSpacing = 6;
 static const CGFloat JHMinimumTickSpacing = 2;
 
-/// 陡而窄的曲线段用折线近似，横向误差小于半个物理像素，保留原始端点。
-static void JHLineAppendSegment(UIBezierPath *path, CGPoint start, CGPoint end, BOOL curved, CGFloat scale) {
-    CGFloat dx = end.x - start.x;
-    CGFloat width = fabs(dx) * scale;
-    if (!curved || !(width >= 2)) {
-        [path addLineToPoint:end];
-        return;
-    }
-    CGFloat dy = end.y - start.y;
-    if (width <= 5.8 && fabs(dy) > 4 * fabs(dx)) {
-        if (width >= 3.4) {
-            // 三次曲线在 t = 1/4、1/2、3/4 时的归一化坐标。
-            [path addLineToPoint:CGPointMake(start.x + dx * 0.296875, start.y + dy * 0.15625)];
-            [path addLineToPoint:CGPointMake(start.x + dx * 0.5, start.y + dy * 0.5)];
-            [path addLineToPoint:CGPointMake(start.x + dx * 0.703125, start.y + dy * 0.84375)];
-        }
-        [path addLineToPoint:end];
-        return;
-    }
-    CGFloat midpoint = (start.x + end.x) / 2;
-    [path addCurveToPoint:end controlPoint1:CGPointMake(midpoint, start.y) controlPoint2:CGPointMake(midpoint, end.y)];
-}
-
 /// 允许数据源用 NSNull 表示缺测，沿用数字和数字字符串的转换。
 static double JHLineSampleValue(id sample) {
     return sample == NSNull.null ? NAN : [sample doubleValue];
@@ -1059,14 +1036,20 @@ typedef struct {
     return selection;
 }
 
+/// 普通折线共用配置的阶梯方向，深度图按买卖方向分别指定。
+- (JHLineChartStepMode)stepModeForSeries:(NSUInteger)series {
+    return _stepMode;
+}
+
 /// 连续有效值形成一段描边和填充，缺测处不会连线或补零。
 - (void)drawPathWithPoints:(NSData *)points index:(NSUInteger)index duration:(NSTimeInterval)duration
            stackSelection:(NSData *)stackSelection {
     UIBezierPath *path = [UIBezierPath bezierPath];
     UIBezierPath *area = _contentFill ? [UIBezierPath bezierPath] : nil;
     NSData *bases = _stackedBases[index];
+    JHLineChartStepMode stepMode = [self stepModeForSeries:index];
     if (bases) {
-        [self buildStackedPath:path area:area points:points bases:bases selection:stackSelection.bytes];
+        [self buildStackedPath:path area:area points:points bases:bases selection:stackSelection.bytes stepMode:stepMode];
     } else {
         NSUInteger count = JHLinePointCount(points);
         const CGPoint *coordinates = points.bytes;
@@ -1076,13 +1059,14 @@ typedef struct {
             selection = [NSMutableData dataWithLength:count];
             JHLineKeepPathPoints(points, nil, scale, selection);
         }
-        [self buildLinePath:path area:area points:points selection:selection.bytes];
+        [self buildLinePath:path area:area points:points selection:selection.bytes stepMode:stepMode];
     }
     [self addStroke:path area:area series:index duration:duration];
 }
 
 /// 普通折线与面积从原有基线绘制，缺测值分隔各段。
-- (void)buildLinePath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points selection:(const uint8_t *)keep {
+- (void)buildLinePath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points
+            selection:(const uint8_t *)keep stepMode:(JHLineChartStepMode)stepMode {
     CGFloat baseline = self.chartOrigin.y;
     CGFloat scale = MAX(1, self.contentScaleFactor);
     const CGPoint *coordinates = points.bytes;
@@ -1098,7 +1082,7 @@ typedef struct {
             CGPoint point = coordinates[i];
             if (!isfinite(point.y)) break;
             if (keep && !keep[i]) continue;
-            [self appendSegment:run from:previous to:point scale:scale];
+            [self appendSegment:run from:previous to:point scale:scale stepMode:stepMode];
             previous = point;
         }
         if (area) {
@@ -1113,7 +1097,7 @@ typedef struct {
 
 /// 将同侧连续点闭合到各自的累计基底，避免正负色带跨过别的系列。
 - (void)buildStackedPath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points
-                   bases:(NSData *)bases selection:(const uint8_t *)keep {
+                   bases:(NSData *)bases selection:(const uint8_t *)keep stepMode:(JHLineChartStepMode)stepMode {
     const CGPoint *coordinates = points.bytes;
     const JHLineStackedBase *baseline = bases.bytes;
     NSUInteger count = JHLinePointCount(points);
@@ -1131,8 +1115,8 @@ typedef struct {
         BOOL hasRightCrossing = i < count && isfinite(coordinates[i].y);
         UIBezierPath *run = [UIBezierPath bezierPath];
         CGPoint previous = coordinates[start];
-        if (hasLeftCrossing && _stepMode != JHLineChartStepModeNone) {
-            CGFloat x = JHLineStepX(coordinates[start - 1].x, previous.x, _stepMode);
+        if (hasLeftCrossing && stepMode != JHLineChartStepModeNone) {
+            CGFloat x = JHLineStepX(coordinates[start - 1].x, previous.x, stepMode);
             CGFloat baseY = negative ? baseline[start].negativeY : baseline[start].positiveY;
             [run moveToPoint:CGPointMake(x, baseY)];
             [run addLineToPoint:CGPointMake(x, previous.y)];
@@ -1140,17 +1124,17 @@ typedef struct {
         } else if (hasLeftCrossing) {
             CGPoint crossing = JHLineStackedCrossing(coordinates, baseline, start - 1, negative);
             [run moveToPoint:crossing];
-            [self appendSegment:run from:crossing to:previous scale:scale];
+            [self appendSegment:run from:crossing to:previous scale:scale stepMode:stepMode];
         } else {
             [run moveToPoint:previous];
         }
         for (NSUInteger j = start + 1; j <= end; j++) {
             if (keep && !keep[j]) continue;
-            [self appendSegment:run from:previous to:coordinates[j] scale:scale];
+            [self appendSegment:run from:previous to:coordinates[j] scale:scale stepMode:stepMode];
             previous = coordinates[j];
         }
-        if (hasRightCrossing && _stepMode != JHLineChartStepModeNone) {
-            CGFloat x = JHLineStepX(previous.x, coordinates[i].x, _stepMode);
+        if (hasRightCrossing && stepMode != JHLineChartStepModeNone) {
+            CGFloat x = JHLineStepX(previous.x, coordinates[i].x, stepMode);
             CGFloat baseY = negative ? baseline[end].negativeY : baseline[end].positiveY;
             [run addLineToPoint:CGPointMake(x, previous.y)];
             [run addLineToPoint:CGPointMake(x, baseY)];
@@ -1163,7 +1147,7 @@ typedef struct {
         for (NSUInteger j = end; j > start; j--) {
             if (keep && !keep[j - 1]) continue;
             CGPoint point = CGPointMake(coordinates[j - 1].x, negative ? baseline[j - 1].negativeY : baseline[j - 1].positiveY);
-            [self appendSegment:run from:previous to:point scale:scale];
+            [self appendSegment:run from:previous to:point scale:scale stepMode:stepMode];
             previous = point;
         }
         [run closePath];
@@ -1494,8 +1478,12 @@ typedef struct {
 
 /// 横向浏览不截获父滚动视图的纵向滑动。
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    BOOL pan = [gesture isKindOfClass:UIPanGestureRecognizer.class];
+    if (![_lineGestures containsObject:gesture] || (!pan && ![gesture isKindOfClass:UIPinchGestureRecognizer.class])) {
+        return [super gestureRecognizerShouldBegin:gesture];
+    }
     if ([self hasNegativeX]) return NO;
-    if ([gesture isKindOfClass:UIPanGestureRecognizer.class]) {
+    if (pan) {
         CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:self];
         return fabs(velocity.x) > fabs(velocity.y);
     }
@@ -1638,12 +1626,13 @@ typedef struct {
 }
 
 /// 阶梯折线在左端、中点或右端发生变化。
-- (void)appendSegment:(UIBezierPath *)path from:(CGPoint)start to:(CGPoint)end scale:(CGFloat)scale {
-    if (_stepMode == JHLineChartStepModeNone) {
-        JHLineAppendSegment(path, start, end, _pathCurve, scale);
+- (void)appendSegment:(UIBezierPath *)path from:(CGPoint)start to:(CGPoint)end
+                scale:(CGFloat)scale stepMode:(JHLineChartStepMode)stepMode {
+    if (stepMode == JHLineChartStepModeNone) {
+        JHPathAppendSegment(path, start, end, _pathCurve, scale);
         return;
     }
-    CGFloat x = JHLineStepX(start.x, end.x, _stepMode);
+    CGFloat x = JHLineStepX(start.x, end.x, stepMode);
     [path addLineToPoint:CGPointMake(x, start.y)];
     [path addLineToPoint:CGPointMake(x, end.y)];
     [path addLineToPoint:end];

@@ -56,8 +56,8 @@
     NSUInteger b = 0, a = 0;
     for (NSNumber *number in prices) {
         double price = number.doubleValue;
-        while (b + 1 < bids.count && bids[b + 1].price <= price) b++;
-        BOOL bidActive = bids.count && price >= bids.firstObject.price && price <= bids.lastObject.price;
+        while (b < bids.count && bids[b].price < price) b++;
+        BOOL bidActive = b < bids.count && price >= bids.firstObject.price;
         id bid = bidActive ? @(bids[b].quantity) : NSNull.null;
         if (a < asks.count && asks[a].price == price) a++;
         BOOL askActive = a && price <= asks.lastObject.price;
@@ -85,6 +85,11 @@
                                     [self.valueLineColorArr[1] colorWithAlphaComponent:0.20]];
     }
     [super showAnimation];
+}
+
+/// 买单在超过其限价后移出累计量，卖单在达到其限价时计入。
+- (JHLineChartStepMode)stepModeForSeries:(NSUInteger)series {
+    return series == 0 ? JHLineChartStepModeBefore : JHLineChartStepModeAfter;
 }
 
 /// 清空累计与最优价快照。

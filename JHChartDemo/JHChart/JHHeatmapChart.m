@@ -14,7 +14,7 @@ static JHHeatmapColor JHHeatmapColorComponents(UIColor *color, JHHeatmapColor fa
 
 /// 让图例和网格共享分量插值规则。
 static JHHeatmapColor JHHeatmapInterpolate(JHHeatmapColor lower, JHHeatmapColor upper, double fraction) {
-    JHHeatmapColor result;
+    JHHeatmapColor result = {0};
     for (NSUInteger i = 0; i < 4; i++) {
         result.components[i] = lower.components[i] + (upper.components[i] - lower.components[i]) * fraction;
     }
@@ -65,6 +65,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 @property (nonatomic) BOOL usesCalendarYLabels;
 @property (nonatomic, copy) NSArray<NSData *> *renderedRows;
 @property (nonatomic, copy) NSCalendar *renderedPlacementCalendar;
+@property (nonatomic, strong) NSDateFormatter *readoutDateFormatter;
 @property (nonatomic, copy) NSCalendar *renderedCivilCalendar;
 @property (nonatomic, strong) NSDate *renderedFirstWeek;
 @property (nonatomic) NSRange renderedCalendarDays;
@@ -76,7 +77,6 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 @property (nonatomic) NSUInteger renderedCellCount;
 @property (nonatomic) double colorMinimum;
 @property (nonatomic) double colorMaximum;
-@property (nonatomic) BOOL renderedCalendar;
 @end
 
 @implementation JHHeatmapChart
@@ -265,7 +265,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _renderedRows = rows;
     _renderedXLabels = [_xLabels copy];
     _renderedYLabels = [_yLabels copy];
-    _renderedCalendar = _placementCalendar != nil;
+    _readoutDateFormatter = nil;
     _renderedPlacementCalendar = _placementCalendar;
     _renderedCivilCalendar = _civilCalendar;
     _renderedFirstWeek = _firstWeek;
@@ -278,6 +278,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 - (void)clear {
     [super clear];
     _renderedRows = nil;
+    _readoutDateFormatter = nil;
     _renderedPlacementCalendar = nil;
     _renderedCivilCalendar = nil;
     _renderedFirstWeek = nil;
@@ -295,7 +296,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     UIEdgeInsets insets = self.contentInsets;
     CGFloat width = MAX(0, bounds.size.width - insets.left - insets.right);
     CGFloat height = MAX(0, bounds.size.height - insets.top - insets.bottom - (_showsColorScale ? 24 : 0));
-    if (_renderedCalendar) {
+    if (_renderedPlacementCalendar) {
         CGFloat side = MIN(width / _columnCount, height / _rowCount);
         width = side * _columnCount;
         height = side * _rowCount;
@@ -488,16 +489,20 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     NSString *x = col < _renderedXLabels.count ? _renderedXLabels[col] : [@(col + 1) stringValue];
     NSString *y = row < _renderedYLabels.count ? _renderedYLabels[row] : [@(row + 1) stringValue];
     NSString *title = [NSString stringWithFormat:@"%@ · %@", x, y];
-    if (_renderedCalendar) {
+    if (_renderedPlacementCalendar) {
         NSUInteger index = col * 7 + row;
         if (!NSLocationInRange(index, _renderedCalendarDays)) return nil;
         NSDate *day = [_renderedCivilCalendar dateByAddingUnit:NSCalendarUnitDay value:index toDate:_renderedFirstWeek options:0];
         NSDate *date = JHHeatmapLocalDay(_renderedPlacementCalendar, _renderedCivilCalendar, day);
         if (!date) return nil;
-        NSDateFormatter *formatter = [NSDateFormatter new];
-        formatter.timeZone = _renderedPlacementCalendar.timeZone;
-        formatter.dateStyle = NSDateFormatterMediumStyle;
-        title = [formatter stringFromDate:date];
+        if (!_readoutDateFormatter) {
+            _readoutDateFormatter = [NSDateFormatter new];
+            _readoutDateFormatter.locale = _renderedPlacementCalendar.locale ?: NSLocale.autoupdatingCurrentLocale;
+            _readoutDateFormatter.calendar = _renderedPlacementCalendar;
+            _readoutDateFormatter.timeZone = _renderedPlacementCalendar.timeZone;
+            _readoutDateFormatter.dateStyle = NSDateFormatterMediumStyle;
+        }
+        title = [_readoutDateFormatter stringFromDate:date];
     }
     NSData *data = row < _renderedRows.count ? _renderedRows[row] : nil;
     const double *values = data.bytes;

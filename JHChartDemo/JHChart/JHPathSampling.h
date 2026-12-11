@@ -1,7 +1,6 @@
 #pragma once
 
-#import <CoreGraphics/CoreGraphics.h>
-#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 /// 仅在采样比物理像素更密时压缩描边几何。
 static inline BOOL JHPathShouldSample(NSUInteger count, CGFloat width, CGFloat scale) {
@@ -23,4 +22,27 @@ static inline void JHPathKeepColumnExtrema(const CGPoint *points, NSUInteger fir
         keep[first] = keep[min] = keep[max] = keep[next - 1] = 1;
         first = next;
     }
+}
+
+/// 陡而窄的曲线段用折线近似，横向误差小于半个物理像素，保留原始端点。
+static inline void JHPathAppendSegment(UIBezierPath *path, CGPoint start, CGPoint end, BOOL curved, CGFloat scale) {
+    CGFloat dx = end.x - start.x;
+    CGFloat width = fabs(dx) * scale;
+    if (!curved || !(width >= 2)) {
+        [path addLineToPoint:end];
+        return;
+    }
+    CGFloat dy = end.y - start.y;
+    if (width <= 5.8 && fabs(dy) > 4 * fabs(dx)) {
+        if (width >= 3.4) {
+            // 三次曲线在 t = 1/4、1/2、3/4 时的归一化坐标。
+            [path addLineToPoint:CGPointMake(start.x + dx * 0.296875, start.y + dy * 0.15625)];
+            [path addLineToPoint:CGPointMake(start.x + dx * 0.5, start.y + dy * 0.5)];
+            [path addLineToPoint:CGPointMake(start.x + dx * 0.703125, start.y + dy * 0.84375)];
+        }
+        [path addLineToPoint:end];
+        return;
+    }
+    CGFloat midpoint = (start.x + end.x) / 2;
+    [path addCurveToPoint:end controlPoint1:CGPointMake(midpoint, start.y) controlPoint2:CGPointMake(midpoint, end.y)];
 }

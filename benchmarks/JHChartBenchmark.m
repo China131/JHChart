@@ -740,6 +740,17 @@ static void RunFeatureBenchmarks(NSUInteger samples) {
         [line.layer displayIfNeeded];
     });
 
+    // 统一读数与视口组件在同一版引入，历史版本仍可运行其他基准。
+#if __has_include("JHChartViewportView.h")
+    JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:bounds];
+    scatter.xLineDataArray = @[@0, @100];
+    ScatterData(lineCount, 1)(scatter);
+    [scatter showAnimation];
+    MeasureFeature(@"scatter-inspect", samples, lineCount, ^(NSUInteger step) {
+        [scatter dataSelectionAtPoint:CGPointMake(100 + step % 90, 120)];
+    });
+#endif
+
     NSUInteger groups = 10000;
     JHColumnChart *columns = [[JHColumnChart alloc] initWithFrame:bounds];
     ColumnData(NO)(groups, 2)(columns);
@@ -782,6 +793,13 @@ static void RunFeatureBenchmarks(NSUInteger samples) {
     network.links = links;
     network.directed = YES;
     MeasureFeature(@"network-submit-and-render", samples, nodeCount, ^(NSUInteger step) {
+        [network showAnimation];
+        [network.layer displayIfNeeded];
+    });
+    NSMutableArray *alternateLinks = [links mutableCopy];
+    alternateLinks[0] = [[JHNetworkLink alloc] initWithSourceIndex:0 targetIndex:5];
+    MeasureFeature(@"network-topology-change", samples, nodeCount, ^(NSUInteger step) {
+        network.links = (step % 2) ? links : alternateLinks;
         [network showAnimation];
         [network.layer displayIfNeeded];
     });

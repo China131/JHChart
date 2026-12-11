@@ -1,6 +1,10 @@
 #import "JHNetworkChart.h"
 #import "JHChartRenderingInternal.h"
 
+static const NSUInteger JHNetworkDenseEdgeCount = 2000;
+static const CGFloat JHNetworkNodeRadius = 4.5;
+static const CGFloat JHNetworkSelectedRadius = 7;
+
 @implementation JHNetworkLink
 
 /// 保存原始节点索引，布局阶段检查索引范围。
@@ -16,6 +20,8 @@
 @property (nonatomic, copy) NSArray<NSString *> *displayTitles;
 @property (nonatomic, copy) NSArray<JHNetworkLink *> *displayLinks;
 @property (nonatomic, strong) NSData *positions;
+@property (nonatomic, copy) NSArray<NSValue *> *submittedNodePositions;
+@property (nonatomic) JHNetworkLayout submittedLayout;
 @property (nonatomic) CGFloat magnification;
 @property (nonatomic) CGPoint translation;
 @property (nonatomic) CGPoint panOrigin;
@@ -92,15 +98,18 @@
     }
 }
 
-/// 布局与边路径只在数据提交时生成，缩放仅修改视口变换。
-- (void)showAnimation {
-    _displayTitles = [_nodeTitles copy];
-    NSUInteger count = _displayTitles.count;
-    NSMutableArray *links = [NSMutableArray array];
-    for (JHNetworkLink *link in _links) {
-        if (link.sourceIndex < count && link.targetIndex < count) [links addObject:link];
+/// 概览中的边只由有序的起点和终点决定，调用方可以重新创建等价的边对象。
+- (BOOL)hasSameEdgesAs:(NSArray<JHNetworkLink *> *)links {
+    if (_displayLinks.count != links.count) return NO;
+    for (NSUInteger i = 0; i < links.count; i++) {
+        JHNetworkLink *previous = _displayLinks[i], *next = links[i];
+        if (previous != next && (previous.sourceIndex != next.sourceIndex || previous.targetIndex != next.targetIndex)) return NO;
     }
-    _displayLinks = links;
+    return YES;
+}
+
+/// 将手工或自动布局投影到单位方形，生成独立于屏幕尺寸的节点快照。
+- (NSData *)positionsForNodeCount:(NSUInteger)count {
     NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
     CGPoint *points = data.mutableBytes;
     BOOL manual = _nodePositions.count == count;
@@ -122,8 +131,28 @@
             points[i] = count == 1 ? CGPointMake(0.5, 0.5) : CGPointMake(0.5 + 0.39 * cos(angle), 0.5 + 0.39 * sin(angle));
         }
     }
-    _positions = data;
-    _overviewImage = nil;
+    return data;
+}
+
+/// 节点坐标、布局和边都未变时，复用已提交的布局以及概览。
+- (void)showAnimation {
+    NSUInteger count = _nodeTitles.count;
+    NSMutableArray *links = [NSMutableArray arrayWithCapacity:_links.count];
+    for (JHNetworkLink *link in _links) {
+        if (link.sourceIndex < count && link.targetIndex < count) [links addObject:link];
+    }
+    BOOL sameEdges = [self hasSameEdgesAs:links];
+    BOOL sameLayout = _positions && sameEdges && count == _displayTitles.count && _networkLayout == _submittedLayout &&
+        (_nodePositions == _submittedNodePositions || [_nodePositions isEqualToArray:_submittedNodePositions]);
+    _displayTitles = [_nodeTitles copy];
+    _displayLinks = links;
+    if (!sameLayout) {
+        _positions = [self positionsForNodeCount:count];
+        _submittedLayout = _networkLayout;
+        _submittedNodePositions = [_nodePositions copy];
+        _overviewImage = nil;
+    }
+    if (_directed && _selectedNode != NSNotFound) _overviewImage = nil;
     _selectedNode = NSNotFound;
     [self setNeedsDisplay];
     [self presentChartContent:_displayTitles.count > 0];
@@ -150,12 +179,24 @@
     [self setNeedsDisplay];
 }
 
+/// 动态颜色随系统外观变化，已经着色的位图需要重新绘制。
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (@available(iOS 13.0, *)) {
+        if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+            _overviewImage = nil;
+            [self setNeedsDisplay];
+        }
+    }
+}
+
 /// 清除图形快照并复位视口。
 - (void)clear {
     [super clear];
     _displayTitles = nil;
     _displayLinks = nil;
     _positions = nil;
+    _submittedNodePositions = nil;
     _overviewImage = nil;
     _selectedNode = NSNotFound;
     [self resetViewport];
@@ -169,6 +210,11 @@
                                  plot.size.height * _magnification, x, y);
 }
 
+/// 手势中的稠密网络和低倍缩放共用位图，命中检测也使用相同的尺寸。
+- (BOOL)usesOverview {
+    return _displayLinks.count > JHNetworkDenseEdgeCount && (_navigating || _magnification <= 1.7);
+}
+
 /// 复用连线路径，用一个填充路径画视口里的节点。
 - (void)drawRect:(CGRect)rect {
     CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
@@ -179,14 +225,15 @@
     CGContextClipToRect(context, plot);
     const CGPoint *points = _positions.bytes;
     NSUInteger count = _positions.length / sizeof(CGPoint);
-    BOOL dense = _displayLinks.count > 2000;
-    if (dense && (_navigating || _magnification <= 1.7)) {
+    BOOL dense = _displayLinks.count > JHNetworkDenseEdgeCount;
+    if ([self usesOverview]) {
         UIImage *overview = [self overviewForSize:plot.size points:points count:count];
         [overview drawInRect:CGRectMake(transform.tx, transform.ty, transform.a, transform.d)];
         if (_selectedNode < count) {
             CGPoint focus = CGPointApplyAffineTransform(points[_selectedNode], transform);
             CGContextSetFillColorWithColor(context, (_nodeColor ?: UIColor.blueColor).CGColor);
-            CGContextFillEllipseInRect(context, CGRectMake(focus.x - 7, focus.y - 7, 14, 14));
+            CGFloat r = JHNetworkSelectedRadius;
+            CGContextFillEllipseInRect(context, CGRectMake(focus.x - r, focus.y - r, 2 * r, 2 * r));
         }
     } else {
         [self drawGraphInContext:context plot:plot transform:transform points:points count:count dense:dense overview:NO];
@@ -230,17 +277,22 @@
 - (void)drawGraphInContext:(CGContextRef)context plot:(CGRect)plot transform:(CGAffineTransform)transform
                    points:(const CGPoint *)points count:(NSUInteger)count dense:(BOOL)dense overview:(BOOL)overview {
     CGContextSaveGState(context);
-    CGContextSetShouldAntialias(context, !dense || (!overview && _magnification > 3));
+    BOOL antialias = !dense || (!overview && _magnification > 3);
+    CGContextSetShouldAntialias(context, antialias);
     [self drawNetworkLinksInContext:context visiblePlot:plot transform:transform points:points
                      showAllArrows:!dense || (!overview && _magnification > 2)];
-    CGContextSetFillColorWithColor(context, (_nodeColor ?: UIColor.blueColor).CGColor);
+    CGColorRef nodeColor = (_nodeColor ?: UIColor.blueColor).CGColor;
+    CGContextSetFillColorWithColor(context, nodeColor);
+    // 无抗锯齿的不透明圆逐个填充，交叠处颜色相同，省去 Quartz 合并轮廓的开销。
+    BOOL fillIndividually = !antialias && CGColorGetAlpha(nodeColor) == 1 && !CGColorGetPattern(nodeColor);
     CGRect visible = CGRectInset(plot, -7, -7);
     for (NSUInteger i = 0; i < count; i++) {
         CGPoint point = CGPointApplyAffineTransform(points[i], transform);
         if (!CGRectContainsPoint(visible, point)) continue;
-        CGFloat radius = i == _selectedNode && !overview ? 7 : 4.5;
-        CGContextAddEllipseInRect(context, CGRectMake(point.x - radius, point.y - radius, radius * 2, radius * 2));
-        if (dense && i % 128 == 127) CGContextFillPath(context);
+        CGFloat radius = i == _selectedNode && !overview ? JHNetworkSelectedRadius : JHNetworkNodeRadius;
+        CGRect disc = CGRectMake(point.x - radius, point.y - radius, radius * 2, radius * 2);
+        CGContextAddEllipseInRect(context, disc);
+        if (fillIndividually || (dense && i % 128 == 127)) CGContextFillPath(context);
     }
     CGContextFillPath(context);
     CGContextRestoreGState(context);
@@ -298,11 +350,16 @@
     const CGPoint *points = _positions.bytes;
     NSUInteger selected = NSNotFound;
     CGFloat best = 14 * 14;
+    CGFloat nodeRadius = JHNetworkNodeRadius * ([self usesOverview] ? _magnification : 1);
     for (NSUInteger i = 0; i < _positions.length / sizeof(CGPoint); i++) {
         CGPoint p = CGPointApplyAffineTransform(points[i], transform);
         CGFloat dx = p.x - point.x, dy = p.y - point.y;
         CGFloat distance = dx * dx + dy * dy;
         if (distance >= best) continue;
+        CGFloat outsideX = MAX(0, MAX(CGRectGetMinX(plot) - p.x, p.x - CGRectGetMaxX(plot)));
+        CGFloat outsideY = MAX(0, MAX(CGRectGetMinY(plot) - p.y, p.y - CGRectGetMaxY(plot)));
+        CGFloat radius = i == _selectedNode ? MAX(JHNetworkSelectedRadius, nodeRadius) : nodeRadius;
+        if (outsideX * outsideX + outsideY * outsideY >= radius * radius) continue;
         best = distance;
         selected = i;
     }
