@@ -94,10 +94,10 @@
     XCUIElement *chart = [self.app descendantsMatchingType:XCUIElementTypeAny][@"mixed-column-chart"].firstMatch;
     XCTAssertTrue([chart waitForExistenceWithTimeout:5]);
     XCUICoordinate *origin = [chart coordinateWithNormalizedOffset:CGVectorMake(0, 0)];
-    [[origin coordinateWithOffset:CGVectorMake(66, 216)] tap];
+    [[origin coordinateWithOffset:CGVectorMake(66, 169)] tap];
     NSPredicate *lineTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"线 ·"];
     XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:lineTitle].firstMatch waitForExistenceWithTimeout:5]);
-    [[origin coordinateWithOffset:CGVectorMake(66, 260)] tap];
+    [[origin coordinateWithOffset:CGVectorMake(66, 195)] tap];
     NSPredicate *barTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"柱 ·"];
     XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:barTitle].firstMatch waitForExistenceWithTimeout:5]);
 }
@@ -105,7 +105,7 @@
 /// 用户能在真实页面切换图例和选区模式，并提交下一分钟的样本。
 - (void)testLinkedTrendLegendAndAppendInDemo {
     [self openDemo:@"图例与联动趋势"];
-    XCUIElement *series = self.app.buttons[@"服务 A"];
+    XCUIElement *series = self.app.buttons[@"Service A"];
     XCTAssertTrue([series waitForExistenceWithTimeout:5]);
     [series tap];
     XCTAssertEqualObjects(series.value, @"Hidden");
@@ -127,12 +127,12 @@
 /// 从公开 Demo 菜单打开树图，分支展开后应多出子节点。
 - (void)testTreeExpandsFromTheDemo {
     [self openDemo:@"可折叠树图"];
-    XCUIElement *branch = self.app.cells[@"研发"].firstMatch;
+    XCUIElement *branch = self.app.cells[@"Engineering"].firstMatch;
     XCTAssertTrue([branch waitForExistenceWithTimeout:5]);
     [branch tap];
-    XCTAssertTrue([self.app.cells[@"移动端"].firstMatch waitForExistenceWithTimeout:5]);
+    XCTAssertTrue([self.app.cells[@"Mobile"].firstMatch waitForExistenceWithTimeout:5]);
     [branch tap];
-    XCTAssertFalse(self.app.cells[@"移动端"].firstMatch.exists);
+    XCTAssertFalse(self.app.cells[@"Mobile"].firstMatch.exists);
 }
 
 
@@ -141,12 +141,12 @@
     [self openDemo:@"热力图"];
     XCUIElement *viewport = [self.app descendantsMatchingType:XCUIElementTypeAny][@"chart-viewport"].firstMatch;
     XCTAssertTrue([viewport waitForExistenceWithTimeout:5]);
-    XCUICoordinate *first = [viewport coordinateWithNormalizedOffset:CGVectorMake(0.20, 0.22)];
+    XCUICoordinate *first = [viewport coordinateWithNormalizedOffset:CGVectorMake(0.20, 0.12)];
     [first tap];
     XCUIElement *readout = self.app.staticTexts[@"chart-data-readout"];
     XCTAssertTrue([readout waitForExistenceWithTimeout:5]);
     NSString *firstReading = readout.label;
-    XCTAssertTrue([firstReading containsString:@"周"]);
+    XCTAssertTrue([firstReading containsString:@"Mon"], @"Unexpected cell readout: %@", firstReading);
     [viewport pinchWithScale:1.6 velocity:1.2];
     XCUICoordinate *other = [viewport coordinateWithNormalizedOffset:CGVectorMake(0.60, 0.66)];
     [other pressForDuration:0.6];

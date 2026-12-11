@@ -5,8 +5,19 @@ import SwiftUI
 final class JHSwiftUIExample: NSObject {
     /// Wraps the SwiftUI example for the UIKit demo catalog.
     @objc static func makeController() -> UIViewController {
-        UIHostingController(rootView: TrendExample())
+        let controller = UIHostingController(rootView: TrendExample())
+        controller.overrideUserInterfaceStyle = .light
+        return controller
     }
+
+    #if targetEnvironment(simulator)
+    /// Lets the gallery render the card without a simulator status bar or home indicator inset.
+    @available(iOS 16.4, *)
+    @objc(ignoreSafeAreaForExport:)
+    static func ignoreSafeArea(forExport controller: UIViewController) {
+        (controller as? UIHostingController<TrendExample>)?.safeAreaRegions = []
+    }
+    #endif
 }
 
 @available(iOS 13.0, *)
@@ -14,21 +25,41 @@ private struct TrendExample: View {
     @State private var batch = 0
     @State private var selection = "Touch and hold a sample to read its value."
 
+    /// Presents the live chart and its controls in the same card used in the gallery.
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Button("Change data") {
-                batch = (batch + 1) % 3
-                selection = "Touch and hold a sample to read its value."
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Request latency")
+                    .font(.system(size: 23, weight: .bold))
+                    .accessibility(addTraits: .isHeader)
+                Text("500 irregular samples · milliseconds")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Color(red: 0.28, green: 0.35, blue: 0.45))
+                Divider()
+                TrendChart(batch: batch) { index, value in
+                    selection = "Sample \(index + 1): \(String(format: "%.1f", value))"
+                }
+                .frame(height: 216)
+                Text(selection)
+                    .font(.footnote)
+                    .foregroundColor(Color(red: 0.28, green: 0.35, blue: 0.45))
+                Button("Change data") {
+                    batch = (batch + 1) % 3
+                    selection = "Touch and hold a sample to read its value."
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(Color(red: 0.27, green: 0.33, blue: 0.79))
             }
-            TrendChart(batch: batch) { index, value in
-                selection = "Sample \(index + 1): \(String(format: "%.1f", value))"
-            }
-            .frame(height: 300)
-            Text(selection)
-                .font(.footnote)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.blue.opacity(0.15)))
             Spacer(minLength: 0)
         }
-        .padding()
+        .foregroundColor(Color(red: 0.09, green: 0.14, blue: 0.23))
+        .padding(14)
+        .background(Color(red: 0.90, green: 0.94, blue: 0.99).edgesIgnoringSafeArea(.all))
     }
 }
 
@@ -54,7 +85,18 @@ private struct TrendChart: UIViewRepresentable {
         chart.hasPoint = false
         chart.showPointDescription = false
         chart.showValueLeadingLine = false
-        chart.contentInsets = UIEdgeInsets(top: 16, left: 42, bottom: 32, right: 16)
+        chart.contentInsets = UIEdgeInsets(top: 12, left: 34, bottom: 28, right: 16)
+        let indigo = UIColor(red: 0.27, green: 0.33, blue: 0.79, alpha: 1)
+        chart.valueLineColorArr = [indigo]
+        chart.contentFill = true
+        chart.contentFillColorArr = [indigo.withAlphaComponent(0.19)]
+        chart.xAndYLineColor = UIColor(red: 0.81, green: 0.84, blue: 0.90, alpha: 1)
+        chart.showYLevelLine = true
+        chart.animationPathWidth = 2.2
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        chart.xDateFormatter = formatter
         chart.chartTitle = "Request latency"
         chart.chartAccessibilityXTitle = "Time"
         chart.chartAccessibilityYTitle = "Milliseconds"

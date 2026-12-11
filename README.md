@@ -14,53 +14,53 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 
 [Common charts](#common-charts) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
 
-Select any preview for its setup and sample data.
+Each card comes from the runnable Demo App. Select a chart to see its code, data, and styling options.
 
 ### Common charts
 
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first.png" width="224" alt=""><br>Line chart</a>
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first.png" width="248" alt=""><br>Line chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-single.png" width="224" alt=""><br>Column chart</a>
+      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-single.png" width="248" alt=""><br>Column chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhpiechart"><img src="docs/previews/en/pie.png" width="224" alt=""><br>Pie chart</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first-second.png" width="224" alt=""><br>Filled line chart</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-grouped.png" width="224" alt=""><br>Grouped columns</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhringchart"><img src="docs/previews/en/ring.png" width="224" alt=""><br>Ring chart</a>
+      <a href="docs/chart-examples.md#jhpiechart"><img src="docs/previews/en/pie.png" width="248" alt=""><br>Pie chart</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#community-requested-options-in-130"><img src="docs/previews/en/horizontal-bars.png" width="224" alt=""><br>Stacked bars</a>
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first-second.png" width="248" alt=""><br>Filled line chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-line.png" width="224" alt=""><br>Columns with line</a>
+      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-grouped.png" width="248" alt=""><br>Grouped columns</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhtablechart"><img src="docs/previews/en/table.png" width="224" alt=""><br>Table</a>
+      <a href="docs/chart-examples.md#jhringchart"><img src="docs/previews/en/ring.png" width="248" alt=""><br>Ring chart</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhscatterchart"><img src="docs/previews/en/scatter.png" width="224" alt=""><br>Scatter plot</a>
+      <a href="docs/chart-examples.md#community-requested-options-in-130"><img src="docs/previews/en/horizontal-bars.png" width="248" alt=""><br>Stacked bars</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#histogram"><img src="docs/previews/en/histogram.png" width="224" alt=""><br>Histogram</a>
+      <a href="docs/chart-examples.md#jhcolumnchart"><img src="docs/previews/en/column-line.png" width="248" alt=""><br>Columns with line</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#gauge"><img src="docs/previews/en/gauge.png" width="224" alt=""><br>Gauge</a>
+      <a href="docs/chart-examples.md#jhtablechart"><img src="docs/previews/en/table.png" width="248" alt=""><br>Table</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#jhscatterchart"><img src="docs/previews/en/scatter.png" width="248" alt=""><br>Scatter plot</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#histogram"><img src="docs/previews/en/histogram.png" width="248" alt=""><br>Histogram</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#gauge"><img src="docs/previews/en/gauge.png" width="248" alt=""><br>Gauge</a>
     </td>
   </tr>
 </table>
@@ -72,40 +72,40 @@ The demo covers basic charts in UIKit and includes a SwiftUI integration example
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/candlestick.png" width="224" alt=""><br>Candlestick</a>
+      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/candlestick.png" width="248" alt=""><br>Candlestick</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/ohlc.png" width="224" alt=""><br>OHLC bars</a>
+      <a href="docs/chart-examples.md#candlestick-and-ohlc"><img src="docs/previews/en/ohlc.png" width="248" alt=""><br>OHLC bars</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#indicator-panels-and-scrubbing"><img src="docs/previews/en/kline-indicators.png" width="224" alt=""><br>MACD and RSI</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#additional-trading-indicators"><img src="docs/previews/en/kline-all-indicators.png" width="224" alt=""><br>Trading indicators</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#price-lines-and-markers"><img src="docs/previews/en/kline-annotations.png" width="224" alt=""><br>Price lines and markers</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#intraday-live-view"><img src="docs/previews/en/kline-example-intraday.png" width="224" alt=""><br>Intraday view</a>
+      <a href="docs/chart-examples.md#indicator-panels-and-scrubbing"><img src="docs/previews/en/kline-indicators.png" width="248" alt=""><br>MACD and RSI</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#trend-and-volatility-review"><img src="docs/previews/en/kline-example-trend.png" width="224" alt=""><br>Trend and volatility</a>
+      <a href="docs/chart-examples.md#additional-trading-indicators"><img src="docs/previews/en/kline-all-indicators.png" width="248" alt=""><br>Trading indicators</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#volume-and-momentum-inspection"><img src="docs/previews/en/kline-example-volume.png" width="224" alt=""><br>Volume and RSI</a>
+      <a href="docs/chart-examples.md#price-lines-and-markers"><img src="docs/previews/en/kline-annotations.png" width="248" alt=""><br>Price lines and markers</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#volume-profile"><img src="docs/previews/en/volume-profile.png" width="224" alt=""><br>Volume profile</a>
+      <a href="docs/chart-examples.md#intraday-live-view"><img src="docs/previews/en/kline-example-intraday.png" width="248" alt=""><br>Intraday view</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#order-book-depth"><img src="docs/previews/en/order-book-depth.png" width="224" alt=""><br>Order book depth</a>
+      <a href="docs/chart-examples.md#trend-and-volatility-review"><img src="docs/previews/en/kline-example-trend.png" width="248" alt=""><br>Trend and volatility</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#volume-and-momentum-inspection"><img src="docs/previews/en/kline-example-volume.png" width="248" alt=""><br>Volume and RSI</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#volume-profile"><img src="docs/previews/en/volume-profile.png" width="248" alt=""><br>Volume profile</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#order-book-depth"><img src="docs/previews/en/order-book-depth.png" width="248" alt=""><br>Order book depth</a>
     </td>
   </tr>
 </table>
@@ -117,24 +117,32 @@ The financial chart supports live candle updates, history pagination, date navig
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#stacked-area-and-100-stacked-area"><img src="docs/previews/en/stacked-area.png" width="224" alt=""><br>Stacked area</a>
+      <a href="docs/chart-examples.md#stacked-area-and-100-stacked-area"><img src="docs/previews/en/stacked-area.png" width="248" alt=""><br>Stacked area</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#stacked-area-and-100-stacked-area"><img src="docs/previews/en/percent-stacked-area.png" width="224" alt=""><br>100% stacked area</a>
+      <a href="docs/chart-examples.md#stacked-area-and-100-stacked-area"><img src="docs/previews/en/percent-stacked-area.png" width="248" alt=""><br>100% stacked area</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#interactive-time-series-and-step-lines"><img src="docs/previews/en/step-line.png" width="224" alt=""><br>Step line with time axis</a>
+      <a href="docs/chart-examples.md#interactive-time-series-and-step-lines"><img src="docs/previews/en/step-line.png" width="248" alt=""><br>Step line with time axis</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first-fourth.png" width="224" alt=""><br>Signed line chart</a>
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-first-fourth.png" width="248" alt=""><br>Signed line chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/range-area.png" width="224" alt=""><br>Range area</a>
+      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/range-area.png" width="248" alt=""><br>Range area</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-all-quadrants.png" width="224" alt=""><br>Four-quadrant line chart</a>
+      <a href="docs/chart-examples.md#jhlinechart"><img src="docs/previews/en/line-all-quadrants.png" width="248" alt=""><br>Four-quadrant line chart</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#linked-and-streaming-line-charts"><img src="docs/previews/en/linked-trends.png" width="248" alt=""><br>Linked trends</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#swiftui-trend-chart"><img src="docs/previews/en/swiftui-trend.png" width="248" alt=""><br>SwiftUI trend</a>
     </td>
   </tr>
 </table>
@@ -146,35 +154,35 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#matrix-heatmap"><img src="docs/previews/en/matrix-heatmap.png" width="224" alt=""><br>Matrix heatmap</a>
+      <a href="docs/chart-examples.md#matrix-heatmap"><img src="docs/previews/en/matrix-heatmap.png" width="248" alt=""><br>Matrix heatmap</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#calendar-heatmap"><img src="docs/previews/en/calendar-heatmap.png" width="224" alt=""><br>Calendar heatmap</a>
+      <a href="docs/chart-examples.md#calendar-heatmap"><img src="docs/previews/en/calendar-heatmap.png" width="248" alt=""><br>Calendar heatmap</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#bubble-chart"><img src="docs/previews/en/bubble.png" width="224" alt=""><br>Bubble chart</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#box-plot"><img src="docs/previews/en/box-plot.png" width="224" alt=""><br>Box plot</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/range-column.png" width="224" alt=""><br>Range columns</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/error-bars.png" width="224" alt=""><br>Error bars</a>
+      <a href="docs/chart-examples.md#bubble-chart"><img src="docs/previews/en/bubble.png" width="248" alt=""><br>Bubble chart</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#dumbbell-chart"><img src="docs/previews/en/dumbbell.png" width="224" alt=""><br>Dumbbell chart</a>
+      <a href="docs/chart-examples.md#box-plot"><img src="docs/previews/en/box-plot.png" width="248" alt=""><br>Box plot</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#violin-plot"><img src="docs/previews/en/violin.png" width="224" alt=""><br>Violin plot</a>
+      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/range-column.png" width="248" alt=""><br>Range columns</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#pareto-chart"><img src="docs/previews/en/pareto.png" width="224" alt=""><br>Pareto chart</a>
+      <a href="docs/chart-examples.md#range-area-range-column-and-error-bars"><img src="docs/previews/en/error-bars.png" width="248" alt=""><br>Error bars</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#dumbbell-chart"><img src="docs/previews/en/dumbbell.png" width="248" alt=""><br>Dumbbell chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#violin-plot"><img src="docs/previews/en/violin.png" width="248" alt=""><br>Violin plot</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#pareto-chart"><img src="docs/previews/en/pareto.png" width="248" alt=""><br>Pareto chart</a>
     </td>
   </tr>
 </table>
@@ -184,21 +192,21 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhradarchart"><img src="docs/previews/en/radar.png" width="224" alt=""><br>Radar chart</a>
+      <a href="docs/chart-examples.md#jhradarchart"><img src="docs/previews/en/radar.png" width="248" alt=""><br>Radar chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#waterfall-chart"><img src="docs/previews/en/waterfall.png" width="224" alt=""><br>Waterfall chart</a>
+      <a href="docs/chart-examples.md#waterfall-chart"><img src="docs/previews/en/waterfall.png" width="248" alt=""><br>Waterfall chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#funnel-chart"><img src="docs/previews/en/funnel.png" width="224" alt=""><br>Funnel chart</a>
+      <a href="docs/chart-examples.md#funnel-chart"><img src="docs/previews/en/funnel.png" width="248" alt=""><br>Funnel chart</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#bullet-chart"><img src="docs/previews/en/bullet.png" width="224" alt=""><br>Bullet chart</a>
+      <a href="docs/chart-examples.md#bullet-chart"><img src="docs/previews/en/bullet.png" width="248" alt=""><br>Bullet chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#merged-table-cells"><img src="docs/previews/en/merged-table.png" width="224" alt=""><br>Merged table cells</a>
+      <a href="docs/chart-examples.md#merged-table-cells"><img src="docs/previews/en/merged-table.png" width="248" alt=""><br>Merged table cells</a>
     </td>
   </tr>
 </table>
@@ -208,29 +216,29 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#gantt-chart"><img src="docs/previews/en/gantt.png" width="224" alt=""><br>Gantt chart</a>
+      <a href="docs/chart-examples.md#gantt-chart"><img src="docs/previews/en/gantt.png" width="248" alt=""><br>Gantt chart</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#treemap-and-sunburst"><img src="docs/previews/en/treemap.png" width="224" alt=""><br>Treemap</a>
+      <a href="docs/chart-examples.md#treemap-and-sunburst"><img src="docs/previews/en/treemap.png" width="248" alt=""><br>Treemap</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#treemap-and-sunburst"><img src="docs/previews/en/sunburst.png" width="224" alt=""><br>Sunburst chart</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#sankey-diagram"><img src="docs/previews/en/sankey.png" width="224" alt=""><br>Sankey diagram</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#geographic-map-chart"><img src="docs/previews/en/choropleth.png" width="224" alt=""><br>GeoJSON map</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#network-graph"><img src="docs/previews/en/network.png" width="224" alt=""><br>Network graph</a>
+      <a href="docs/chart-examples.md#treemap-and-sunburst"><img src="docs/previews/en/sunburst.png" width="248" alt=""><br>Sunburst chart</a>
     </td>
   </tr>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#collapsible-tree"><img src="docs/previews/en/collapsible-tree.png" width="224" alt=""><br>Collapsible tree</a>
+      <a href="docs/chart-examples.md#sankey-diagram"><img src="docs/previews/en/sankey.png" width="248" alt=""><br>Sankey diagram</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#geographic-map-chart"><img src="docs/previews/en/choropleth.png" width="248" alt=""><br>GeoJSON map</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#network-graph"><img src="docs/previews/en/network.png" width="248" alt=""><br>Network graph</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-examples.md#collapsible-tree"><img src="docs/previews/en/collapsible-tree.png" width="248" alt=""><br>Collapsible tree</a>
     </td>
   </tr>
 </table>
@@ -240,10 +248,10 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 <table>
   <tr>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhwavechart"><img src="docs/previews/en/wave-positive.png" width="224" alt=""><br>Positive waveform</a>
+      <a href="docs/chart-examples.md#jhwavechart"><img src="docs/previews/en/wave-positive.png" width="248" alt=""><br>Positive waveform</a>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="docs/chart-examples.md#jhwavechart"><img src="docs/previews/en/wave-signed.png" width="224" alt=""><br>Signed waveform</a>
+      <a href="docs/chart-examples.md#jhwavechart"><img src="docs/previews/en/wave-signed.png" width="248" alt=""><br>Signed waveform</a>
     </td>
   </tr>
 </table>
@@ -276,17 +284,35 @@ pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :branch => 'ma
 
 ## Quick start
 
-Call this Swift function after the container view has completed layout to display a three-point line chart.
+Call this Swift function after layout to draw the gallery’s monthly revenue trend. A container height of 260 points fits the 228-point plot and its outer spacing.
 
 ```swift
 import JHChart
 import UIKit
 
 func addLineChart(to container: UIView) {
-    let chart = JHLineChart(frame: container.bounds.insetBy(dx: 12, dy: 12))
+    let chart = JHLineChart(frame: container.bounds.insetBy(dx: 16, dy: 16))
     chart.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    chart.xLineDataArr = ["Mon", "Tue", "Wed"]
-    chart.valueArr = [[12, 18, 15]]
+    let indigo = UIColor(red: 70.0 / 255, green: 85.0 / 255, blue: 201.0 / 255, alpha: 1)
+    chart.xLineDataArr = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"]
+    chart.valueArr = [[12, 18, 15, 24, 22, 31, 35]]
+    chart.contentInsets = UIEdgeInsets(top: 16, left: 34, bottom: 27, right: 16)
+    chart.valueLineColorArr = [indigo]
+    chart.pointColorArr = [indigo]
+    chart.contentFill = true
+    chart.contentFillColorArr = [indigo.withAlphaComponent(0.20)]
+    chart.animationPathWidth = 2.4
+    chart.showPointDescription = false
+    chart.showValueLeadingLine = false
+    chart.showYLevelLine = true
+    chart.pathCurve = true
+    chart.referenceLineValue = 28
+    chart.referenceLineTitle = "Target 28"
+    chart.referenceLineColor = UIColor(red: 148.0 / 255, green: 98.0 / 255, blue: 54.0 / 255, alpha: 1)
+    chart.xAndYLineColor = UIColor(red: 206.0 / 255, green: 215.0 / 255, blue: 230.0 / 255, alpha: 1)
+    chart.xAndYNumberColor = UIColor(red: 71.0 / 255, green: 88.0 / 255, blue: 114.0 / 255, alpha: 1)
+    chart.xDescTextFontSize = 10
+    chart.yDescTextFontSize = 10
     container.addSubview(chart)
     chart.showAnimation()
 }
@@ -298,7 +324,7 @@ func addLineChart(to container: UIView) {
 
 Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 46 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
 
-The gallery uses the demo chart configurations with English labels. [Demo implementations and sample data](JHChartDemo/JHShowController.m)
+The gallery uses the chart configurations and card layouts from the app. Run `bash docs/capture-previews.sh` with an iPhone simulator booted to refresh the full set. [UIKit examples and sample data](JHChartDemo/JHShowController.m) · [SwiftUI example](JHChartDemo/JHSwiftUIExample.swift)
 
 ## Version history
 

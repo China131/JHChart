@@ -7,6 +7,7 @@
 //
 
 #import "AppDelegate.h"
+#import "JHShowController.h"
 
 @interface AppDelegate ()
 
@@ -16,7 +17,13 @@
 
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    // Override point for customization after application launch.
+#if DEBUG && TARGET_OS_SIMULATOR
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--export-gallery"]) {
+        UIViewController *host = [UIViewController new];
+        self.window.rootViewController = host;
+        dispatch_async(dispatch_get_main_queue(), ^{ [JHShowController exportGalleryFromController:host]; });
+    }
+#endif
     return YES;
 }
 

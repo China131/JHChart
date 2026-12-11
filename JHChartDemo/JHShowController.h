@@ -12,5 +12,8 @@
 
 @property (assign , nonatomic) NSInteger  index ;
 
+#if DEBUG && TARGET_OS_SIMULATOR
++ (void)exportGalleryFromController:(UIViewController *)host;
+#endif
 
 @end
