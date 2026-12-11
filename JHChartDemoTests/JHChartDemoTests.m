@@ -977,11 +977,11 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     for (NSArray *values in @[@[@0.2,@0.8], @[@1.5,@2.5]]) {
         chart.valueArr = values;
         [chart showAnimation];
-        NSArray<JHPieItemsView *> *slices = SubviewsOfClass(chart, JHPieItemsView.class);
-        XCTAssertEqual(slices.count, 2u);
+        NSArray<NSNumber *> *ends = [chart valueForKey:@"endAngles"];
+        XCTAssertEqual(ends.count, 2u);
         double first = [values[0] doubleValue] / ([values[0] doubleValue] + [values[1] doubleValue]);
-        XCTAssertEqualWithAccuracy([[slices[0] valueForKey:@"endAngle"] doubleValue], 2*M_PI*first, 0.00001);
-        XCTAssertEqualWithAccuracy([[slices[1] valueForKey:@"endAngle"] doubleValue], 2*M_PI, 0.00001);
+        XCTAssertEqualWithAccuracy(ends[0].doubleValue, 2*M_PI*first, 0.00001);
+        XCTAssertEqualWithAccuracy(ends[1].doubleValue, 2*M_PI, 0.00001);
         JHPieForeBGView *front = SubviewsOfClass(chart, JHPieForeBGView.class).firstObject;
         front.select(0.1, CGPointMake(40,40));
         JHShowInfoView *tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
@@ -1009,7 +1009,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(front.superview);
     front = SubviewsOfClass(chart, JHPieForeBGView.class).firstObject;
     front.select(0.1, CGPointMake(10,10));
-    XCTAssertEqual(SubviewsOfClass(chart, JHPieItemsView.class).count, 1u);
+    XCTAssertEqual([[chart valueForKey:@"endAngles"] count], 1u);
     JHShowInfoView *tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
     XCTAssertFalse(tip.hidden);
     XCTAssertTrue([tip.showContentString containsString:@"新值"]);
@@ -1691,7 +1691,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     pie.descArr = @[@"A",@"B",@"C",@"D",@"E",@"F",@"G",@"H",@"I",@"J",@"K",@"L"];
     [pie showAnimation];
     DrawChart(pie);
-    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).count, 12u);
+    XCTAssertEqual([[pie valueForKey:@"endAngles"] count], 12u);
     JHPieForeBGView *front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
     XCTAssertTrue(CGRectContainsRect(pie.bounds, front.frame));
     XCTAssertTrue(CGRectGetWidth(front.frame) >= 64);
@@ -1707,21 +1707,33 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     pie.didClickType = JHPieChartDidClickTranslateToBig;
     pie.animationDuration = 3;
     pie.valueArr = @[@1,@1,@1];
+    UIWindow *window = UIApplication.sharedApplication.delegate.window;
+    [window addSubview:pie];
+    [self addTeardownBlock:^{ [pie removeFromSuperview]; }];
     [pie showAnimation];
-    NSArray<JHPieItemsView *> *slices = SubviewsOfClass(pie, JHPieItemsView.class);
     JHPieForeBGView *front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
-    CALayer *firstLayer = slices[0].layer.sublayers.firstObject;
+    JHShowInfoView *tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
+    CALayer *sectors = [pie valueForKey:@"sectorsLayer"];
+    CAShapeLayer *maskArc = (CAShapeLayer *)sectors.mask.sublayers.firstObject;
+    XCTAssertNotNil([maskArc animationForKey:@"strokeEnd"]);
+    front.select(5, CGPointMake(30,30));
+    XCTAssertTrue(tip.hidden);
+    NSPredicate *firstVisible = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        CAShapeLayer *presentation = maskArc.presentationLayer;
+        return presentation && presentation.strokeEnd > 1.0 / 3 && presentation.strokeEnd < 1;
+    }];
+    XCTNSPredicateExpectation *first = [[XCTNSPredicateExpectation alloc] initWithPredicate:firstVisible object:maskArc];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[first] timeout:5], XCTWaiterResultCompleted);
+    front.select(5, CGPointMake(30,30));
+    XCTAssertTrue(tip.hidden);
     front.select(0.3, CGPointMake(30,30));
+    XCTAssertFalse(tip.hidden);
+    XCTAssertEqual([[sectors valueForKey:@"selectedIndex"] unsignedIntegerValue], 0u);
+    XCTNSPredicateExpectation *finished = [[XCTNSPredicateExpectation alloc]
+        initWithPredicate:[NSPredicate predicateWithFormat:@"mask == nil"] object:sectors];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[finished] timeout:5], XCTWaiterResultCompleted);
     front.select(5, CGPointMake(30,30));
-    XCTAssertEqual(slices[0].layer.sublayers.firstObject, firstLayer);
-    XCTAssertEqual(slices[2].layer.sublayers.count, 0u);
-    for (JHPieItemsView *slice in slices) {
-        XCTAssertEqual(slice.layer.sublayers.count, 1u);
-        [slice.delegate pieChart:slice animationDidEnd:YES];
-    }
-    front.select(5, CGPointMake(30,30));
-    XCTAssertTrue(slices[2].hasClick);
-    XCTAssertEqual(slices[2].layer.sublayers.count, 1u);
+    XCTAssertEqual([[sectors valueForKey:@"selectedIndex"] unsignedIntegerValue], 2u);
 }
 
 /// 非等距刻度的中间刻度和对应散点必须处在同一 X 坐标。
@@ -4611,16 +4623,70 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(scatter.layer.sublayers.firstObject != replaced);
 }
 
+/// #58 半物理像素处的径向边界应与扇区内部同色，并保留半透明覆盖率。
+- (void)testPieSectorsMeetWithoutHairlines {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 101, 101)];
+    pie.backgroundColor = UIColor.whiteColor;
+    pie.showDescripotion = NO;
+    pie.animationDuration = 0;
+    pie.contentScaleFactor = 3;
+    for (NSNumber *count in @[@4, @64]) {
+        for (NSNumber *alpha in @[@1, @0.5]) {
+            NSMutableArray *values = [NSMutableArray array], *colors = [NSMutableArray array];
+            UIColor *color = [UIColor colorWithWhite:0 alpha:alpha.doubleValue];
+            for (NSUInteger i = 0; i < count.unsignedIntegerValue; i++) {
+                [values addObject:@1];
+                [colors addObject:color];
+            }
+            pie.valueArr = values;
+            pie.colorArr = colors;
+            [pie showAnimation];
+            CGPoint edge = CGPointMake(50.5, 30);
+            ChartPixel seam = PixelInChartLayerAtScale(pie.layer, edge, 3);
+            ChartPixel inside = PixelInChartLayerAtScale(pie.layer, CGPointMake(51, 30), 3);
+            XCTAssertEqualWithAccuracy(seam.red, 255 * (1 - alpha.doubleValue), 2);
+            XCTAssertEqualWithAccuracy(seam.red, inside.red, 1);
+            XCTAssertEqual(seam.alpha, 255);
+        }
+    }
+    pie.valueArr = @[@1, @1, @1, @1];
+    pie.colorArr = @[UIColor.redColor, UIColor.redColor, UIColor.blueColor, UIColor.redColor];
+    [pie showAnimation];
+    ChartPixel boundary = PixelInChartLayerAtScale(pie.layer, CGPointMake(50.5, 30), 3);
+    XCTAssertLessThanOrEqual(boundary.green, 1);
+    XCTAssertGreaterThan(boundary.red, 0);
+    XCTAssertGreaterThan(boundary.blue, 0);
+}
+
+/// 负位移让两个半圆重叠时，后绘制的蓝色扇区仍应盖住红色扇区。
+- (void)testInwardPieSelectionPreservesPaintOrder {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    pie.animationDuration = 0;
+    pie.showDescripotion = NO;
+    pie.positionChangeLengthWhenClick = -12;
+    pie.valueArr = @[@1, @1];
+    pie.colorArr = @[UIColor.redColor, UIColor.blueColor];
+    [pie showAnimation];
+    JHPieForeBGView *front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
+    for (NSNumber *angle in @[@(M_PI_2), @(3 * M_PI_2)]) {
+        front.select(angle.doubleValue, CGPointMake(200, 200));
+        CGFloat y = angle.doubleValue < M_PI ? 46 : 54;
+        ChartPixel overlap = PixelInChartLayer(pie.layer, CGPointMake(50, y));
+        XCTAssertEqual(overlap.red, 0);
+        XCTAssertEqual(overlap.blue, 255);
+    }
+}
+
 /// 扇区和点击区域在初始 Auto Layout 后同步出现。
 - (void)testPieAppearsAfterInitialLayout {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectZero];
     pie.animationDuration = 0;
     pie.valueArr = @[@1, @3];
     [pie showAnimation];
-    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).count, 0u);
+    XCTAssertNil([pie valueForKey:@"sectorsLayer"]);
     pie.frame = CGRectMake(0, 0, 280, 220);
     [pie layoutIfNeeded];
-    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).count, 2u);
+    XCTAssertEqual([[pie valueForKey:@"endAngles"] count], 2u);
     JHPieForeBGView *touchArea = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
     XCTAssertNotNil(touchArea);
     XCTAssertEqualWithAccuracy(touchArea.center.x, 140, 0.001);
@@ -4634,12 +4700,13 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     pie.descArr = @[@"First", @"Second"];
     pie.animationDuration = 0;
     [pie showAnimation];
-    JHPieItemsView *initial = SubviewsOfClass(pie, JHPieItemsView.class).firstObject;
+    CALayer *initial = [pie valueForKey:@"sectorsLayer"];
+    XCTAssertNotNil(initial);
     [pie showAnimation];
-    XCTAssertEqual(SubviewsOfClass(pie, JHPieItemsView.class).firstObject, initial);
+    XCTAssertEqual([pie valueForKey:@"sectorsLayer"], initial);
     [value setString:@"3"];
     [pie showAnimation];
-    JHPieItemsView *changed = SubviewsOfClass(pie, JHPieItemsView.class).firstObject;
+    CALayer *changed = [pie valueForKey:@"sectorsLayer"];
     XCTAssertTrue(changed != initial);
 
     JHPieForeBGView *front = SubviewsOfClass(pie, JHPieForeBGView.class).firstObject;
@@ -4654,8 +4721,8 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 
     pie.animationDuration = 2;
     [pie showAnimation];
-    JHPieItemsView *animated = SubviewsOfClass(pie, JHPieItemsView.class).firstObject;
-    XCTAssertNotNil([animated.layer.sublayers.firstObject animationForKey:@"strokeEnd"]);
+    CALayer *animated = [pie valueForKey:@"sectorsLayer"];
+    XCTAssertNotNil([animated.mask.sublayers.firstObject animationForKey:@"strokeEnd"]);
 }
 
 /// 密集静态饼图保留零值之后的原始索引、扇区颜色及两种选中方式。

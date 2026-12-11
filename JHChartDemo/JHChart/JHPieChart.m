@@ -9,7 +9,6 @@
 #import "JHPieChart.h"
 #import "JHChartRenderingInternal.h"
 #import "JHChartAccessibilityInternal.h"
-#import "JHPieItemsView.h"
 #import "JHPieForeBGView.h"
 #import "JHShowInfoView.h"
 
@@ -38,11 +37,148 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     return colors;
 }
 
-@interface JHPieChart () <JHPieChartDelegate>
+/// 各扇区共用透明画布，径向边界上的像素按覆盖面积相加，然后与背景合成一次。
+@interface JHPieSectorsLayer : CALayer
+@property (nonatomic, copy) NSArray<NSNumber *> *ends;
+@property (nonatomic, copy) NSArray *colors;
+@property (nonatomic) CGPoint origin;
+@property (nonatomic) CGFloat radius;
+@property (nonatomic) NSUInteger selectedIndex;
+@property (nonatomic) CGPoint selectedOffset;
+@property (nonatomic) CGFloat selectedExpansion;
+@property (nonatomic) BOOL selectionOverlaps;
+@property (nonatomic) BOOL ordered;
+- (void)animateRevealWithDuration:(CFTimeInterval)duration;
+- (void)layoutRevealMask;
+- (BOOL)canSelectSector:(NSUInteger)index;
+@end
+
+@implementation JHPieSectorsLayer
+/// 更新图形与动画遮罩时，使用相同的扇区中心和半径。
+- (void)getCenter:(CGPoint *)center radius:(CGFloat *)radius forSector:(NSUInteger)index {
+    *center = _origin;
+    *radius = _radius;
+    if (index == _selectedIndex && index != NSNotFound) {
+        center->x += _selectedOffset.x;
+        center->y += _selectedOffset.y;
+        *radius = MAX(0, _radius + _selectedExpansion);
+    }
+}
+
+/// 同一组内的扇区互不遮挡，累加覆盖率可保留半透明色与圆周抗锯齿。
+- (void)drawSectorsFrom:(NSUInteger)first to:(NSUInteger)limit inContext:(CGContextRef)context {
+    if (first == limit) return;
+    CGContextSaveGState(context);
+    CGContextBeginTransparencyLayer(context, NULL);
+    CGContextSetBlendMode(context, kCGBlendModePlusLighter);
+    CGFloat start = first ? _ends[first - 1].doubleValue : 0;
+    BOOL changedGeometry = _selectedExpansion != 0 || !CGPointEqualToPoint(_selectedOffset, CGPointZero);
+    NSUInteger separate = changedGeometry ? _selectedIndex : NSNotFound;
+    for (NSUInteger i = first; i < limit; i++) {
+        CGFloat end = _ends[i].doubleValue;
+        if (end <= start) continue;
+        CGPoint center;
+        CGFloat radius;
+        [self getCenter:&center radius:&radius forSector:i];
+        CGColorRef color = (__bridge CGColorRef)_colors[i];
+        // 合并相邻同色且同心的扇区，避免在极细扇区聚集的圆心反复量化覆盖率。
+        while (i != separate && i + 1 < limit && i + 1 != separate &&
+               CGColorEqualToColor(color, (__bridge CGColorRef)_colors[i + 1])) {
+            end = _ends[++i].doubleValue;
+        }
+        if (radius > 0) {
+            CGContextSetFillColorWithColor(context, color);
+            if (start == 0 && end >= 2 * M_PI) {
+                CGContextFillEllipseInRect(context, CGRectMake(center.x - radius, center.y - radius, 2 * radius, 2 * radius));
+            } else {
+                CGContextMoveToPoint(context, center.x, center.y);
+                CGContextAddArc(context, center.x, center.y, radius, start, end, 0);
+                CGContextClosePath(context);
+                CGContextFillPath(context);
+            }
+        }
+        start = end;
+    }
+    CGContextEndTransparencyLayer(context);
+    CGContextRestoreGState(context);
+}
+
+/// 向内平移可能遮挡其他扇区，此时按数据顺序合成选中扇区及其前后两组。
+- (void)drawInContext:(CGContextRef)context {
+    if (_selectionOverlaps) {
+        [self drawSectorsFrom:0 to:_selectedIndex inContext:context];
+        [self drawSectorsFrom:_selectedIndex to:_selectedIndex + 1 inContext:context];
+        [self drawSectorsFrom:_selectedIndex + 1 to:_ends.count inContext:context];
+    } else {
+        [self drawSectorsFrom:0 to:_ends.count inContext:context];
+    }
+}
+
+/// 遮罩只控制已经显露的角度；外沿比彩色圆盘略大，圆周抗锯齿只合成一次。
+- (void)layoutRevealMask {
+    CALayer *mask = self.mask;
+    if (!mask) return;
+    mask.bounds = self.bounds;
+    mask.position = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    CGFloat start = 0;
+    NSUInteger index = 0;
+    for (CAShapeLayer *arc in mask.sublayers) {
+        CGPoint center;
+        CGFloat radius;
+        [self getCenter:&center radius:&radius forSector:_ordered ? NSNotFound : index];
+        if (_ordered) radius += MAX(0, _selectedExpansion) + hypot(_selectedOffset.x, _selectedOffset.y);
+        radius += 1 / self.contentsScale;
+        CGFloat end = _ordered ? 2 * M_PI : _ends[index].doubleValue;
+        arc.path = end > start ? [UIBezierPath bezierPathWithArcCenter:center radius:radius / 2
+                                                            startAngle:start endAngle:end clockwise:YES].CGPath : nil;
+        arc.lineWidth = radius;
+        start = end;
+        index++;
+    }
+}
+
+/// 顺序动画共用一次圆周扫过，同时动画按各自角度扫过，均由 Core Animation 合成。
+- (void)animateRevealWithDuration:(CFTimeInterval)duration {
+    CALayer *mask = [CALayer layer];
+    self.mask = mask;
+    NSUInteger count = _ordered ? 1 : _ends.count;
+    CABasicAnimation *reveal = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
+    reveal.duration = duration;
+    reveal.fromValue = @0;
+    reveal.toValue = @1;
+    reveal.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+    __weak JHPieSectorsLayer *weakSelf = self;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [CATransaction setCompletionBlock:^{
+        if (weakSelf.mask == mask) weakSelf.mask = nil;
+    }];
+    for (NSUInteger i = 0; i < count; i++) {
+        CAShapeLayer *arc = [CAShapeLayer layer];
+        arc.strokeColor = UIColor.blackColor.CGColor;
+        arc.fillColor = nil;
+        [mask addSublayer:arc];
+        [arc addAnimation:reveal forKey:@"strokeEnd"];
+    }
+    [self layoutRevealMask];
+    [CATransaction commit];
+}
+
+/// 顺序显示时只允许点选当前扫过的完整扇区。
+- (BOOL)canSelectSector:(NSUInteger)index {
+    if (!_ordered || !self.mask) return YES;
+    CAShapeLayer *arc = (CAShapeLayer *)self.mask.sublayers.firstObject;
+    CAShapeLayer *presentation = arc.presentationLayer;
+    CGFloat progress = presentation ? presentation.strokeEnd : ([arc animationForKey:@"strokeEnd"] ? 0 : 1);
+    return _ends[index].doubleValue <= progress * (2 * M_PI);
+}
+
+@end
+
+@interface JHPieChart ()
 @property (nonatomic, strong) JHPieForeBGView *pieForeView;
 @property (nonatomic, strong) JHShowInfoView *showInfoView;
-@property (nonatomic, strong) NSMutableArray<JHPieItemsView *> *layersArr;
-@property (nonatomic, copy) NSDictionary<NSNumber *, CAShapeLayer *> *staticSlices;
+@property (nonatomic, strong) JHPieSectorsLayer *sectorsLayer;
 @property (nonatomic, strong) NSArray<NSNumber *> *endAngles;
 @property (nonatomic, copy) NSArray *displayValues;
 @property (nonatomic, copy) NSArray *displayTitles;
@@ -55,7 +191,6 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 @property (nonatomic) CGFloat chartArcLength;
 @property (nonatomic) NSUInteger legendRowCount;
 @property (nonatomic) CGRect renderedBounds;
-@property (nonatomic, weak) JHPieItemsView *animatingSlice;
 @property (nonatomic, copy) NSArray *staticRenderingInputs;
 @end
 
@@ -81,7 +216,6 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     self.accessibilityLabel = NSLocalizedString(@"Pie chart", nil);
     self.accessibilityTraits |= UIAccessibilityTraitAdjustable;
     _saveIndex = NSNotFound;
-    _layersArr = [NSMutableArray array];
 }
 
 /// 返回扇区和图例共用的颜色。
@@ -131,19 +265,14 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 /// 取消上一轮选中和动画，布局变化时仍可使用已提交的数据。
 - (void)removePieViews {
     _staticRenderingInputs = nil;
-    for (CAShapeLayer *slice in _staticSlices.objectEnumerator) [slice removeFromSuperlayer];
-    _staticSlices = nil;
-    for (JHPieItemsView *slice in _layersArr) {
-        slice.delegate = nil;
-        [slice removeFromSuperview];
-    }
-    [_layersArr removeAllObjects];
+    [_sectorsLayer removeAllAnimations];
+    [_sectorsLayer removeFromSuperlayer];
+    _sectorsLayer = nil;
     [_pieForeView removeFromSuperview];
     _pieForeView = nil;
     _showInfoView = nil;
     _saveIndex = NSNotFound;
     _legendRowCount = 0;
-    _animatingSlice = nil;
     _endAngles = nil;
     [self setNeedsDisplay];
 }
@@ -158,24 +287,6 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     _allValueCount = 0;
     _spokenIndex = -1;
     [self invalidateChartAccessibility];
-}
-
-/// 只推进仍属于这一轮绘制的扇区动画。
-- (void)pieChart:(JHPieItemsView *)slice animationDidEnd:(BOOL)finished {
-    if (!finished || slice != _animatingSlice) return;
-    [self animateSliceAfterIndex:slice.tag + 1];
-}
-
-/// 启动下一个有可见面积的扇区。全部完成后解除点击限制。
-- (void)animateSliceAfterIndex:(NSUInteger)index {
-    _animatingSlice = nil;
-    for (NSUInteger i = index; i < _layersArr.count; i++) {
-        double start = i ? _endAngles[i - 1].doubleValue : 0;
-        if (_endAngles[i].doubleValue <= start) continue;
-        _animatingSlice = _layersArr[i];
-        [_animatingSlice showAnimation];
-        break;
-    }
 }
 
 /// 按数值的累计占比建立扇区，直径同时受可用宽高限制。
@@ -221,6 +332,11 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_allValueCount > 0 && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderPieWithDuration:0];
+    if (_sectorsLayer && _sectorsLayer.contentsScale != self.contentScaleFactor) {
+        _sectorsLayer.contentsScale = self.contentScaleFactor;
+        [_sectorsLayer layoutRevealMask];
+        [_sectorsLayer setNeedsDisplay];
+    }
 }
 
 /// 使用同一份已提交的值、名称和颜色绘制扇区和图例。
@@ -238,47 +354,25 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     CGFloat diameter = MIN(maxDiameter, CGRectGetHeight(self.bounds) - 20 - _legendRowCount * 20);
     _chartArcLength = diameter / 2;
     self.chartOrigin = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + 10 + _chartArcLength);
-    NSMutableArray *angles = [NSMutableArray array];
-    double sum = 0, start = 0;
-    BOOL ordered = _animationType == JHPieChartAnimationByOrder && duration > 0;
-    NSMutableDictionary<NSNumber *, CAShapeLayer *> *staticSlices = duration <= 0 && _displayValues.count >= 64 ?
-        [NSMutableDictionary dictionaryWithCapacity:_displayValues.count] : nil;
+    NSMutableArray *angles = [NSMutableArray arrayWithCapacity:_displayValues.count];
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:_displayValues.count];
+    double sum = 0;
     for (NSUInteger i = 0; i < _displayValues.count; i++) {
         sum += [_displayValues[i] doubleValue] / _valueUnit;
-        double end = sum / _allValueCount * (2 * M_PI);
-        [angles addObject:@(end)];
-        if (staticSlices) {
-            if (end > start) {
-                CAShapeLayer *slice = [CAShapeLayer layer];
-                slice.fillColor = UIColor.clearColor.CGColor;
-                slice.strokeColor = [self colorAtIndex:i].CGColor;
-                [self setStaticSlice:slice start:start end:end selected:NO];
-                [self.layer addSublayer:slice];
-                staticSlices[@(i)] = slice;
-            }
-            start = end;
-            continue;
-        }
-        JHPieItemsView *slice = [[JHPieItemsView alloc] initWithFrame:CGRectMake(0, 0, _chartArcLength, _chartArcLength)
-                andBeginAngle:start andEndAngle:end andFillColor:[self colorAtIndex:i]];
-        slice.tag = i;
-        if (ordered) slice.delegate = self;
-        slice.center = self.chartOrigin;
-        slice.animationDuration = ordered ? (end - start) / (2 * M_PI) * duration : duration;
-        [_layersArr addObject:slice];
-        [self addSubview:slice];
-        start = end;
+        [angles addObject:@(sum / _allValueCount * (2 * M_PI))];
+        [colors addObject:(__bridge id)[self colorAtIndex:i].CGColor];
     }
-    _endAngles = angles;
-    _staticSlices = staticSlices;
-    if (ordered) {
-        [self animateSliceAfterIndex:0];
-    } else {
-        for (NSUInteger i = 0; i < _layersArr.count; i++) {
-            double startAngle = i ? _endAngles[i - 1].doubleValue : 0;
-            if (_endAngles[i].doubleValue > startAngle) [_layersArr[i] showAnimation];
-        }
-    }
+    _endAngles = [angles copy];
+    _sectorsLayer = [JHPieSectorsLayer layer];
+    _sectorsLayer.contentsScale = self.contentScaleFactor;
+    _sectorsLayer.ends = _endAngles;
+    _sectorsLayer.colors = colors;
+    _sectorsLayer.radius = _chartArcLength;
+    _sectorsLayer.origin = self.chartOrigin;
+    _sectorsLayer.ordered = _animationType == JHPieChartAnimationByOrder;
+    [self updateSectorsForSelection:NSNotFound];
+    [self.layer addSublayer:_sectorsLayer];
+    if (duration > 0) [_sectorsLayer animateRevealWithDuration:duration];
     _pieForeView = [[JHPieForeBGView alloc] initWithFrame:CGRectMake(0, 0, diameter, diameter)];
     _pieForeView.center = self.chartOrigin;
     _pieForeView.backgroundColor = UIColor.clearColor;
@@ -293,30 +387,37 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [self addSubview:_pieForeView];
 }
 
-/// 密集静态饼图直接描边，选中时仍按原扇区中心和半径更新。
-- (void)setStaticSlice:(CAShapeLayer *)slice start:(CGFloat)start end:(CGFloat)end selected:(BOOL)selected {
-    CGPoint center = self.chartOrigin;
-    CGFloat radius = _chartArcLength / 2;
-    if (selected && _didClickType == JHPieChartDidClickTranslateToBig) {
-        radius = MAX(0, radius + self.positionChangeLengthWhenClick);
-    } else if (selected) {
-        CGFloat middle = (start + end) / 2;
-        center.x += cos(middle) * self.positionChangeLengthWhenClick;
-        center.y += sin(middle) * self.positionChangeLengthWhenClick;
+/// 更新选中扇区的几何；向外平移或放大时，画布也容纳超出原圆周的部分。
+- (void)updateSectorsForSelection:(NSUInteger)index {
+    CGPoint offset = CGPointZero;
+    CGFloat expansion = 0;
+    CGRect circle = CGRectMake(_sectorsLayer.origin.x - _chartArcLength, _sectorsLayer.origin.y - _chartArcLength,
+                               2 * _chartArcLength, 2 * _chartArcLength);
+    CGRect area = circle;
+    if (index != NSNotFound) {
+        CGFloat length = self.positionChangeLengthWhenClick;
+        if (_didClickType == JHPieChartDidClickTranslateToBig) {
+            expansion = 2 * length;
+            if (expansion > 0) area = CGRectInset(circle, -expansion, -expansion);
+        } else {
+            CGFloat start = index ? _endAngles[index - 1].doubleValue : 0;
+            CGFloat middle = (start + _endAngles[index].doubleValue) / 2;
+            offset = CGPointMake(cos(middle) * length, sin(middle) * length);
+            area = CGRectUnion(area, CGRectOffset(circle, offset.x, offset.y));
+        }
     }
-    slice.path = [UIBezierPath bezierPathWithArcCenter:center radius:radius startAngle:start endAngle:end clockwise:YES].CGPath;
-    slice.lineWidth = radius * 2;
-}
-
-/// 保留原始数据索引，零值扇区没有图层且不会被命中。
-- (void)setStaticSliceAtIndex:(NSUInteger)index selected:(BOOL)selected {
-    if (index == NSNotFound) return;
-    CAShapeLayer *slice = _staticSlices[@(index)];
-    if (!slice) return;
-    CGFloat start = index ? _endAngles[index - 1].doubleValue : 0;
+    area = CGRectIntegral(area);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    [self setStaticSlice:slice start:start end:_endAngles[index].doubleValue selected:selected];
+    _sectorsLayer.bounds = area;
+    _sectorsLayer.position = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area));
+    _sectorsLayer.selectedIndex = index;
+    _sectorsLayer.selectedExpansion = expansion;
+    _sectorsLayer.selectedOffset = offset;
+    _sectorsLayer.selectionOverlaps = index != NSNotFound && _didClickType != JHPieChartDidClickTranslateToBig &&
+                                     self.positionChangeLengthWhenClick < 0;
+    [_sectorsLayer layoutRevealMask];
+    [_sectorsLayer setNeedsDisplay];
     [CATransaction commit];
 }
 
@@ -335,23 +436,9 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 - (void)judgeWhitchOneIsNowAngle:(CGFloat)angle andShowPoint:(CGPoint)point {
     NSUInteger i = [self sliceIndexAtAngle:angle];
     if (i == NSNotFound) return;
-    if (_animatingSlice && i >= (NSUInteger)_animatingSlice.tag) return;
+    if (![_sectorsLayer canSelectSector:i]) return;
     BOOL deselect = _saveIndex == i;
-    if (_staticSlices) {
-        [self setStaticSliceAtIndex:_saveIndex selected:NO];
-        if (!deselect) [self setStaticSliceAtIndex:i selected:YES];
-    } else if (_didClickType == JHPieChartDidClickTranslateToBig) {
-        if (_saveIndex != NSNotFound) [_layersArr[_saveIndex] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
-        if (!deselect) [_layersArr[i] itemDidClickWithRediusChange:self.positionChangeLengthWhenClick];
-    } else {
-        if (_saveIndex != NSNotFound) _layersArr[_saveIndex].center = self.chartOrigin;
-        if (!deselect) {
-            CGFloat start = i ? _endAngles[i - 1].doubleValue : 0;
-            CGFloat middle = (start + _endAngles[i].doubleValue) / 2;
-            _layersArr[i].center = CGPointMake(self.chartOrigin.x + cos(middle) * self.positionChangeLengthWhenClick,
-                                               self.chartOrigin.y + sin(middle) * self.positionChangeLengthWhenClick);
-        }
-    }
+    [self updateSectorsForSelection:deselect ? NSNotFound : i];
     _saveIndex = deselect ? NSNotFound : (NSInteger)i;
     _spokenIndex = deselect ? -1 : (NSInteger)i;
     self.accessibilityValue = deselect ? self.chartAccessibilitySummary : [self descriptionAtIndex:i];
