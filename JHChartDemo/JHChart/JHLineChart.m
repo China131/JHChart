@@ -729,21 +729,29 @@ typedef struct {
     if (_showXDescVertical) {
         CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(_xDescMaxWidth, CGFLOAT_MAX)
                                            textFont:self.xDescTextFontSize aimString:text];
-        CGFloat halfWidth = (fabs(cos(_xDescriptionAngle)) * size.width + fabs(sin(_xDescriptionAngle)) * size.height) / 2;
-        if (point.x - halfWidth < previousEnd) return previousEnd;
+        size = CGSizeMake(ceil(size.width), ceil(size.height));
+        CGFloat cosine = fabs(cos(_xDescriptionAngle)), sine = fabs(sin(_xDescriptionAngle));
+        CGFloat width = cosine * size.width + sine * size.height;
+        CGFloat height = sine * size.width + cosine * size.height;
+        if (width > self.bounds.size.width || height > self.bounds.size.height) return previousEnd;
+        CGRect frame = JHChartFrameInsideBounds(CGRectMake(point.x - width / 2,
+            point.y + 2 + (size.height - height) / 2, width, height), self.bounds);
+        if (CGRectGetMinX(frame) < previousEnd) return previousEnd;
         CGContextSaveGState(context);
-        CGContextTranslateCTM(context, point.x, point.y + 2 + size.height / 2);
+        CGContextTranslateCTM(context, CGRectGetMidX(frame), CGRectGetMidY(frame));
         CGContextRotateCTM(context, _xDescriptionAngle);
         [self drawText:text context:context atPoint:CGRectMake(-size.width / 2, -size.height / 2, ceil(size.width), ceil(size.height))
              WithColor:_xAndYNumberColor font:[UIFont systemFontOfSize:self.xDescTextFontSize]];
         CGContextRestoreGState(context);
-        return point.x + halfWidth + 2;
+        return CGRectGetMaxX(frame) + 2;
     } else {
-        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:text];
-        if (point.x - size.width / 2 < previousEnd) return previousEnd;
-        [self drawText:text andContext:context atPoint:CGPointMake(point.x - size.width / 2, point.y + 2)
-             WithColor:_xAndYNumberColor andFontSize:self.xDescTextFontSize];
-        return point.x + size.width / 2 + 2;
+        UIFont *font = [UIFont systemFontOfSize:self.xDescTextFontSize];
+        CGFloat width = MIN(self.bounds.size.width, ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width));
+        CGRect frame = JHChartFrameInsideBounds(CGRectMake(point.x - width / 2, point.y + 2,
+                                                          width, ceil(font.lineHeight)), self.bounds);
+        if (CGRectGetMinX(frame) < previousEnd) return previousEnd;
+        [self drawBoundedAxisLabel:text frame:frame color:_xAndYNumberColor font:font context:context];
+        return CGRectGetMaxX(frame) + 2;
     }
 }
 

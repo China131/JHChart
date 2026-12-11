@@ -39,7 +39,7 @@
 /// 布局统一使用图表内边距。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    _treeTable.frame = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    _treeTable.frame = JHChartInsetPlot(self.bounds, self.contentInsets);
 }
 
 /// 新树重建展开状态，再按深度优先顺序展示可见行。

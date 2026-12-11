@@ -14,9 +14,10 @@ typedef struct {
     CGFloat x;
 } JHHorizontalTick;
 
-/// 优先居中显示刻度文字，在视图边缘调整起点以免末字符被裁切。
-static CGFloat JHAxisLabelLeft(CGFloat center, CGFloat width, CGRect bounds) {
-    return MAX(CGRectGetMinX(bounds), MIN(center - width / 2, CGRectGetMaxX(bounds) - width));
+/// 根据实际字形宽度和视图边界分配单行刻度空间。
+static CGRect JHHorizontalLabelFrame(NSString *text, UIFont *font, CGPoint anchor, CGRect bounds) {
+    CGFloat width = MIN(CGRectGetWidth(bounds), ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width));
+    return JHChartFrameInsideBounds(CGRectMake(anchor.x - width / 2, anchor.y, width, ceil(font.lineHeight)), bounds);
 }
 
 static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
@@ -78,7 +79,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
                  labelOffset:(CGFloat)labelOffset
                    position:(CGFloat (^)(NSUInteger index))position
                     context:(CGContextRef)context {
-    if (!ticks.count || !position || !isfinite(width) || !isfinite(origin.x)) return;
+    if (!ticks.count || !position || !isfinite(width) || width <= 0 || !isfinite(origin.x)) return;
     CGFloat spacing = MAX(2, width / 4096);
     NSUInteger count = (NSUInteger)floor(MAX(0, width) / spacing) + 1;
     __attribute__((objc_precise_lifetime)) NSMutableData *slotsData =
@@ -99,15 +100,13 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     }
     if (first == NSNotFound) return;
 
-    CGFloat fontSize = self.xDescTextFontSize;
+    UIFont *font = [UIFont systemFontOfSize:self.xDescTextFontSize];
     CGRect bounds = self.bounds;
-    CGFloat lineHeight = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
-    CGFloat labelY = MAX(origin.y, MIN(origin.y + labelOffset, CGRectGetMaxY(bounds) - lineHeight));
+    CGFloat labelY = origin.y + labelOffset;
     CGFloat lastLabelLeft = CGFLOAT_MAX;
     if (first != last) {
         NSString *lastLabel = [ticks[rightmost.indexPlusOne - 1] description];
-        CGFloat lastLabelWidth = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:lastLabel].width;
-        lastLabelLeft = JHAxisLabelLeft(rightmost.x, lastLabelWidth, bounds);
+        lastLabelLeft = CGRectGetMinX(JHHorizontalLabelFrame(lastLabel, font, CGPointMake(rightmost.x, labelY), bounds));
         slots[last] = rightmost;
     }
 
@@ -118,13 +117,11 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
         if (!tick.indexPlusOne) continue;
         BOOL endpoint = i == first || i == last;
         NSString *label = nil;
-        CGFloat labelLeft = 0, labelRight = 0;
-        if (tick.x >= labelEnd && (endpoint || tick.x < lastLabelLeft)) {
+        CGRect labelFrame = CGRectZero;
+        if (bounds.size.height >= font.lineHeight && tick.x >= labelEnd && (endpoint || tick.x < lastLabelLeft)) {
             label = [ticks[tick.indexPlusOne - 1] description];
-            CGFloat labelWidth = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:fontSize aimString:label].width;
-            labelLeft = JHAxisLabelLeft(tick.x, labelWidth, bounds);
-            labelRight = labelLeft + labelWidth;
-            if (labelLeft < labelEnd || (!endpoint && labelRight + 2 > lastLabelLeft)) label = nil;
+            labelFrame = JHHorizontalLabelFrame(label, font, CGPointMake(tick.x, labelY), bounds);
+            if (CGRectGetMinX(labelFrame) < labelEnd || (!endpoint && CGRectGetMaxX(labelFrame) + 2 > lastLabelLeft)) label = nil;
         }
         if (endpoint || label || (tick.x - lastTick >= 2 && rightmost.x - tick.x >= 2)) {
             [self drawLineWithContext:context andStarPoint:CGPointMake(tick.x, origin.y)
@@ -132,10 +129,23 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
             lastTick = tick.x;
         }
         if (label) {
-            [self drawText:label andContext:context atPoint:CGPointMake(labelLeft, labelY)
-                 WithColor:color andFontSize:fontSize];
-            labelEnd = labelRight + 2;
+            [self drawBoundedAxisLabel:label frame:labelFrame color:color font:font context:context];
+            labelEnd = CGRectGetMaxX(labelFrame) + 2;
         }
+    }
+}
+
+/// 足够宽时沿用原来的单行绘制，超宽文本在完整字形边界截断。
+- (void)drawBoundedAxisLabel:(NSString *)text frame:(CGRect)frame color:(UIColor *)color
+                        font:(UIFont *)font context:(CGContextRef)context {
+    if (frame.size.height < font.lineHeight || CGRectIsEmpty(frame)) return;
+    if ([text sizeWithAttributes:@{NSFontAttributeName:font}].width <= frame.size.width) {
+        [self drawText:text andContext:context atPoint:frame.origin WithColor:color andFontSize:font.pointSize];
+    } else {
+        NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+        paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+        [text drawInRect:frame withAttributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:color,
+                                               NSParagraphStyleAttributeName:paragraph}];
     }
 }
 
@@ -442,7 +452,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 - (AXChartDescriptor *)accessibilityChartDescriptor {
     if (_accessibilityChartDescriptor) return _accessibilityChartDescriptor;
     if (!_generatedChartDescriptor) _generatedChartDescriptor = [self makeChartAccessibilityDescriptor];
-    _generatedChartDescriptor.contentFrame = [self convertRect:UIEdgeInsetsInsetRect(self.bounds, self.contentInsets) toView:self.superview];
+    _generatedChartDescriptor.contentFrame = [self convertRect:JHChartInsetPlot(self.bounds, self.contentInsets) toView:self.superview];
     return _generatedChartDescriptor;
 }
 

@@ -150,11 +150,14 @@ static double JHRadarValue(id value) {
 
 /// 根据短边确定半径，为雷达维度名称保留可点击空间。
 - (void)updateRadarGeometry {
-    CGFloat size = MIN(CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds));
-    _chartRadius = MAX(0, (size - 100) / 2);
     if (!_customOrigin) {
         [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
     }
+    CGPoint origin = self.chartOrigin;
+    CGFloat available = MIN(MIN(origin.x - CGRectGetMinX(self.bounds), CGRectGetMaxX(self.bounds) - origin.x),
+                            MIN(origin.y - CGRectGetMinY(self.bounds), CGRectGetMaxY(self.bounds) - origin.y));
+    CGFloat margin = MIN(50, available / 2);
+    _chartRadius = MAX(0, available - margin);
 }
 
 /// 尺寸变化时重建当前图形和标签，避免继续点击旧位置。
@@ -227,7 +230,7 @@ static double JHRadarValue(id value) {
         for (NSUInteger i = 0; i < MIN(count, values.count); i++) {
             double value = JHRadarValue(values[i]);
             if (!isfinite(value)) continue;
-            CGFloat fraction = MIN(value, self.perfectNumber) / self.perfectNumber;
+            CGFloat fraction = MAX(0, MIN(value, self.perfectNumber)) / self.perfectNumber;
             CGPoint direction = axes[i];
             CGFloat x = origin.x + direction.x * _chartRadius * fraction;
             CGFloat y = origin.y + direction.y * _chartRadius * fraction;

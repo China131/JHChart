@@ -36,6 +36,7 @@ typedef struct {
 @property (nonatomic) CGPoint center;
 @property (nonatomic) CGFloat radius;
 @property (nonatomic) CGFloat ringWidth;
+@property (nonatomic) BOOL joinsSegments;
 @end
 
 @implementation JHRingSegmentLayer
@@ -43,11 +44,30 @@ typedef struct {
 /// 静态密集圆环在同一块画布中按原顺序绘制，各段仍保留自己的颜色和间距。
 - (void)drawInContext:(CGContextRef)context {
     const JHRingArc *arcs = _arcs.bytes;
+    if (_joinsSegments) {
+        CGContextSaveGState(context);
+        CGContextBeginTransparencyLayer(context, NULL);
+        CGContextSetBlendMode(context, kCGBlendModePlusLighter);
+    }
     CGContextSetLineWidth(context, _ringWidth);
     for (NSUInteger i = 0; i < _colors.count; i++) {
-        CGContextSetStrokeColorWithColor(context, _colors[i].CGColor);
-        CGContextAddArc(context, _center.x, _center.y, _radius, arcs[i].start, arcs[i].end, NO);
+        UIColor *color = _colors[i];
+        CGFloat start = arcs[i].start, end = arcs[i].end;
+        // 同色连续弧只描边一次，整圈闭合时也保留相同的透明度。
+        while (_joinsSegments && i + 1 < _colors.count && CGColorEqualToColor(color.CGColor, _colors[i + 1].CGColor))
+            end = arcs[++i].end;
+        CGContextSetStrokeColorWithColor(context, color.CGColor);
+        if (end - start >= 2 * M_PI - 1e-12) {
+            CGContextStrokeEllipseInRect(context, CGRectMake(_center.x - _radius, _center.y - _radius,
+                                                            _radius * 2, _radius * 2));
+            continue;
+        }
+        CGContextAddArc(context, _center.x, _center.y, _radius, start, end, NO);
         CGContextStrokePath(context);
+    }
+    if (_joinsSegments) {
+        CGContextEndTransparencyLayer(context);
+        CGContextRestoreGState(context);
     }
 }
 
@@ -101,7 +121,7 @@ typedef struct {
     _customOrigin = YES;
 }
 
-/// 密集圆环沿用已有弧段，仅按新的显示倍率重画位图。
+/// 共用画布沿用已有弧段，仅按新的显示倍率重画位图。
 - (void)setContentScaleFactor:(CGFloat)contentScaleFactor {
     [super setContentScaleFactor:contentScaleFactor];
     CALayer *canvas = _segmentsLayer.sublayers.firstObject;
@@ -219,18 +239,35 @@ typedef struct {
         [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + plotHeight / 2)];
     }
     _renderedOrigin = self.chartOrigin;
-    _renderedRingWidth = _ringWidth;
-    _radius = MAX(0, MIN(width, plotHeight - 60 * k_Width_Scale) / 4);
+    CGRect plot = (CGRect){self.bounds.origin, {width, plotHeight}};
+    CGFloat available = MIN(MIN(_renderedOrigin.x - CGRectGetMinX(plot), CGRectGetMaxX(plot) - _renderedOrigin.x),
+                            MIN(_renderedOrigin.y - CGRectGetMinY(plot), CGRectGetMaxY(plot) - _renderedOrigin.y));
+    _radius = MAX(0, MIN(MIN(width, plotHeight - 60 * k_Width_Scale) / 4, available * 0.75));
+    // 描边沿圆弧两侧扩张，紧凑画布要同时保住内缘和外缘。
+    CGFloat maximumWidth = 2 * MIN(_radius, available - _radius);
+    _renderedRingWidth = isfinite(_ringWidth) ? MAX(0, MIN(_ringWidth, maximumWidth)) : 0;
     [self setNeedsDisplay];
-    if (_radius <= 0) return;
+    if (_radius <= 0 || _renderedRingWidth <= 0) return;
 
     _segmentsLayer = [CALayer layer];
     [self.layer addSublayer:_segmentsLayer];
     CGFloat outerRadius = _radius + _renderedRingWidth / 2;
-    BOOL dense = !animated && _visibleSegmentCount >= 64 && _renderedRingWidth > 0 &&
-                 outerRadius <= MAX(width, height);
-    NSMutableData *arcs = dense ? [NSMutableData dataWithCapacity:_visibleSegmentCount * sizeof(JHRingArc)] : nil;
-    NSMutableArray<UIColor *> *colors = dense ? [NSMutableArray arrayWithCapacity:_visibleSegmentCount] : nil;
+    BOOL joinsSegments = _itemsSpace == 0;
+    BOOL collectsArcs = joinsSegments || (!animated && _visibleSegmentCount >= 64);
+    NSMutableData *arcs = collectsArcs ? [NSMutableData dataWithCapacity:_visibleSegmentCount * sizeof(JHRingArc)] : nil;
+    NSMutableArray<UIColor *> *colors = collectsArcs ? [NSMutableArray arrayWithCapacity:_visibleSegmentCount] : nil;
+    BOOL replacesAnimation = animated && joinsSegments;
+    if (replacesAnimation) {
+        [CATransaction begin];
+        __weak JHRingChart *weakSelf = self;
+        CALayer *currentSegments = _segmentsLayer;
+        [CATransaction setCompletionBlock:^{
+            JHRingChart *chart = weakSelf;
+            if (!chart || chart.segmentsLayer != currentSegments) return;
+            currentSegments.sublayers = nil;
+            [chart addSegmentCanvas:arcs colors:colors outerRadius:outerRadius joinsSegments:YES];
+        }];
+    }
     BOOL outside = _renderedLabelPosition == JHRingChartLabelPositionOutside;
     NSMutableArray<NSNumber *> *angles = outside ? [NSMutableArray arrayWithCapacity:_renderedValues.count] : nil;
     NSMutableArray<NSNumber *> *left = outside ? [NSMutableArray array] : nil;
@@ -245,20 +282,23 @@ typedef struct {
         }
         if (angle > 0) {
             UIColor *color = [self colorForSegment:i];
-            if (dense) {
+            if (collectsArcs) {
                 JHRingArc arc = {start, start + angle};
                 [arcs appendBytes:&arc length:sizeof(arc)];
                 [colors addObject:color];
-            } else {
-                [self addSegmentFrom:start to:start + angle color:color animated:animated];
             }
+            if (animated || !collectsArcs) [self addSegmentFrom:start to:start + angle color:color animated:animated];
             start += angle + _itemsSpace;
         }
     }
     _outsideAngles = angles;
     _leftLabels = left;
     _rightLabels = right;
-    if (arcs.length) [self addDenseSegments:arcs colors:colors outerRadius:outerRadius];
+    if (replacesAnimation) {
+        [CATransaction commit];
+    } else if (arcs.length) {
+        [self addSegmentCanvas:arcs colors:colors outerRadius:outerRadius joinsSegments:joinsSegments];
+    }
 }
 
 /// 少量或带动画的扇段沿用独立描边图层。
@@ -280,7 +320,8 @@ typedef struct {
 }
 
 /// 位图只覆盖圆环外沿，圆心仍可由调用方指定。
-- (void)addDenseSegments:(NSData *)arcs colors:(NSArray<UIColor *> *)colors outerRadius:(CGFloat)outerRadius {
+- (void)addSegmentCanvas:(NSData *)arcs colors:(NSArray<UIColor *> *)colors outerRadius:(CGFloat)outerRadius
+            joinsSegments:(BOOL)joinsSegments {
     CGRect frame = CGRectIntegral(CGRectInset((CGRect){_renderedOrigin, CGSizeZero}, -outerRadius - 1, -outerRadius - 1));
     JHRingSegmentLayer *canvas = [JHRingSegmentLayer layer];
     canvas.frame = frame;
@@ -290,6 +331,7 @@ typedef struct {
     canvas.ringWidth = _renderedRingWidth;
     canvas.arcs = arcs;
     canvas.colors = colors;
+    canvas.joinsSegments = joinsSegments;
     [_segmentsLayer addSublayer:canvas];
     [canvas setNeedsDisplay];
 }

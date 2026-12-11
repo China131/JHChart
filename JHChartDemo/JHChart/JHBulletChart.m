@@ -65,7 +65,7 @@
 
 /// 按当前绘图区的行高命中原始条目。
 - (NSUInteger)itemIndexAtPoint:(CGPoint)point {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_displayItems.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
     CGFloat height = plot.size.height - (plot.size.height >= 55 ? 16 : 0);
     CGFloat y = point.y - CGRectGetMinY(plot);
@@ -75,7 +75,7 @@
 
 /// 绘制共享零点、定性区间、实际值和目标线。
 - (void)drawRect:(CGRect)rect {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_displayItems.count || CGRectIsEmpty(plot)) return;
     CGFloat titleWidth = floor(plot.size.width * 0.25);
     CGFloat left = CGRectGetMinX(plot) + titleWidth, width = plot.size.width - titleWidth;
@@ -115,18 +115,16 @@
             MAX(0, titleWidth - 4), font.lineHeight) WithColor:UIColor.darkGrayColor font:font];
     }
     if (axisHeight > 0) {
-        UIFont *caption = [UIFont systemFontOfSize:9];
-        CGFloat y = CGRectGetMaxY(plot) - axisHeight + 2;
+        NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:5];
         for (NSUInteger tick = 0; tick <= 4; tick++) {
             CGFloat fraction = tick / 4.0;
             double value = (_minimum + (_maximum - _minimum) * fraction) * _scaleUnit;
-            if (!isfinite(value)) continue;
-            NSString *label = [NSString stringWithFormat:@"%.4g", value];
-            CGFloat textWidth = ceil([label sizeWithAttributes:@{NSFontAttributeName:caption}].width);
-            CGFloat x = MIN(CGRectGetMaxX(plot) - textWidth, left + width * fraction - textWidth / 2);
-            [self drawText:label context:context atPoint:CGRectMake(x, y, textWidth, caption.lineHeight)
-                 WithColor:UIColor.darkGrayColor font:caption];
+            [labels addObject:isfinite(value) ? [NSString stringWithFormat:@"%.4g", value] : @""];
         }
+        [self drawHorizontalTicks:labels origin:CGPointMake(left, CGRectGetMaxY(plot) - axisHeight)
+                            width:width labelOffset:2 position:^CGFloat(NSUInteger index) {
+            return left + width * index / 4.0;
+        } context:context];
     }
 }
 /// 返回绘制时提交的实际值和目标，缺测项不作为零读出。

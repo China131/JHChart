@@ -66,7 +66,7 @@
     UIEdgeInsets insets = self.contentInsets;
     insets.top += 52;
     insets.bottom += 20;
-    return UIEdgeInsetsInsetRect(self.bounds, insets);
+    return JHChartInsetPlot(self.bounds, insets);
 }
 
 /// 行点击同时覆盖类别和哑铃两端。
@@ -80,6 +80,19 @@
 - (NSUInteger)itemIndexAtPoint:(CGPoint)point {
     NSUInteger row = [self displayRowAtPoint:point];
     return row == NSNotFound ? NSNotFound : _displayIndexes[row].unsignedIntegerValue;
+}
+
+/// 选中读数与图例、绘图区使用同一套局部坐标，旋转时保留当前选择。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self layoutReadout];
+}
+
+- (void)layoutReadout {
+    CGRect body = [self bodyRect];
+    if (!_readout) return;
+    if (CGRectIsEmpty(body)) { _readout.hidden = YES; return; }
+    _readout.frame = CGRectMake(body.origin.x, body.origin.y - 28, body.size.width, 21);
 }
 
 /// 点击时呈现两个原值及有符号差值。
@@ -99,8 +112,7 @@
         _readout.userInteractionEnabled = NO;
         [self addSubview:_readout];
     }
-    _readout.frame = CGRectMake(self.contentInsets.left, CGRectGetMinY([self bodyRect]) - 28,
-                                MAX(0, CGRectGetWidth(self.bounds) - self.contentInsets.left - self.contentInsets.right), 21);
+    [self layoutReadout];
     double change = item.secondValue - item.firstValue;
     _readout.text = isfinite(change) ?
         [NSString localizedStringWithFormat:@"%@   %.6g → %.6g   (%+.6g)", item.title, item.firstValue, item.secondValue, change] :
@@ -118,6 +130,7 @@
     CGFloat rowHeight = body.size.height / _displayItems.count;
     UIColor *first = _firstColor ?: UIColor.blueColor, *second = _secondColor ?: UIColor.orangeColor;
     UIFont *font = [UIFont systemFontOfSize:11];
+    UIFont *rowFont = [UIFont systemFontOfSize:MIN(11, MAX(7, floor(rowHeight * 0.75)))];
     [self drawText:_firstTitle ?: NSLocalizedString(@"First", nil) context:context
            atPoint:CGRectMake(body.origin.x, body.origin.y - 46, body.size.width / 2, 16) WithColor:first font:font];
     [self drawText:_secondTitle ?: NSLocalizedString(@"Second", nil) context:context
@@ -130,8 +143,11 @@
         CGFloat a = left + width * (span ? (item.firstValue / _unit - _minimum) / span : 0.5);
         CGFloat b = left + width * (span ? (item.secondValue / _unit - _minimum) / span : 0.5);
         CGFloat radius = MIN(5, rowHeight * 0.30);
-        [self drawText:item.title context:context atPoint:CGRectMake(body.origin.x, y - 7, left - body.origin.x - 3, 14)
-             WithColor:self.xAndYLineColor font:font];
+        CGFloat labelHeight = ceil(rowFont.lineHeight);
+        if (labelHeight <= rowHeight) {
+            [self drawBoundedAxisLabel:item.title frame:CGRectMake(body.origin.x, y - labelHeight / 2,
+                left - body.origin.x - 3, labelHeight) color:self.xAndYLineColor font:rowFont context:context];
+        }
         [self drawLineWithContext:context andStarPoint:CGPointMake(a, y) andEndPoint:CGPointMake(b, y)
                  andIsDottedLine:NO andColor:UIColor.grayColor];
         CGContextSetFillColorWithColor(context, first.CGColor);
@@ -141,14 +157,15 @@
         CGContextFillEllipseInRect(context, CGRectMake(b - radius, y - radius, 2 * radius, 2 * radius));
     }
     NSUInteger ticks = _maximum == _minimum ? 0 : 4;
+    NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:ticks + 1];
     for (NSUInteger i = 0; i <= ticks; i++) {
         CGFloat fraction = ticks ? i / (CGFloat)ticks : 0.5;
         double n = (_minimum * (1 - fraction) + _maximum * fraction) * _unit;
-        CGFloat x = left + width * fraction;
-        CGFloat labelWidth = MIN(60, width / 4 + 2);
-        [self drawText:[NSString stringWithFormat:@"%.3g", n] context:context
-               atPoint:CGRectMake(x - labelWidth / 2, CGRectGetMaxY(body) + 4, labelWidth, 15)
-              WithColor:self.xAndYLineColor font:font];
+        [labels addObject:[NSString stringWithFormat:@"%.3g", n]];
     }
+    [self drawHorizontalTicks:labels origin:CGPointMake(left, CGRectGetMaxY(body))
+                        width:width labelOffset:4 position:^CGFloat(NSUInteger index) {
+        return left + width * (ticks ? index / (CGFloat)ticks : 0.5);
+    } context:context];
 }
 @end

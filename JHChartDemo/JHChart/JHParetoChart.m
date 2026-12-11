@@ -64,7 +64,7 @@
     insets.left = MAX(42, insets.left);
     insets.right = MAX(40, insets.right);
     insets.bottom = MAX(28, insets.bottom);
-    return UIEdgeInsetsInsetRect(self.bounds, insets);
+    return JHChartInsetPlot(self.bounds, insets);
 }
 
 /// 由绘图区槽位还原业务分类索引。

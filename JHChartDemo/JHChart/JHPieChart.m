@@ -395,7 +395,9 @@ static NSArray<UIColor *> *JHPiePalette(void) {
                                2 * _chartArcLength, 2 * _chartArcLength);
     CGRect area = circle;
     if (index != NSNotFound) {
-        CGFloat length = self.positionChangeLengthWhenClick;
+        CGFloat requested = self.positionChangeLengthWhenClick;
+        CGFloat limit = MAX(CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds));
+        CGFloat length = isfinite(requested) ? MAX(-limit, MIN(limit, requested)) : 0;
         if (_didClickType == JHPieChartDidClickTranslateToBig) {
             expansion = 2 * length;
             if (expansion > 0) area = CGRectInset(circle, -expansion, -expansion);
@@ -406,7 +408,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
             area = CGRectUnion(area, CGRectOffset(circle, offset.x, offset.y));
         }
     }
-    area = CGRectIntegral(area);
+    area = CGRectIntersection(CGRectIntegral(area), self.bounds);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _sectorsLayer.bounds = area;
@@ -443,8 +445,23 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     _spokenIndex = deselect ? -1 : (NSInteger)i;
     self.accessibilityValue = deselect ? self.chartAccessibilitySummary : [self descriptionAtIndex:i];
     _showInfoView.hidden = deselect;
-    if (!deselect) [_showInfoView updateFrameTo:(CGRect){point, _showInfoView.bounds.size}
-                                     andBGColor:[self colorAtIndex:i] andShowContentString:[self descriptionAtIndex:i]];
+    if (!deselect) [self showTooltipForSector:i atPoint:point];
+}
+
+/// 提示框以触点为中心，在靠近圆周时移入图表内，保留完整的文本区域。
+- (void)showTooltipForSector:(NSUInteger)index atPoint:(CGPoint)point {
+    _showInfoView.showContentString = [self descriptionAtIndex:index];
+    CGRect bounds = [_pieForeView convertRect:self.bounds fromView:self];
+    if (_showInfoView.bounds.size.width > bounds.size.width || _showInfoView.bounds.size.height > bounds.size.height) {
+        _showInfoView.hidden = YES;
+        return;
+    }
+    CGRect desired = CGRectMake(point.x - _showInfoView.bounds.size.width / 2,
+                                point.y - _showInfoView.bounds.size.height / 2,
+                                _showInfoView.bounds.size.width, _showInfoView.bounds.size.height);
+    CGRect frame = JHChartFrameInsideBounds(desired, bounds);
+    _showInfoView.layer.borderColor = [self colorAtIndex:index].CGColor;
+    [UIView animateWithDuration:0.5 animations:^{ self.showInfoView.frame = frame; }];
 }
 
 /// 逐个读取饼图类别和占比。

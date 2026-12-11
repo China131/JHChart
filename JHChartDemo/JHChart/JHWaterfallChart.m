@@ -103,7 +103,7 @@ typedef struct {
 - (void)drawRect:(CGRect)rect {
     const JHWaterfallStep *steps = _renderedSteps.bytes;
     NSUInteger count = _renderedSteps.length / sizeof(JHWaterfallStep);
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!count || plot.size.width <= 0 || plot.size.height <= 0) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat slotWidth = plot.size.width / count;
@@ -165,7 +165,7 @@ typedef struct {
 /// 按类别返回原始方向的增减值与累计值，跳过无效类别。
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     const JHWaterfallStep *steps = _renderedSteps.bytes;
-    NSUInteger index = JHChartSlotAtPoint(point, UIEdgeInsetsInsetRect(self.bounds, self.contentInsets),
+    NSUInteger index = JHChartSlotAtPoint(point, JHChartInsetPlot(self.bounds, self.contentInsets),
                                           _renderedSteps.length / sizeof(JHWaterfallStep), NO);
     if (index == NSNotFound || !steps[index].visible) return nil;
     NSMutableDictionary *readings = [@{@"Total":@(steps[index].end)} mutableCopy];

@@ -191,7 +191,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 /// 绘制轨道、色段和刻度，读数仍在表盘层时一并绘制。
 - (void)drawRect:(CGRect)rect {
     if (!_hasScale) return;
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     CGPoint center;
     CGFloat radius = [self gaugeRadiusInPlot:plot center:&center];
     if (radius <= 0) return;
@@ -218,7 +218,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 - (void)drawGaugeReadout {
     if (!_hasScale || !isfinite(_displayedValue)) return;
     CGPoint center;
-    CGFloat radius = [self gaugeRadiusInPlot:UIEdgeInsetsInsetRect(self.bounds, self.contentInsets) center:&center];
+    CGFloat radius = [self gaugeRadiusInPlot:JHChartInsetPlot(self.bounds, self.contentInsets) center:&center];
     if (radius > 0) [self drawNeedleAtCenter:center radius:radius context:UIGraphicsGetCurrentContext()];
 }
 
@@ -271,7 +271,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     if (!_hasScale || !isfinite(_displayedValue) || !CGRectContainsPoint(self.bounds, point)) return nil;
     CGPoint center;
-    CGFloat radius = [self gaugeRadiusInPlot:UIEdgeInsetsInsetRect(self.bounds, self.contentInsets) center:&center];
+    CGFloat radius = [self gaugeRadiusInPlot:JHChartInsetPlot(self.bounds, self.contentInsets) center:&center];
     if (radius <= 0 || hypot(point.x - center.x, point.y - center.y) > radius + 6) return nil;
     NSString *title = self.chartTitle ?: NSLocalizedString(@"Gauge", nil);
     if (_unit.length) title = [NSString stringWithFormat:@"%@ (%@)", title, _unit];

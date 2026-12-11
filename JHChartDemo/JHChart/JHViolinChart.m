@@ -185,7 +185,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
 }
 /// 为类别名称留出下边距。
 - (CGRect)plotBeforeValueAxis {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     plot.size.height = MAX(0, plot.size.height - 18);
     return plot;
 }

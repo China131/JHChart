@@ -954,7 +954,6 @@ ring.fillColorArray = JHDemoPalette();
 JHTableChart *table = [[JHTableChart alloc] initWithFrame:JHDemoPlotFrame(frame, 0)];
 JHStyleDemoTable(table);
 table.colTitleArr = @[@"Product", @"Stock", @"Reorder", @"Status"];
-table.colWidthArr = @[@92, @58, @70, @78];
 table.bodyTextColorArr = @[JHDemoColor(0x18243A), JHDemoColor(0x18243A), JHDemoColor(0x18243A), JHDemoColor(0x00786F)];
 table.dataArr = @[
     @[@"Studio", @"148", @"40", @"Ready"],

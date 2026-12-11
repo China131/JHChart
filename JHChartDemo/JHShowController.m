@@ -224,8 +224,8 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     CGFloat legendHeight = self.exampleLegend ? 50 : 0;
     self.exampleCard.frame = CGRectMake(origin.x, origin.y, width, JHDemoCardHeader + height + legendHeight + JHDemoCardInset);
     self.exampleHeading.frame = CGRectMake(JHDemoCardInset, 12, innerWidth, 28);
-    self.exampleDetail.frame = CGRectMake(JHDemoCardInset, 39, innerWidth, 25);
-    self.exampleRule.frame = CGRectMake(JHDemoCardInset, 67, innerWidth, 1);
+    self.exampleDetail.frame = CGRectMake(JHDemoCardInset, 39, innerWidth, 30);
+    self.exampleRule.frame = CGRectMake(JHDemoCardInset, 70, innerWidth, 1);
     self.exampleLegend.frame = CGRectMake(JHDemoCardInset + 6, JHDemoCardHeader + height,
                                          MAX(0, innerWidth - 12), legendHeight);
     return CGRectMake(JHDemoCardInset, JHDemoCardHeader, innerWidth, height);
@@ -502,7 +502,6 @@ static void JHStyleDemoTable(JHTableChart *table) {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:[self exampleFrameWithHeight:0]];
     JHStyleDemoTable(table);
     table.colTitleArr = @[@"Product", @"Stock", @"Reorder", @"Status"];
-    table.colWidthArr = @[@92, @58, @70, @78];
     table.bodyTextColorArr = @[JHDemoColor(0x18243A), JHDemoColor(0x18243A), JHDemoColor(0x18243A), JHDemoColor(0x00786F)];
     table.dataArr = @[
         @[@"Studio", @"148", @"40", @"Ready"],
@@ -1439,8 +1438,6 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     CGFloat width = CGRectGetWidth(container.bounds);
     UISegmentedControl *mode = [[UISegmentedControl alloc] initWithItems:self.capturesPreview ? @[@"Pan", @"Range"] : @[@"滑动", @"选区"]];
     mode.selectedSegmentIndex = 0;
-    mode.frame = CGRectMake(12, 4, 140, 32);
-    [container addSubview:mode];
 
     JHLineChart *overview = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 85, width, 164)];
     JHLineChart *detail = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 263, width, 161)];
@@ -1498,10 +1495,14 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     self.trendDetail = detail;
     [mode addTarget:self action:@selector(changeTrendMode:) forControlEvents:UIControlEventValueChanged];
     UIButton *append = [UIButton buttonWithType:UIButtonTypeSystem];
-    append.frame = CGRectMake(162, 0, 116, 40);
     [append setTitle:self.capturesPreview ? @"Add minute" : @"追加一分钟" forState:UIControlStateNormal];
     [append addTarget:self action:@selector(appendTrendMinute:) forControlEvents:UIControlEventTouchUpInside];
-    [container addSubview:append];
+    UIStackView *controls = [[UIStackView alloc] initWithArrangedSubviews:@[mode, append]];
+    controls.frame = CGRectMake(12, 4, MAX(0, width - 24), 32);
+    controls.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    controls.distribution = UIStackViewDistributionFillEqually;
+    controls.spacing = 10;
+    [container addSubview:controls];
     [self showExampleChart:container];
     [overview showAnimation];
     [detail showAnimation];

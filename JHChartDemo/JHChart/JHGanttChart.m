@@ -130,7 +130,7 @@ typedef struct {
 
 /// 左侧为任务标题保留空间，右侧是线性时间轴。
 - (CGRect)timelineRect {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     CGFloat titleWidth = MAX(0, MIN(112, plot.size.width * 0.32));
     return CGRectMake(plot.origin.x + titleWidth, plot.origin.y, MAX(0, plot.size.width - titleWidth), MAX(0, plot.size.height));
 }

@@ -100,7 +100,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 
 /// 以边距和模式确定波形画布与零线。
 - (CGRect)plotBounds {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (plot.size.width <= 0 || plot.size.height <= 0) return CGRectZero;
     return plot;
 }

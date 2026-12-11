@@ -1320,10 +1320,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
     JHFinancialPanels panels = { .price = plot };
     if (!count) return panels;
-    CGFloat gap = MIN(10, plot.size.height * 0.08);
+    CGFloat legendHeight = ceil([UIFont systemFontOfSize:self.xDescTextFontSize].lineHeight) + 1;
+    BOOL needsLegend = count > (NSUInteger)_showsVolume || (_showsVolume && _volumeMovingAveragePeriods.count);
+    CGFloat gap = MIN(needsLegend ? MAX(10, legendHeight) : 10, plot.size.height * 0.08);
     CGFloat height = plot.size.height * (count == 1 ? 0.24 : count == 2 ? 0.18 : 0.14);
     if (count > 3) {
-        gap = MIN(10, plot.size.height * 0.15 / count);
+        gap = MIN(legendHeight, plot.size.height * 0.22 / count);
         height = plot.size.height * 0.60 / count - gap;
     }
     CGFloat requested[JHFinancialPanelCount] = {0};
@@ -1340,7 +1342,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     CGRect next = CGRectMake(plot.origin.x, CGRectGetMaxY(panels.price) + gap, plot.size.width, height * ratio);
     if (_showsVolume) {
         panels.volume = next;
-        next.origin.y += height + gap;
+        next.origin.y = CGRectGetMaxY(panels.volume) + gap;
     }
     for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
         if (!requested[i]) continue;
@@ -1874,7 +1876,9 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     CGFloat y = CGRectGetMaxY(plot) - JHFinancialFraction(value, minimum, maximum) * plot.size.height;
     [self drawLineWithContext:context andStarPoint:CGPointMake(CGRectGetMinX(plot), y)
                   andEndPoint:CGPointMake(CGRectGetMaxX(plot), y) andIsDottedLine:YES andColor:self.xAndYLineColor];
-    [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", value] x:CGRectGetMinX(plot) y:y context:context];
+    CGFloat labelHeight = ceil([UIFont systemFontOfSize:self.yDescTextFontSize].lineHeight);
+    if (y - CGRectGetMinY(plot) >= labelHeight / 2 && CGRectGetMaxY(plot) - y >= labelHeight / 2)
+        [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", value] x:CGRectGetMinX(plot) y:y context:context];
 }
 
 /// 不同指标用各自的轴域，共享交互时间轴。KDJ 保留越过 0/100 的 J 值。
@@ -1915,8 +1919,13 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
             maximum = fmin(DBL_MAX, maximum + padding);
             minimum = indicator == JHFinancialIndicatorATR ? fmax(0, minimum - padding) : fmax(-DBL_MAX, minimum - padding);
         }
-        [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", maximum] x:CGRectGetMinX(plot) y:CGRectGetMinY(plot) context:context];
-        [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", minimum] x:CGRectGetMinX(plot) y:CGRectGetMaxY(plot) context:context];
+        CGFloat labelHeight = ceil([UIFont systemFontOfSize:self.yDescTextFontSize].lineHeight);
+        if (plot.size.height >= 2 * labelHeight) {
+            [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", maximum] x:CGRectGetMinX(plot)
+                              y:CGRectGetMinY(plot) + labelHeight / 2 context:context];
+            [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", minimum] x:CGRectGetMinX(plot)
+                              y:CGRectGetMaxY(plot) - labelHeight / 2 context:context];
+        }
     }
     for (NSUInteger i = 0; i < count; i++) {
         [self strokeIndicator:series[i] color:JHFinancialSeriesColor(indicator == JHFinancialIndicatorRSI ? 2 : i)
@@ -2006,7 +2015,8 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
                     index:(NSUInteger)index context:(CGContextRef)context {
     CGFloat x = CGRectGetMinX(plot);
     CGFloat fontSize = self.xDescTextFontSize;
-    CGFloat y = MAX(CGRectGetMinY(self.bounds), CGRectGetMinY(plot) - fontSize - 2);
+    CGFloat y = MAX(CGRectGetMinY(self.bounds),
+                    CGRectGetMinY(plot) - ceil([UIFont systemFontOfSize:fontSize].lineHeight) - 1);
     for (NSUInteger i = 0; i < averages.count; i++) {
         JHFinancialAverage *average = averages[i];
         double value = ((const double *)average.values.bytes)[index];
@@ -2022,9 +2032,14 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
 /// 指标副图在对应面板上方显示数值，包括尚未形成完整窗口时的占位。
 - (void)drawIndicatorLegends:(JHFinancialPanels)panels index:(NSUInteger)index context:(CGContextRef)context {
     CGFloat fontSize = self.xDescTextFontSize, height = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
+    CGFloat previousBottom = CGRectIsEmpty(panels.volume) ? CGRectGetMaxY(panels.price) : CGRectGetMaxY(panels.volume);
     for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
         CGRect plot = panels.studies[i];
         if (CGRectIsEmpty(plot)) continue;
+        CGFloat labelY = CGRectGetMinY(plot) - height - 1;
+        BOOL fits = labelY + 0.001 >= previousBottom;
+        previousBottom = CGRectGetMaxY(plot);
+        if (!fits) continue;
         const JHFinancialPanelDefinition *definition = &JHFinancialPanelDefinitions[i];
         BOOL compactMACD = definition->indicator == JHFinancialIndicatorMACD && plot.size.width < 190;
         NSMutableString *legend = [NSMutableString string];
@@ -2038,7 +2053,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
             }
             [legend appendFormat:@"%@%@ %@", j ? @"  " : @"", name, number];
         }
-        CGRect label = CGRectMake(plot.origin.x, plot.origin.y - height - 1, plot.size.width, height);
+        CGRect label = CGRectMake(plot.origin.x, labelY, plot.size.width, height);
         [self drawText:legend context:context atPoint:label WithColor:JHFinancialSeriesColor(definition->indicator == JHFinancialIndicatorRSI ? 2 : 0)
                   font:[UIFont systemFontOfSize:fontSize]];
     }
@@ -2086,7 +2101,11 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     priceLegend.origin.y -= [self overlayLegendRows] * ceil([UIFont systemFontOfSize:self.xDescTextFontSize].lineHeight);
     [self drawAverageLegend:_priceAverages plot:priceLegend index:index context:context];
     [self drawOverlayLegendInPlot:panels.price index:index context:context];
-    if (!CGRectIsEmpty(panels.volume)) [self drawAverageLegend:_volumeAverages plot:panels.volume index:index context:context];
+    CGFloat legendHeight = ceil([UIFont systemFontOfSize:self.xDescTextFontSize].lineHeight) + 1;
+    if (!CGRectIsEmpty(panels.volume) &&
+        CGRectGetMinY(panels.volume) - CGRectGetMaxY(panels.price) + 0.001 >= legendHeight) {
+        [self drawAverageLegend:_volumeAverages plot:panels.volume index:index context:context];
+    }
     [self drawIndicatorLegends:panels index:index context:context];
     if (_selectedSampleIndex != NSNotFound) {
         [self updateVisibleScaleInPlot:plot];

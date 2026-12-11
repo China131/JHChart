@@ -13,6 +13,27 @@ static void *JHTableViewportObservation = &JHTableViewportObservation;
 static const NSUInteger JHTableMeasurementWidthLimit = 8;
 static const CGFloat JHTableDefaultBodyFontSize = 15;
 
+/// 取位图上下文的实际倍率，让表格长线在 Retina 屏幕上刚好占一个像素。
+static CGFloat JHTableRuleWidth(CGContextRef context) {
+    CGAffineTransform transform = CGContextGetCTM(context);
+    CGFloat scale = hypot(transform.a, transform.b);
+    return scale > 0 ? 1 / scale : 0.3;
+}
+
+/// 仅对垂直于规则线的方向做像素对齐，保留行高、列宽与合并区域的命中坐标。
+static void JHTableAddRule(CGContextRef context, CGPoint start, CGPoint end) {
+    CGPoint aligned = CGContextConvertPointToDeviceSpace(context, start);
+    if (start.x == end.x) {
+        aligned.x = floor(aligned.x) + 0.5;
+        start.x = end.x = CGContextConvertPointToUserSpace(context, aligned).x;
+    } else {
+        aligned.y = floor(aligned.y) + 0.5;
+        start.y = end.y = CGContextConvertPointToUserSpace(context, aligned).y;
+    }
+    CGContextMoveToPoint(context, start.x, start.y);
+    CGContextAddLineToPoint(context, end.x, end.y);
+}
+
 @interface JHTableBackingLayer : CALayer
 @property (nonatomic) BOOL drawsInViewport;
 @end
@@ -319,6 +340,10 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     CGFloat visibleTop = CGRectGetMinY(visibleRect);
     CGFloat visibleBottom = CGRectGetMaxY(visibleRect);
     [self layoutThroughY:visibleBottom];
+    if (_tableWidth <= 0) {
+        [self removeTableContentViews];
+        return;
+    }
     NSUInteger firstRow = [self firstRowEndingAfterY:visibleTop];
     [self measureMergedRowsFrom:firstRow throughY:visibleBottom];
 
@@ -350,19 +375,27 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 
 /// 表格边框、表头和正文分隔线统一使用同一线型与颜色。
 - (void)drawTableRuleFrom:(CGPoint)start to:(CGPoint)end context:(CGContextRef)context {
-    [self drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:NO andColor:_lineColor];
+    CGContextBeginPath(context);
+    JHTableAddRule(context, start, end);
+    CGContextSetStrokeColorWithColor(context, _lineColor.CGColor);
+    CGContextSetLineWidth(context, JHTableRuleWidth(context));
+    CGContextStrokePath(context);
 }
 
-/// 按上、下、左、右的顺序添加表格外框。
+/// 外框沿设备像素内收，保留边界内完整的一像素描边。
 - (void)drawTableBorderInContext:(CGContextRef)context {
-    CGFloat left = _beginSpace;
-    CGFloat right = CGRectGetWidth(self.bounds) - _beginSpace;
-    CGFloat top = _beginSpace;
-    CGFloat bottom = top + _tableHeight;
-    [self drawTableRuleFrom:CGPointMake(left, top) to:CGPointMake(right, top) context:context];
-    [self drawTableRuleFrom:CGPointMake(left, bottom) to:CGPointMake(right, bottom) context:context];
-    [self drawTableRuleFrom:CGPointMake(left, top) to:CGPointMake(left, bottom) context:context];
-    [self drawTableRuleFrom:CGPointMake(right, top) to:CGPointMake(right, bottom) context:context];
+    CGRect border = CGRectMake(_beginSpace, _beginSpace, CGRectGetWidth(self.bounds) - 2 * _beginSpace, _tableHeight);
+    if (border.size.width <= 0 || border.size.height <= 0) return;
+    CGRect device = CGContextConvertRectToDeviceSpace(context, border);
+    CGFloat x = ceil(CGRectGetMinX(device)), y = ceil(CGRectGetMinY(device));
+    CGRect outer = CGRectMake(x, y, floor(CGRectGetMaxX(device)) - x, floor(CGRectGetMaxY(device)) - y);
+    if (outer.size.width <= 0 || outer.size.height <= 0) return;
+    CGContextBeginPath(context);
+    CGContextAddRect(context, CGContextConvertRectToUserSpace(context, outer));
+    if (outer.size.width > 2 && outer.size.height > 2)
+        CGContextAddRect(context, CGContextConvertRectToUserSpace(context, CGRectInset(outer, 1, 1)));
+    CGContextSetFillColorWithColor(context, _lineColor.CGColor);
+    CGContextEOFillPath(context);
 }
 
 /// 绘制可见的表格标题，并返回列标题的起点。
@@ -975,21 +1008,18 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     for (NSUInteger column = 1; column < _columnCount; column++) {
         while (interval < spans.count && NSMaxRange(spans[interval].columns) <= column) interval++;
         if (interval < spans.count && spans[interval].columns.location < column) continue;
-        CGContextMoveToPoint(context, edges[column], top);
-        CGContextAddLineToPoint(context, edges[column], bottom);
+        JHTableAddRule(context, CGPointMake(edges[column], top), CGPointMake(edges[column], bottom));
     }
     CGFloat left = edges[0];
     for (JHTableCellSpan *span in spans) {
         if (row + 1 >= NSMaxRange(span.rows)) continue;
         CGFloat right = edges[span.columns.location];
-        CGContextMoveToPoint(context, left, bottom);
-        CGContextAddLineToPoint(context, right, bottom);
+        JHTableAddRule(context, CGPointMake(left, bottom), CGPointMake(right, bottom));
         left = edges[NSMaxRange(span.columns)];
     }
-    CGContextMoveToPoint(context, left, bottom);
-    CGContextAddLineToPoint(context, edges[_columnCount], bottom);
+    JHTableAddRule(context, CGPointMake(left, bottom), CGPointMake(edges[_columnCount], bottom));
     CGContextSetStrokeColorWithColor(context, _lineColor.CGColor);
-    CGContextSetLineWidth(context, 0.3);
+    CGContextSetLineWidth(context, JHTableRuleWidth(context));
     CGContextStrokePath(context);
 }
 

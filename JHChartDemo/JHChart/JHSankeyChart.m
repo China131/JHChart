@@ -233,7 +233,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     UIEdgeInsets insets = self.contentInsets;
     insets.left = MIN(insets.left, width / 4);
     insets.right = MIN(insets.right, width / 4);
-    return UIEdgeInsetsInsetRect(self.bounds, insets);
+    return JHChartInsetPlot(self.bounds, insets);
 }
 
 /// 放置节点并为每条连线预留与流量成正比的端点高度。

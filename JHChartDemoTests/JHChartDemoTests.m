@@ -2,6 +2,7 @@
 #import <Accessibility/AXAudiograph.h>
 #import "../JHChartDemo/JHChart/JHChartHeader.h"
 #import "../JHChartDemo/JHChart/JHFinancialIndicatorsInternal.h"
+#import "../JHChartDemo/JHChart/JHChartRenderingInternal.h"
 #import "../JHChartDemo/JHChart/JHMarkerPixels.h"
 #import "../JHChartDemo/JHChart/JHColumnItem.h"
 #import "../JHChartDemo/JHChart/JHIndexPath.h"
@@ -285,12 +286,22 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @property (nonatomic, strong) NSMutableArray<NSString *> *drawnText;
 @property (nonatomic, strong) NSMutableArray<NSString *> *axisLabels;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *textFrames;
+@property (nonatomic, strong) NSMutableArray<NSValue *> *studyPlots;
 @property (nonatomic) NSUInteger markerDraws;
 @property (nonatomic) CGPoint lastMarkerPoint;
 @property (nonatomic, copy) dispatch_block_t didApplyIndicators;
 @end
 
 @implementation JHObservedFinancialChart
+/// 记录真正送到指标渲染器的面板边界。
+- (void)strokeIndicator:(JHFinancialIndicatorSeries *)series color:(UIColor *)color inPlot:(CGRect)plot
+               slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride minimum:(double)minimum maximum:(double)maximum
+             logarithmic:(BOOL)logarithmic context:(CGContextRef)context {
+    [self.studyPlots addObject:[NSValue valueWithCGRect:plot]];
+    [super strokeIndicator:series color:color inPlot:plot slotWidth:slotWidth stride:stride minimum:minimum
+                   maximum:maximum logarithmic:logarithmic context:context];
+}
+
 /// 在已重算的快照真正进入图表后通知测试。
 - (void)applyRebuiltIndicatorValues:(JHFinancialIndicatorValues *)values
                             snapshot:(NSArray<JHFinancialSample *> *)snapshot {
@@ -437,6 +448,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 
 @interface JHObservedLine : JHLineChart
 @property (nonatomic, strong) NSMutableArray<NSString *> *texts;
+@property (nonatomic, strong) NSMutableArray<NSValue *> *axisLabelFrames;
 @property (nonatomic) BOOL drewRightTick;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *gridDashStyles;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *horizontalTicks;
@@ -444,6 +456,12 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 @property (nonatomic, copy) void (^displayRequested)(JHObservedLine *line);
 @end
 @implementation JHObservedLine
+/// 记录刻度的实际文字框，核对端点标签在小尺寸下仍完整留在图表内。
+- (void)drawBoundedAxisLabel:(NSString *)text frame:(CGRect)frame color:(UIColor *)color
+                        font:(UIFont *)font context:(CGContextRef)context {
+    [self.axisLabelFrames addObject:[NSValue valueWithCGRect:frame]];
+    [super drawBoundedAxisLabel:text frame:frame color:color font:font context:context];
+}
 /// 动画结束时由组件发起重绘，测试可等待这一可观察事件。
 - (void)setNeedsDisplay {
     [super setNeedsDisplay];
@@ -2633,6 +2651,41 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
                                (1 + 2 * sqrt(2)) / 3, 1e-12);
 }
 
+/// 成交量缩放后，最后的指标面板必须恰好停在共享时间轴。
+- (void)testFinancialResizedPanelsEndAtSharedAxis {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320.5, 280.5)];
+    chart.showsVolume = YES;
+    chart.studyPlots = [NSMutableArray array];
+    chart.indicators = JHFinancialIndicatorRSI;
+    [chart resetWithSamples:FinancialSamples(100)];
+    XCTAssertTrue([chart setPanelHeight:900 forIndicator:JHFinancialIndicatorRSI]);
+    for (NSNumber *scale in @[@2, @3]) {
+        chart.contentScaleFactor = scale.doubleValue;
+        chart.bounds = CGRectMake(5.5, 7.25, 320.5, 280.5);
+        [chart.studyPlots removeAllObjects];
+        DrawFinancialLayers(chart);
+        XCTAssertGreaterThan(chart.studyPlots.count, 0u);
+        XCTAssertEqualWithAccuracy(CGRectGetMaxY(chart.studyPlots.lastObject.CGRectValue), CGRectGetMaxY(chart.plotRect), 0.001);
+    }
+}
+
+/// 紧凑布局保留指标图形，仅在面板间距足够时绘制名称与实时数据。
+- (void)testFinancialCompactLegendsDoNotCoverAnotherPanel {
+    JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320, 125)];
+    chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI | JHFinancialIndicatorATR;
+    chart.showsVolume = YES;
+    chart.textFrames = [NSMutableDictionary dictionary];
+    chart.studyPlots = [NSMutableArray array];
+    [chart resetWithSamples:FinancialSamples(100)];
+    DrawFinancialLayers(chart);
+    XCTAssertNil(chart.textFrames[@"RSI14 100"]);
+    XCTAssertGreaterThan(chart.studyPlots.count, 0u);
+    chart.frame = CGRectMake(0, 0, 320, 500);
+    [chart layoutIfNeeded];
+    DrawFinancialLayers(chart);
+    XCTAssertNotNil(chart.textFrames[@"RSI14 100"]);
+}
+
 /// 副图拖动和折叠仅修改布局，保留可见窗口、选中和连续指标缓存。
 - (void)testFinancialStudyPanelResizeAndCollapseKeepData {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 480)];
@@ -3742,6 +3795,30 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(150, 185)));
 }
 
+/// 两个梯形共边处按像素覆盖率合成，等色边缘不应显出底色。
+- (void)testFunnelStageSeamsPreserveOpacityAtRetinaScales {
+    for (NSNumber *scale in @[@2, @3]) {
+        CGFloat pixel = 1 / scale.doubleValue;
+        JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:CGRectMake(0, 0, 102, 100 + pixel)];
+        chart.contentScaleFactor = scale.doubleValue;
+        chart.contentInsets = UIEdgeInsetsZero;
+        chart.backgroundColor = UIColor.whiteColor;
+        chart.animationDuration = 0;
+        chart.showsLabels = NO;
+        chart.values = @[@2, @1];
+        for (NSNumber *alpha in @[@1, @0.5]) {
+            UIColor *fill = [UIColor colorWithWhite:0 alpha:alpha.doubleValue];
+            chart.stageColors = @[fill, fill];
+            [chart showAnimation];
+            [chart.layer displayIfNeeded];
+            ChartPixel seam = PixelInChartLayerAtScale(chart.layer, CGPointMake(51, 50 + pixel / 2), scale.doubleValue);
+            ChartPixel inside = PixelInChartLayerAtScale(chart.layer, CGPointMake(51, 48), scale.doubleValue);
+            XCTAssertEqualWithAccuracy(seam.red, 255 * (1 - alpha.doubleValue), 2);
+            XCTAssertEqualWithAccuracy(seam.red, inside.red, 1);
+        }
+    }
+}
+
 /// 标签以第一阶段为起点计算比例，第一阶段为零时不会生成无穷或 NaN 百分比。
 - (void)testFunnelShowsConversionOnlyWithAValidBaseline {
     JHObservedFunnel *chart = [[JHObservedFunnel alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
@@ -4675,6 +4752,23 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         XCTAssertEqual(overlap.red, 0);
         XCTAssertEqual(overlap.blue, 255);
     }
+}
+
+/// 超出饼图的选中扇区与提示都保留在实际图表内。
+- (void)testPieSelectionStaysInsideFractionalBounds {
+    JHPieChart *chart = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 100.5, 100.25)];
+    chart.bounds = CGRectMake(6.25, 8.5, 100.5, 100.25);
+    chart.animationDuration = 0;
+    chart.valueArr = @[@1, @1];
+    chart.positionChangeLengthWhenClick = 80;
+    [chart showAnimation];
+    JHPieForeBGView *front = SubviewsOfClass(chart, JHPieForeBGView.class).firstObject;
+    front.select(M_PI_2, CGPointMake(CGRectGetMaxX(front.bounds), CGRectGetMaxY(front.bounds)));
+    CALayer *art = [chart valueForKey:@"sectorsLayer"];
+    JHShowInfoView *tip = SubviewsOfClass(front, JHShowInfoView.class).firstObject;
+    XCTAssertTrue(CGRectContainsRect(chart.bounds, art.frame));
+    XCTAssertTrue(CGRectContainsRect(chart.bounds, [chart convertRect:tip.frame fromView:front]));
+    XCTAssertFalse(tip.hidden);
 }
 
 /// 扇区和点击区域在初始 Auto Layout 后同步出现。
@@ -5662,6 +5756,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     ring.valueDataArr = @[@1, @0, @3];
     ring.segmentTitles = @[@"Tea", @"Empty", @"Coffee"];
     ring.centerText = @"Total";
+    ring.fillColorArray = @[UIColor.blueColor, UIColor.blueColor, UIColor.blueColor];
     ring.segmentSpacingDegrees = 0;
     [ring showAnimation];
     DrawChart(ring);
@@ -5670,8 +5765,8 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(ring.labelTexts.count, 2u);
     XCTAssertEqualObjects(ring.drawnCenter, @"Total");
     XCTAssertEqualWithAccuracy(CGRectGetMidX(ring.centerTextFrame), ring.chartOrigin.x, 0.001);
-    CAShapeLayer *lastSegment = (CAShapeLayer *)ring.layer.sublayers.firstObject.sublayers.lastObject;
-    XCTAssertEqualWithAccuracy(CGPathGetCurrentPoint(lastSegment.path).x, ring.chartOrigin.x, 0.001);
+    CGFloat radius = [[ring valueForKey:@"radius"] doubleValue];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(ring.layer, CGPointMake(ring.chartOrigin.x, ring.chartOrigin.y - radius)));
 
     ring.segmentSpacingDegrees = 40;
     ring.labelPosition = JHRingChartLabelPositionBelow;
@@ -5682,7 +5777,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(ring.labelTexts.count, 0u);
     XCTAssertEqualObjects(ring.segmentTexts, (@[@"Tea 25.00%", @"Coffee 75.00%"]));
     XCTAssertTrue(ring.chartOrigin.y < CGRectGetMidY(ring.bounds));
-    lastSegment = (CAShapeLayer *)ring.layer.sublayers.firstObject.sublayers.lastObject;
+    CAShapeLayer *lastSegment = (CAShapeLayer *)ring.layer.sublayers.firstObject.sublayers.lastObject;
     XCTAssertTrue(CGPathGetCurrentPoint(lastSegment.path).x < ring.chartOrigin.x);
 
     ring.labelPosition = JHRingChartLabelPositionHidden;
@@ -6001,6 +6096,163 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
+/// 无间隔的圆环在半物理像素处无透底，共享边缘保留配色的透明度。
+- (void)testRingSeamsPreserveOpacityWithoutSpacing {
+    for (NSNumber *scale in @[@2, @3]) {
+        CGFloat pixel = 1 / scale.doubleValue;
+        JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 120 + pixel, 160)];
+        ring.contentScaleFactor = scale.doubleValue;
+        ring.backgroundColor = UIColor.whiteColor;
+        ring.animationDuration = 0;
+        ring.segmentSpacingDegrees = 0;
+        ring.ringWidth = 20;
+        ring.labelPosition = JHRingChartLabelPositionHidden;
+        ring.valueDataArr = @[@1, @1, @1, @1];
+        for (NSNumber *alpha in @[@1, @0.5]) {
+            UIColor *fill = [UIColor colorWithWhite:0 alpha:alpha.doubleValue];
+            ring.fillColorArray = @[fill, fill, fill, fill];
+            [ring showAnimation];
+            CGFloat radius = [[ring valueForKey:@"radius"] doubleValue];
+            CGPoint seam = CGPointMake(ring.chartOrigin.x, ring.chartOrigin.y - radius);
+            ChartPixel boundary = PixelInChartLayerAtScale(ring.layer, seam, scale.doubleValue);
+            ChartPixel inside = PixelInChartLayerAtScale(ring.layer, CGPointMake(seam.x + 1, seam.y), scale.doubleValue);
+            XCTAssertEqualWithAccuracy(boundary.red, 255 * (1 - alpha.doubleValue), 2);
+            XCTAssertEqualWithAccuracy(boundary.red, inside.red, 1);
+        }
+        ring.fillColorArray = @[UIColor.redColor, UIColor.blueColor, UIColor.redColor, UIColor.blueColor];
+        [ring showAnimation];
+        CGFloat radius = [[ring valueForKey:@"radius"] doubleValue];
+        ChartPixel mixed = PixelInChartLayerAtScale(ring.layer, CGPointMake(ring.chartOrigin.x, ring.chartOrigin.y - radius),
+                                                  scale.doubleValue);
+        XCTAssertEqualWithAccuracy(mixed.red, 128, 3);
+        XCTAssertEqualWithAccuracy(mixed.blue, 128, 3);
+        XCTAssertLessThanOrEqual(mixed.green, 2);
+    }
+}
+
+/// 动画结束后移除临时弧段，颜色仍在同一张画布上按像素合成。
+- (void)testRingAnimationFinishesWithJoinedEdges {
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 120.5, 160)];
+    UIWindow *window = UIApplication.sharedApplication.delegate.window;
+    [window addSubview:ring];
+    [self addTeardownBlock:^{ [ring removeFromSuperview]; }];
+    ring.backgroundColor = UIColor.whiteColor;
+    ring.contentScaleFactor = 2;
+    ring.animationDuration = 0.1;
+    ring.segmentSpacingDegrees = 0;
+    ring.labelPosition = JHRingChartLabelPositionHidden;
+    ring.ringWidth = 20;
+    ring.valueDataArr = @[@1, @1, @1, @1];
+    ring.fillColorArray = @[UIColor.blackColor, UIColor.blackColor, UIColor.blackColor, UIColor.blackColor];
+    [ring showAnimation];
+    CALayer *segments = [ring valueForKey:@"segmentsLayer"];
+    XCTAssertNotNil([segments.sublayers.firstObject animationForKey:@"strokeEnd"]);
+    NSPredicate *joined = [NSPredicate predicateWithBlock:^BOOL(id chart, NSDictionary *bindings) {
+        CALayer *current = [chart valueForKey:@"segmentsLayer"];
+        CALayer *canvas = current.sublayers.firstObject;
+        return current.sublayers.count == 1 && ![canvas isKindOfClass:CAShapeLayer.class];
+    }];
+    XCTNSPredicateExpectation *finished = [[XCTNSPredicateExpectation alloc] initWithPredicate:joined object:ring];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[finished] timeout:5], XCTWaiterResultCompleted,
+                   @"Installed segments: %@, initial segments: %@",
+                   [[ring valueForKey:@"segmentsLayer"] sublayers], segments.sublayers);
+    CGFloat radius = [[ring valueForKey:@"radius"] doubleValue];
+    ChartPixel boundary = PixelInChartLayerAtScale(ring.layer, CGPointMake(ring.chartOrigin.x, ring.chartOrigin.y - radius), 2);
+    XCTAssertLessThanOrEqual(boundary.red, 2);
+}
+
+/// 圆环的内缘和外缘均满足可用空间，显式圆心靠近边缘时也保持布局。
+- (void)testRingStrokeFitsNearCustomOrigin {
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 100.5, 100)];
+    ring.bounds = CGRectMake(6.5, 9.25, 100.5, 100);
+    ring.animationDuration = 0;
+    ring.chartOrigin = CGPointMake(17.5, 59.25);
+    ring.ringWidth = 80;
+    ring.labelPosition = JHRingChartLabelPositionHidden;
+    ring.valueDataArr = @[@1, @1];
+    [ring showAnimation];
+    CALayer *segments = ring.layer.sublayers.firstObject;
+    XCTAssertEqual(segments.sublayers.count, 2u);
+    for (CAShapeLayer *segment in segments.sublayers) {
+        CGFloat width = segment.lineWidth;
+        XCTAssertGreaterThan(width, 0);
+        CGRect painted = CGRectInset(CGPathGetPathBoundingBox(segment.path), -width / 2, -width / 2);
+        XCTAssertTrue(CGRectContainsRect(ring.bounds, painted), @"%@", NSStringFromCGRect(painted));
+    }
+}
+
+/// 第一行边框落在第一个物理像素，边框内侧没有多余的半透明像素。
+- (void)testTableBorderOccupiesOnePhysicalPixel {
+    for (NSNumber *scale in @[@2, @3]) {
+        JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+        table.contentScaleFactor = scale.doubleValue;
+        table.backgroundColor = UIColor.whiteColor;
+        table.lineColor = UIColor.blueColor;
+        table.beginSpace = 0;
+        table.dataArr = @[@[@"A", @"B"], @[@"C", @"D"]];
+        [table showAnimation];
+        [table.layer displayIfNeeded];
+        CGFloat pixel = 1 / scale.doubleValue;
+        XCTAssertTrue(LayerDrawsBlueAtScale(table.layer, CGPointMake(18, pixel / 2), scale.doubleValue));
+        ChartPixel inside = PixelInChartLayerAtScale(table.layer, CGPointMake(18, pixel * 1.5), scale.doubleValue);
+        XCTAssertEqual(inside.red, 255);
+        XCTAssertEqual(inside.green, 255);
+    }
+}
+
+/// 长年月标签和低位时间轴都不使文字超出折线图的局部边界。
+- (void)testLineAxisLabelsFitNarrowTranslatedBounds {
+    JHObservedLine *chart = [self lineChart];
+    chart.axisLabelFrames = [NSMutableArray array];
+    chart.frame = CGRectMake(0, 0, 77.5, 53.25);
+    chart.bounds = CGRectMake(8.25, 4.5, 77.5, 53.25);
+    chart.contentInsets = UIEdgeInsetsMake(5, 10, 1, 2);
+    chart.xLineDataArr = @[@"25 December 2026 09:45", @"27 December"];
+    chart.xDescTextFontSize = 11;
+    chart.valueArr = @[@[@1, @2]];
+    [chart showAnimation];
+    DrawChart(chart);
+    XCTAssertGreaterThan(chart.axisLabelFrames.count, 0u);
+    for (NSValue *value in chart.axisLabelFrames) XCTAssertTrue(CGRectContainsRect(chart.bounds, value.CGRectValue));
+}
+
+/// 边距大过画布时 CGRect 的负尺寸不会产生反向绘图区或可点击数据。
+- (void)testExhaustedInsetsDoNotPaintOrHitReversedPlots {
+    CGRect frame = CGRectMake(0, 0, 61.5, 60.5);
+    JHBulletChart *bullet = [[JHBulletChart alloc] initWithFrame:frame];
+    bullet.items = @[[[JHBulletItem alloc] initWithTitle:@"A" value:5 target:8 rangeLimits:@[@10]]];
+    JHParetoChart *pareto = [[JHParetoChart alloc] initWithFrame:frame];
+    pareto.categoryTitles = @[@"A"];
+    pareto.categoryValues = @[@3];
+    JHFunnelChart *funnel = [[JHFunnelChart alloc] initWithFrame:frame];
+    funnel.values = @[@2, @1];
+    CGPoint reversedPlotPoint = CGPointMake(31, 30);
+    for (JHChart *chart in @[bullet, pareto, funnel]) {
+        chart.backgroundColor = UIColor.whiteColor;
+        chart.contentInsets = UIEdgeInsetsMake(42, 40, 42, 40);
+        chart.animationDuration = 0;
+        [chart showAnimation];
+        XCTAssertNil([chart dataSelectionAtPoint:reversedPlotPoint], @"%@", chart.class);
+        [chart.layer displayIfNeeded];
+        ChartPixel pixel = PixelInChartLayerAtScale(chart.layer, reversedPlotPoint, 3);
+        XCTAssertEqual(pixel.red, 255);
+        XCTAssertEqual(pixel.green, 255);
+    }
+    XCTAssertEqual([bullet itemIndexAtPoint:reversedPlotPoint], NSNotFound);
+    XCTAssertEqual([pareto categoryIndexAtPoint:reversedPlotPoint], NSNotFound);
+
+    JHTableChart *table = [[JHTableChart alloc] initWithFrame:frame];
+    table.beginSpace = 40;
+    table.backgroundColor = UIColor.whiteColor;
+    table.lineColor = UIColor.blueColor;
+    table.dataArr = @[@[@"A", @"B"]];
+    [table showAnimation];
+    [table.layer displayIfNeeded];
+    ChartPixel border = PixelInChartLayerAtScale(table.layer, CGPointMake(31, 40.25), 3);
+    XCTAssertEqual(border.red, 255);
+    XCTAssertEqual(border.green, 255);
+}
+
 /// 平移表格后，正文自定义视图和点击命中使用相同的局部坐标。
 - (void)testTranslatedTableSelectsRenderedSubview {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 280, 240)];
@@ -6052,14 +6304,16 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([info.showContentString hasSuffix:@"50.0%"]);
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:frame];
     ring.valueDataArr = values;
+    ring.fillColorArray = @[UIColor.redColor, UIColor.blueColor];
     ring.segmentSpacingDegrees = 0;
     ring.animationDuration = 0;
     [ring showAnimation];
-    NSArray<CAShapeLayer *> *segments = ring.layer.sublayers.firstObject.sublayers;
-    XCTAssertEqual(segments.count, 2u);
-    CGPoint end = CGPathGetCurrentPoint(segments[0].path);
-    XCTAssertEqualWithAccuracy(end.x, ring.chartOrigin.x, 0.001);
-    XCTAssertTrue(end.y > ring.chartOrigin.y);
+    CGFloat radius = [[ring valueForKey:@"radius"] doubleValue];
+    CGPoint edge = CGPointMake(ring.chartOrigin.x + radius, ring.chartOrigin.y);
+    ChartPixel right = PixelInChartLayer(ring.layer, edge);
+    XCTAssertGreaterThan(right.red, 230);
+    XCTAssertLessThan(right.blue, 12);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(ring.layer, CGPointMake(ring.chartOrigin.x - radius, ring.chartOrigin.y)));
 }
 
 /// 自动 Y 轴取到最大有限数时仍能把散点放到最高刻度。

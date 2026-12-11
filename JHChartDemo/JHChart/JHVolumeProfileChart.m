@@ -147,7 +147,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
 
 /// 纵轴从低价到底部，高价在顶部。
 - (NSUInteger)binIndexAtPoint:(CGPoint)point {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_binVolumes.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
     CGFloat fraction = (CGRectGetMaxY(plot) - point.y) / plot.size.height;
     return MIN(_binVolumes.count - 1, (NSUInteger)(fraction * _binVolumes.count));
@@ -155,7 +155,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
 
 /// 画成交量横条、价值区和最长的控制点，按像素间距稀疏显示价格刻度。
 - (void)drawRect:(CGRect)rect {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_normalizedVolumes.length || CGRectIsEmpty(plot) || _peakVolume <= 0) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     const double *bins = _normalizedVolumes.bytes;

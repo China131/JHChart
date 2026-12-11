@@ -90,7 +90,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 
 /// 在同一绘图区绘制连续梯形。后续阶段增长时相应拓宽，保留真实流程顺序。
 - (void)drawRect:(CGRect)rect {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     NSUInteger count = _renderedValues.length / sizeof(double);
     if (!count || plot.size.width <= 0 || plot.size.height <= 0) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -103,26 +103,34 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     self.chartOrigin = CGPointMake(center, plot.origin.y);
     const double *values = _renderedValues.bytes;
     NSArray<UIColor *> *palette = JHFunnelPalette();
+    // 相邻梯形的边缘先累加覆盖率，再把整组图形与背景合成。
+    CGContextSaveGState(context);
+    CGContextBeginTransparencyLayer(context, NULL);
+    CGContextSetBlendMode(context, kCGBlendModePlusLighter);
     for (NSUInteger i = 0; i < count; i++) {
         double value = values[i];
+        if (!(value > 0)) continue;
         CGFloat top = plot.origin.y + i * stageHeight;
         CGFloat bottom = plot.origin.y + (i + 1) * stageHeight;
-        if (value > 0 && _maximum > 0) {
-            double next = i + 1 < count ? values[i + 1] : value;
-            CGFloat topWidth = value / _maximum * funnelWidth;
-            CGFloat bottomWidth = fmax(0, next) / _maximum * funnelWidth;
-            UIColor *color = i < _stageColors.count ? _stageColors[i] : palette[i % palette.count];
-            CGContextSetFillColorWithColor(context, color.CGColor);
-            CGContextMoveToPoint(context, center - topWidth / 2, top);
-            CGContextAddLineToPoint(context, center + topWidth / 2, top);
-            CGContextAddLineToPoint(context, center + bottomWidth / 2, bottom);
-            CGContextAddLineToPoint(context, center - bottomWidth / 2, bottom);
-            CGContextClosePath(context);
-            CGContextFillPath(context);
-        }
-        if (drawLabels) {
+        double next = i + 1 < count ? values[i + 1] : value;
+        CGFloat topWidth = value / _maximum * funnelWidth;
+        CGFloat bottomWidth = fmax(0, next) / _maximum * funnelWidth;
+        UIColor *color = i < _stageColors.count ? _stageColors[i] : palette[i % palette.count];
+        CGContextSetFillColorWithColor(context, color.CGColor);
+        CGContextMoveToPoint(context, center - topWidth / 2, top);
+        CGContextAddLineToPoint(context, center + topWidth / 2, top);
+        CGContextAddLineToPoint(context, center + bottomWidth / 2, bottom);
+        CGContextAddLineToPoint(context, center - bottomWidth / 2, bottom);
+        CGContextClosePath(context);
+        CGContextFillPath(context);
+    }
+    CGContextEndTransparencyLayer(context);
+    CGContextRestoreGState(context);
+    if (drawLabels) {
+        for (NSUInteger i = 0; i < count; i++) {
+            CGFloat top = plot.origin.y + i * stageHeight;
             CGRect label = CGRectMake(plot.origin.x + funnelWidth + 7, top, labelWidth, stageHeight);
-            [self drawStage:i value:value firstValue:values[0] inRect:label font:font context:context];
+            [self drawStage:i value:values[i] firstValue:values[0] inRect:label font:font context:context];
         }
     }
     _renderedAppearance = [self currentFunnelAppearance];
@@ -151,7 +159,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 
 /// 阶段行与画布共享划分，读数沿用本次提交的值和名称。
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
-    NSUInteger index = JHChartSlotAtPoint(point, UIEdgeInsetsInsetRect(self.bounds, self.contentInsets),
+    NSUInteger index = JHChartSlotAtPoint(point, JHChartInsetPlot(self.bounds, self.contentInsets),
                                           _renderedValues.length / sizeof(double), YES);
     const double *values = _renderedValues.bytes;
     if (index == NSNotFound || !isfinite(values[index])) return nil;

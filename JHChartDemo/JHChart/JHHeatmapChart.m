@@ -295,13 +295,21 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     CGRect bounds = self.bounds;
     UIEdgeInsets insets = self.contentInsets;
     CGFloat width = MAX(0, bounds.size.width - insets.left - insets.right);
-    CGFloat height = MAX(0, bounds.size.height - insets.top - insets.bottom - (_showsColorScale ? 24 : 0));
+    CGFloat fontHeight = ceil([UIFont systemFontOfSize:self.xDescTextFontSize].lineHeight);
+    CGFloat reserved = _showsColorScale ? MAX(insets.bottom + 24, [self scaleOffsetForFontHeight:fontHeight] + 8 + fontHeight)
+        : insets.bottom;
+    CGFloat height = MAX(0, bounds.size.height - insets.top - reserved);
     if (_renderedPlacementCalendar) {
         CGFloat side = MIN(width / _columnCount, height / _rowCount);
         width = side * _columnCount;
         height = side * _rowCount;
     }
     return CGRectMake(bounds.origin.x + insets.left, bounds.origin.y + insets.top, width, height);
+}
+
+/// 避免字号较大时列标题盖住色条。
+- (CGFloat)scaleOffsetForFontHeight:(CGFloat)height {
+    return MAX(19, height + 6);
 }
 
 /// 按列裁剪以保留间隙，每行末尾的隐式缺失单元格合并填充。
@@ -426,34 +434,41 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 
 /// 为行列标题保留足够的字符空间，遇到密集日期时跳过重叠的月份标题。
 - (void)drawLabelsInPlot:(CGRect)plot cellWidth:(CGFloat)width cellHeight:(CGFloat)height context:(CGContextRef)context {
+    UIFont *xFont = [UIFont systemFontOfSize:self.xDescTextFontSize];
+    UIFont *yFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
+    CGFloat xHeight = ceil(xFont.lineHeight), yHeight = ceil(yFont.lineHeight);
     CGFloat labelEnd = -CGFLOAT_MAX;
-    for (NSUInteger i = 0; i < MIN(_columnCount, _renderedXLabels.count); i++) {
+    CGFloat labelY = CGRectGetMaxY(plot) + 3;
+    for (NSUInteger i = 0; labelY + xHeight <= CGRectGetMaxY(self.bounds) &&
+         i < MIN(_columnCount, _renderedXLabels.count); i++) {
         NSString *label = _renderedXLabels[i];
         if (!label.length) continue;
-        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:label];
-        CGFloat x = MAX(CGRectGetMinX(self.bounds), MIN(plot.origin.x + width * (i + 0.5) - size.width / 2,
-                                                      CGRectGetMaxX(self.bounds) - size.width));
-        if (x < labelEnd) continue;
-        [self drawText:label andContext:context atPoint:CGPointMake(x, CGRectGetMaxY(plot) + 3)
-             WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
-        labelEnd = x + size.width + 3;
+        CGFloat size = MIN(self.bounds.size.width, ceil([label sizeWithAttributes:@{NSFontAttributeName:xFont}].width));
+        CGRect frame = JHChartFrameInsideBounds(CGRectMake(plot.origin.x + width * (i + 0.5) - size / 2,
+                                                           labelY, size, xHeight), self.bounds);
+        if (CGRectGetMinX(frame) < labelEnd) continue;
+        [self drawBoundedAxisLabel:label frame:frame color:self.xAndYLineColor font:xFont context:context];
+        labelEnd = CGRectGetMaxX(frame) + 3;
     }
     labelEnd = -CGFLOAT_MAX;
+    CGFloat availableLeft = MAX(0, plot.origin.x - CGRectGetMinX(self.bounds) - 4);
     for (NSUInteger i = 0; i < MIN(_rowCount, _renderedYLabels.count); i++) {
         NSString *label = _renderedYLabels[i];
-        CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:label];
-        CGFloat y = plot.origin.y + height * (i + 0.5) - size.height / 2;
-        if (y < labelEnd) continue;
-        CGFloat x = MAX(CGRectGetMinX(self.bounds), plot.origin.x - size.width - 4);
-        [self drawText:label andContext:context atPoint:CGPointMake(x, y)
-             WithColor:self.xAndYLineColor andFontSize:self.yDescTextFontSize];
-        labelEnd = y + size.height + 2;
+        CGFloat size = MIN(availableLeft, ceil([label sizeWithAttributes:@{NSFontAttributeName:yFont}].width));
+        CGRect frame = JHChartFrameInsideBounds(CGRectMake(plot.origin.x - size - 4,
+            plot.origin.y + height * (i + 0.5) - yHeight / 2, size, yHeight), self.bounds);
+        if (CGRectGetMinY(frame) < labelEnd) continue;
+        [self drawBoundedAxisLabel:label frame:frame color:self.xAndYLineColor font:yFont context:context];
+        labelEnd = CGRectGetMaxY(frame) + 2;
     }
 }
 
 /// 图例与单元格共用渐变端点，展示实际用于颜色编码的数值范围。
 - (void)drawScaleBelowPlot:(CGRect)plot from:(JHHeatmapColor)lower to:(JHHeatmapColor)upper context:(CGContextRef)context {
-    CGRect legend = CGRectMake(plot.origin.x, CGRectGetMaxY(plot) + 19, plot.size.width, 6);
+    UIFont *font = [UIFont systemFontOfSize:self.xDescTextFontSize];
+    CGFloat fontHeight = ceil(font.lineHeight);
+    CGRect legend = CGRectMake(plot.origin.x, CGRectGetMaxY(plot) + [self scaleOffsetForFontHeight:fontHeight],
+                               plot.size.width, 6);
     if (_colorMinimum == _colorMaximum) lower = upper = JHHeatmapInterpolate(lower, upper, 0.5);
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     CGFloat components[] = {lower.components[0], lower.components[1], lower.components[2], lower.components[3],
@@ -466,13 +481,17 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     CGGradientRelease(gradient);
     CGColorSpaceRelease(rgb);
     NSString *low = [NSString stringWithFormat:@"%.4g", _colorMinimum], *high = [NSString stringWithFormat:@"%.4g", _colorMaximum];
-    CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.xDescTextFontSize aimString:high];
     CGFloat y = CGRectGetMaxY(legend) + 2;
-    [self drawText:low andContext:context atPoint:CGPointMake(legend.origin.x, y)
-         WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
+    CGFloat lowWidth = ceil([low sizeWithAttributes:@{NSFontAttributeName:font}].width);
+    CGFloat highWidth = ceil([high sizeWithAttributes:@{NSFontAttributeName:font}].width);
+    CGFloat slotWidth = _colorMinimum == _colorMaximum ? legend.size.width : MAX(0, (legend.size.width - 3) / 2);
+    if (lowWidth + highWidth + 3 <= legend.size.width) slotWidth = legend.size.width;
+    [self drawBoundedAxisLabel:low frame:CGRectMake(legend.origin.x, y, MIN(slotWidth, lowWidth), fontHeight)
+                        color:self.xAndYLineColor font:font context:context];
     if (_colorMinimum != _colorMaximum) {
-        [self drawText:high andContext:context atPoint:CGPointMake(CGRectGetMaxX(legend) - size.width, y)
-             WithColor:self.xAndYLineColor andFontSize:self.xDescTextFontSize];
+        CGFloat width = MIN(slotWidth, highWidth);
+        [self drawBoundedAxisLabel:high frame:CGRectMake(CGRectGetMaxX(legend) - width, y, width, fontHeight)
+                            color:self.xAndYLineColor font:font context:context];
     }
 }
 

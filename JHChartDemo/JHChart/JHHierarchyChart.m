@@ -167,7 +167,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 
 /// 按屏幕尺寸重建布局。绘制与点击共用这些路径。
 - (void)updateLayout {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (_regions && CGRectEqualToRect(plot, _layoutPlot)) return;
     _layoutPlot = plot;
     _regions = [NSMutableArray array];

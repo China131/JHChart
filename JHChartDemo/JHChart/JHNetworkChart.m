@@ -204,7 +204,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 
 /// 计算归一化布局和本地视口坐标的变换。
 - (CGAffineTransform)networkTransform {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     CGFloat x = CGRectGetMinX(plot) + _translation.x, y = CGRectGetMinY(plot) + _translation.y;
     return CGAffineTransformMake(plot.size.width * _magnification, 0, 0,
                                  plot.size.height * _magnification, x, y);
@@ -217,7 +217,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 
 /// 复用连线路径，用一个填充路径画视口里的节点。
 - (void)drawRect:(CGRect)rect {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (CGRectIsEmpty(plot) || !_positions.length) return;
     CGAffineTransform transform = [self networkTransform];
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -240,18 +240,30 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     }
     if (_showsLabels) {
         UIFont *font = [UIFont systemFontOfSize:10];
-        // 密集网络仅标注选中的节点，以免覆盖相邻边和节点。
-        NSUInteger start = count <= 60 ? 0 : _selectedNode;
-        NSUInteger end = count <= 60 ? count : (_selectedNode < count ? _selectedNode + 1 : 0);
-        for (NSUInteger i = start; i < end; i++) {
+        // 小画布上的标签优先让给当前选中节点，其余标签可通过缩放查看。
+        NSMutableArray<NSValue *> *used = [NSMutableArray array];
+        NSUInteger labelCount = count <= 60 ? count : (_selectedNode < count ? 1 : 0);
+        for (NSUInteger slot = 0; slot < labelCount; slot++) {
+            NSUInteger i = slot;
+            if (_selectedNode < count) {
+                if (slot == 0) i = _selectedNode;
+                else if (slot <= _selectedNode) i = slot - 1;
+            }
             CGPoint point = CGPointApplyAffineTransform(points[i], transform);
             if (!CGRectContainsPoint(plot, point)) continue;
             NSString *title = _displayTitles[i];
             CGFloat width = MIN(plot.size.width, ceil([title sizeWithAttributes:@{NSFontAttributeName:font}].width) + 1);
             CGFloat x = point.x + 6;
-            if (x + width > CGRectGetMaxX(plot)) x = MAX(CGRectGetMinX(plot), point.x - width - 6);
-            [self drawText:title context:context atPoint:CGRectMake(x, point.y - 6, width, 16)
-                 WithColor:UIColor.darkGrayColor font:font];
+            if (x + width > CGRectGetMaxX(plot)) x = point.x - width - 6;
+            CGFloat height = ceil(font.lineHeight);
+            CGRect frame = JHChartFrameInsideBounds(CGRectMake(x, point.y - height / 2, width, height), plot);
+            BOOL free = YES;
+            for (NSValue *previous in used) {
+                if (CGRectIntersectsRect(previous.CGRectValue, frame)) { free = NO; break; }
+            }
+            if (!free) continue;
+            [self drawBoundedAxisLabel:title frame:frame color:UIColor.darkGrayColor font:font context:context];
+            [used addObject:[NSValue valueWithCGRect:CGRectInset(frame, -2, -1)]];
         }
     }
     CGContextRestoreGState(context);
@@ -344,7 +356,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 
 /// 命中距离最近的可见节点。
 - (NSUInteger)nodeIndexAtPoint:(CGPoint)point {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
     CGAffineTransform transform = [self networkTransform];
     const CGPoint *points = _positions.bytes;
@@ -392,7 +404,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 /// 捏合以指间中心的节点坐标为锚点。
 - (void)pinchNetwork:(UIPinchGestureRecognizer *)gesture {
     CGPoint touch = [gesture locationInView:self];
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (CGRectIsEmpty(plot)) return;
     if (gesture.state == UIGestureRecognizerStateBegan) {
         _navigating = YES;

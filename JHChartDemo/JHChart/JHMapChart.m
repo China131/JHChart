@@ -317,7 +317,7 @@ static double JHMapLinearColorComponent(double component) {
 
 /// 地图等比缩放并居中，下方可保留色阶图例空间。
 - (CGRect)mapRect {
-    CGRect plot = UIEdgeInsetsInsetRect(self.bounds, self.contentInsets);
+    CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (_showsLegend && _hasValues) plot.size.height -= 24;
     return plot;
 }
