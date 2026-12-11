@@ -12,7 +12,7 @@
 
 @implementation JHTreeChart
 
-/// 初次打开根节点，表格按需重用节点视图。
+/// Expand the root initially and reuse table cells on demand.
 - (void)configureTree {
     _initialExpandedDepth = 1;
     _expandedNodes = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
@@ -26,23 +26,23 @@
     _treeTable.backgroundColor = UIColor.clearColor;
     [self addSubview:_treeTable];
 }
-/// 使用标准 UIKit 初始化路径。
+/// Use the standard UIKit initialization path.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureTree];
     return self;
 }
-/// 解档后同样创建节点列表。
+/// Create the node list when decoding as well.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureTree];
     return self;
 }
-/// 布局统一使用图表内边距。
+/// Lay out the tree using chart insets.
 - (void)layoutSubviews {
     [super layoutSubviews];
     _treeTable.frame = JHChartInsetPlot(self.bounds, self.contentInsets);
 }
 
-/// 新树重建展开状态，再按深度优先顺序展示可见行。
+/// Rebuild expansion state for a new tree and display visible rows in depth-first order.
 - (void)showAnimation {
     if (_submittedRoot != _root) {
         _submittedRoot = _root;
@@ -54,7 +54,7 @@
     [self presentChartContent:_visibleNodes.count > 0];
 }
 
-/// 使用显式栈支持深树，折叠分支不进入可见列表。
+/// Use an explicit stack for deep trees and omit collapsed descendants from the visible list.
 - (void)buildTreeRows:(BOOL)initial {
     NSMutableArray<JHHierarchyNode *> *pending = [NSMutableArray array];
     NSMutableArray<NSNumber *> *depths = [NSMutableArray array];
@@ -91,7 +91,7 @@
     }
 }
 
-/// 清空显示与展开状态，允许再次提交当前数据。
+/// Clear displayed nodes and expansion state so the current data can be resubmitted.
 - (void)clear {
     [super clear];
     _submittedRoot = nil;
@@ -99,10 +99,10 @@
     [_knownNodes removeAllObjects];
     [self buildTreeRows:NO];
 }
-/// 节点状态按节点对象查询。
+/// Look up expansion state by node object.
 - (BOOL)isNodeExpanded:(JHHierarchyNode *)node { return [_expandedNodes containsObject:node]; }
 
-/// 保留折叠分支内部状态，重新展开时恢复上次浏览位置。
+/// Retain descendant expansion states when collapsing a branch so reopening restores the previous view.
 - (BOOL)setNode:(JHHierarchyNode *)node expanded:(BOOL)expanded {
     if (!node.children.count || ![_knownNodes containsObject:node]) return NO;
     if ([self isNodeExpanded:node] == expanded) return YES;
@@ -112,12 +112,12 @@
     return YES;
 }
 
-/// UITableView 仅为可见节点请求视图。
+/// UITableView requests views only for visible nodes.
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return _visibleNodes.count;
 }
 
-/// 从父子深度生成缩进和可见展开状态。
+/// Derive indentation and accessibility expansion state from each node's depth and state.
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"node"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"node"];
@@ -136,7 +136,7 @@
     return cell;
 }
 
-/// 分支点击切换展开，叶子和分支都可以返回业务节点。
+/// Toggle expansion on branch taps and report the model node for both leaves and branches.
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     JHHierarchyNode *node = _visibleNodes[indexPath.row];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];

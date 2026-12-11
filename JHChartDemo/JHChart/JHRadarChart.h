@@ -2,8 +2,8 @@
 //  JHRadarChart.h
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/9/9.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/9/9.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 
@@ -12,7 +12,7 @@
 
 @interface JHRadarChart : JHChart
 
-/// 点击维度名时显示该维度各组数值，默认 NO。
+/// Show all series values for a dimension when its label is tapped. Defaults to NO.
 @property (nonatomic, assign) BOOL showsAxisValuesOnTap;
 
 

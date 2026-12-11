@@ -4,14 +4,14 @@
 NSString *const JHMapChartErrorDomain = @"JHMapChart";
 static const CGFloat JHMapBorderWidth = 0.8;
 
-/// 统一拒绝非有限值和 GeoJSON 中的布尔值。
+/// Reject nonfinite values and GeoJSON booleans.
 static double JHMapNumber(id number) {
     if (![number isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)number) == CFBooleanGetTypeID()) return NAN;
     double value = [number doubleValue];
     return isfinite(value) ? value : NAN;
 }
 
-/// 将 GeoJSON 闭环解析成紧凑的经纬度数组。
+/// Parse GeoJSON rings into compact longitude and latitude arrays.
 static NSData *JHMapReadRing(id ring) {
     if (![ring isKindOfClass:NSArray.class] || [ring count] < 4) return nil;
     NSMutableData *data = [NSMutableData dataWithCapacity:[ring count] * sizeof(CGPoint)];
@@ -36,7 +36,7 @@ static NSData *JHMapReadRing(id ring) {
 
 @implementation JHMapRegion
 
-/// 缓存区域标识和已经验证的经纬度，避免反复解析 GeoJSON。
+/// Cache region identifiers and validated coordinates to avoid repeated GeoJSON parsing.
 - (instancetype)initWithIdentifier:(NSString *)identifier title:(NSString *)title polygons:(NSArray<NSArray<NSData *> *> *)polygons {
     if ((self = [super init])) {
         _identifier = [identifier copy];
@@ -46,13 +46,13 @@ static NSData *JHMapReadRing(id ring) {
     return self;
 }
 
-/// 在数据边界明确区分格式、标识和几何错误。
+/// Distinguish format, identifier, and geometry errors at the input boundary.
 + (NSArray<JHMapRegion *> *)invalidWithCode:(JHMapChartError)code message:(NSString *)message error:(NSError **)error {
     if (error) *error = [NSError errorWithDomain:JHMapChartErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey:message}];
     return nil;
 }
 
-/// 同一 Feature 中的多个多边形和孔洞保留为一个可查询区域。
+/// Keep polygons and holes from one feature together as a single queryable region.
 + (NSArray<JHMapRegion *> *)regionsFromGeoJSONData:(NSData *)data identifierProperty:(NSString *)identifierProperty error:(NSError **)error {
     id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
     if (![root isKindOfClass:NSDictionary.class] || ![root[@"type"] isEqual:@"FeatureCollection"] ||
@@ -117,7 +117,7 @@ static NSData *JHMapReadRing(id ring) {
 @end
 @implementation JHMapShape
 
-/// 托管以 Create 规则生成的两个遮罩，尺寸变化时释放上一组。
+/// Own both Create-rule masks and release the old pair when the size changes.
 - (void)takeFillMask:(CGImageRef)fillMask borderMask:(CGImageRef)borderMask {
     if (_fillMask) CGImageRelease(_fillMask);
     if (_borderMask) CGImageRelease(_borderMask);
@@ -125,7 +125,7 @@ static NSData *JHMapReadRing(id ring) {
     _borderMask = borderMask;
 }
 
-/// 删除区域时一并释放其像素覆盖。
+/// Release pixel coverage when removing a region.
 - (void)dealloc {
     if (_fillMask) CGImageRelease(_fillMask);
     if (_borderMask) CGImageRelease(_borderMask);
@@ -142,7 +142,7 @@ typedef struct {
     CGImageRef border;
 } JHMapCoverageJob;
 
-/// 对同一条投影路径分别记录奇偶填充和边线覆盖，颜色可独立更新。
+/// Store separate even-odd fill and outline coverage for the same projected path so colors can be updated independently.
 static CGImageRef JHMapCreateCoverage(CGPathRef path, CGRect frame, CGSize pixels, CGFloat scale,
                                      CGAffineTransform projection, BOOL border) CF_RETURNS_RETAINED {
     CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)pixels.width, (size_t)pixels.height, 8, 0, NULL, kCGImageAlphaOnly);
@@ -163,7 +163,7 @@ static CGImageRef JHMapCreateCoverage(CGPathRef path, CGRect frame, CGSize pixel
     return image;
 }
 
-/// 遮罩与目标像素对齐，保持区域和边线原有的透明度与叠放顺序。
+/// Align masks to target pixels so regions and outlines preserve their alpha and draw order.
 static void JHMapDrawCoverage(CGContextRef context, CGRect frame, CGImageRef mask, UIColor *color) {
     CGContextSaveGState(context);
     CGContextTranslateCTM(context, CGRectGetMinX(frame), CGRectGetMaxY(frame));
@@ -176,14 +176,14 @@ static void JHMapDrawCoverage(CGContextRef context, CGRect frame, CGImageRef mas
     CGContextRestoreGState(context);
 }
 
-/// 纬度向北对应屏幕向上。墨卡托裁剪到不会发散的极区边界。
+/// Map northward latitude upward and clamp Mercator to the finite polar cutoff.
 static CGPoint JHMapProject(CGPoint degrees, JHMapChartProjection projection) {
     if (projection == JHMapChartProjectionEquirectangular) return CGPointMake(degrees.x, -degrees.y);
     double latitude = fmin(85.05112878, fmax(-85.05112878, degrees.y));
     return CGPointMake(degrees.x, -log(tan(M_PI / 4 + latitude * M_PI / 360)) * 180 / M_PI);
 }
 
-/// 将色域以外的值限制到最近的颜色端点。
+/// Clamp values outside the color domain to the nearest endpoint color.
 static double JHMapFraction(double value, double minimum, double maximum) {
     if (value < minimum) return 0;
     if (value > maximum) return 1;
@@ -192,7 +192,7 @@ static double JHMapFraction(double value, double minimum, double maximum) {
     return isfinite(span) ? (value - minimum) / span : (value / 2 - minimum / 2) / (maximum / 2 - minimum / 2);
 }
 
-/// sRGB 的亮度用于在深浅分区上选取对比度更高的文字。
+/// Use sRGB luminance to choose higher-contrast text on lighter and darker regions.
 static double JHMapLinearColorComponent(double component) {
     return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4);
 }
@@ -215,19 +215,19 @@ static double JHMapLinearColorComponent(double component) {
 
 @implementation JHMapChart
 
-/// 初始化程序创建的地图图表。
+/// Initialize a programmatically created map chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureMap];
     return self;
 }
 
-/// 解档后的地图同样在调整尺寸时重绘。
+/// Redraw decoded maps when the view resizes.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureMap];
     return self;
 }
 
-/// 默认使用墨卡托投影和连续色阶，不请求远程底图。
+/// Default to Mercator projection and a continuous color scale without fetching map tiles.
 - (void)configureMap {
     self.backgroundColor = UIColor.whiteColor;
     self.contentMode = UIViewContentModeRedraw;
@@ -241,7 +241,7 @@ static double JHMapLinearColorComponent(double component) {
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)]];
 }
 
-/// 区域数据不可变，仅在区域或投影变化时重建路径。
+/// Keep region data immutable and rebuild paths only when regions or the projection change.
 - (void)updateProjectedShapes {
     if (_shapes && _renderedProjection == _projection && _projectedRegions == _regions) return;
     _projectedRegions = _regions;
@@ -278,7 +278,7 @@ static double JHMapLinearColorComponent(double component) {
     _shapes = shapes;
 }
 
-/// 刷新每个区域的数值和色阶，共用未变更的地图路径。
+/// Refresh region values and the color scale while reusing unchanged map paths.
 - (void)showAnimation {
     [self updateProjectedShapes];
     double minimum = INFINITY, maximum = -INFINITY;
@@ -303,7 +303,7 @@ static double JHMapLinearColorComponent(double component) {
     [self presentChartContent:_shapes.count > 0];
 }
 
-/// 清除已投影的区域与图例，输入可再次提交。
+/// Clear projected regions and the legend, leaving input available for resubmission.
 - (void)clear {
     [super clear];
     _shapes = nil;
@@ -315,14 +315,14 @@ static double JHMapLinearColorComponent(double component) {
     [self setNeedsDisplay];
 }
 
-/// 地图等比缩放并居中，下方可保留色阶图例空间。
+/// Scale the map proportionally, center it, and optionally reserve room for the color scale below.
 - (CGRect)mapRect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (_showsLegend && _hasValues) plot.size.height -= 24;
     return plot;
 }
 
-/// 同一个投影变换既用于绘制，也用于点击的逆变换。
+/// Use the same projection for drawing and its inverse for hit testing.
 - (CGAffineTransform)transformForRect:(CGRect)plot {
     CGFloat scale = MIN(CGRectGetWidth(plot) / CGRectGetWidth(_projectedBounds),
                         CGRectGetHeight(plot) / CGRectGetHeight(_projectedBounds));
@@ -330,7 +330,7 @@ static double JHMapLinearColorComponent(double component) {
                                  CGRectGetMidY(plot) - CGRectGetMidY(_projectedBounds) * scale);
 }
 
-/// 多多边形与孔洞用同一条奇偶填充路径命中。
+/// Hit-test multipolygons and holes with a shared even-odd path.
 - (JHMapRegion *)regionAtPoint:(CGPoint)point {
     CGRect plot = [self mapRect];
     if (!_shapes.count || plot.size.width <= 0 || plot.size.height <= 0 || !CGRectContainsPoint(plot, point)) return nil;
@@ -342,14 +342,14 @@ static double JHMapLinearColorComponent(double component) {
     return nil;
 }
 
-/// 点击区域时返回 GeoJSON 的稳定标识和原始区域。
+/// Report the original region and its stable GeoJSON identifier on tap.
 - (void)handleTap:(UITapGestureRecognizer *)recognizer {
     JHMapRegion *region = [self regionAtPoint:[recognizer locationInView:self]];
     id<JHMapChartDelegate> delegate = self.delegate;
     if (region && [delegate respondsToSelector:@selector(mapChart:didSelectRegion:)]) [delegate mapChart:self didSelectRegion:region];
 }
 
-/// 在 RGB 分量上计算分区颜色；图例使用同一取色方法。
+/// Interpolate region colors in RGB and use the same mapping for the legend.
 - (UIColor *)colorAtFraction:(double)fraction {
     CGFloat low[4], high[4];
     if (![_minimumColor getRed:&low[0] green:&low[1] blue:&low[2] alpha:&low[3]] ||
@@ -360,12 +360,12 @@ static double JHMapLinearColorComponent(double component) {
     return [UIColor colorWithRed:low[0] green:low[1] blue:low[2] alpha:low[3]];
 }
 
-/// 参与绘制和区域文字对比度计算的颜色使用同一数值映射。
+/// Use the same value-to-color mapping for drawing and label contrast.
 - (UIColor *)fillColorForShape:(JHMapShape *)shape {
     return isfinite(shape.value) ? [self colorAtFraction:JHMapFraction(shape.value, _colorMinimum, _colorMaximum)] : _missingColor;
 }
 
-/// 考虑半透明填色在背景上的显示结果，再选择黑色或白色区域标题。
+/// Choose black or white region titles after accounting for translucent fills over the background.
 - (UIColor *)labelColorForFill:(UIColor *)fill {
     CGFloat r, g, b, alpha;
     if (![fill getRed:&r green:&g blue:&b alpha:&alpha]) return self.xAndYLineColor;
@@ -377,7 +377,7 @@ static double JHMapLinearColorComponent(double component) {
     return luminance < 0.179 ? UIColor.whiteColor : UIColor.blackColor;
 }
 
-/// 标题布局只依赖投影、视口和字号，换色时复用原有落点。
+/// Reuse title positions on color changes because label placement depends only on the projection, viewport, and font size.
 - (void)layoutLabelsWithTransform:(CGAffineTransform)transform {
     CGFloat fontSize = self.xDescTextFontSize;
     if (_hasLabelLayout && _labelFontSize == fontSize && CGAffineTransformEqualToTransform(_labelTransform, transform)) return;
@@ -408,7 +408,7 @@ static double JHMapLinearColorComponent(double component) {
     }
 }
 
-/// 只为轮廓复杂的地图保留像素遮罩，所有区域合计最多占用 8 MiB。
+/// Cache pixel masks only for complex map outlines and cap all regions at 8 MiB.
 - (BOOL)prepareCoverageForTransform:(CGAffineTransform)transform context:(CGContextRef)context {
     if (_projectedVertexCount < 8192) return NO;
     CGAffineTransform device = CGContextGetCTM(context);
@@ -427,7 +427,7 @@ static double JHMapLinearColorComponent(double component) {
     for (NSUInteger i = 0; i < _shapes.count; i++) {
         JHMapShape *shape = _shapes[i];
         [shape takeFillMask:NULL borderMask:NULL];
-        // 预留默认斜接上限下的描边尖角和抗锯齿边缘。
+        // Allow space for stroke tips at the default miter limit and for antialiased edges.
         CGRect screen = CGRectInset(CGRectApplyAffineTransform(shape.bounds, transform), -5, -5);
         CGRect pixels = CGRectIntegral(CGRectApplyAffineTransform(screen, pixelScale));
         if (CGRectIsEmpty(pixels) || pixels.size.width > 4096 || pixels.size.height > 4096) continue;
@@ -446,7 +446,7 @@ static double JHMapLinearColorComponent(double component) {
             job->border = JHMapCreateCoverage(job->path, job->frame, job->pixels, scale, transform, YES);
         }
     };
-    // 仅把独立的 Core Graphics 遮罩分到工作线程，颜色与图层仍按原顺序在主线程合成。
+    // Build independent Core Graphics masks on workers and composite colors and layers in their original order on the main thread.
     if (workers > 1) dispatch_apply(workers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), rasterize);
     else rasterize(0);
     for (NSUInteger i = 0; i < jobCount; i++) {
@@ -458,7 +458,7 @@ static double JHMapLinearColorComponent(double component) {
     return YES;
 }
 
-/// 普通地图和未缓存的区域直接按原投影填色和描边。
+/// Fill and stroke ordinary maps and uncached regions directly with the original projection.
 - (void)drawShape:(JHMapShape *)shape transform:(CGAffineTransform)transform context:(CGContextRef)context {
     CGContextSaveGState(context);
     CGContextConcatCTM(context, transform);
@@ -470,7 +470,7 @@ static double JHMapLinearColorComponent(double component) {
     CGContextRestoreGState(context);
 }
 
-/// 用地理路径绘制分区和轮廓，文本在屏幕坐标下绘制以保持字体大小。
+/// Draw fills and outlines with the projected geometry and render labels in screen coordinates to preserve font size.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self mapRect];
     if (!_shapes.count || plot.size.width <= 0 || plot.size.height <= 0) return;
@@ -502,7 +502,7 @@ static double JHMapLinearColorComponent(double component) {
     if (_showsLegend && _hasValues) [self drawLegendBelow:plot context:context];
 }
 
-/// 色阶条与区域复用颜色插值，端点文案使用实际数值域。
+/// Share interpolation between regions and the color scale, using actual domain values in the endpoint labels.
 - (void)drawLegendBelow:(CGRect)plot context:(CGContextRef)context {
     CGFloat width = MIN(160, plot.size.width), x = CGRectGetMidX(plot) - width / 2, y = CGRectGetMaxY(plot) + 4;
     for (NSUInteger i = 0; i < 32; i++) {

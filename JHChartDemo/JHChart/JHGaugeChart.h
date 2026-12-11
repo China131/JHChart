@@ -13,23 +13,23 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface JHGaugeChart : JHChart
 
-/// 有限且严格递增的数值范围，默认 0 到 100。
+/// Finite, strictly increasing value bounds. Default range is 0 to 100.
 @property (nonatomic, assign) double minimumValue;
 @property (nonatomic, assign) double maximumValue;
 
-/// 指针取值。越界时显示最近端点，非有限值时隐藏指针和读数。
+/// Clamp the needle to the nearest endpoint. Hide the needle and reading for nonfinite values.
 @property (nonatomic, assign) double value;
 @property (nonatomic, copy, nullable) NSString *unit;
 
-/// 按上界递增排列的色段，从 minimumValue 开始，最后一个色段后的弧线使用 trackColor。
+/// Supply bands in ascending upper-bound order from minimumValue. Use trackColor after the final band.
 @property (nonatomic, copy, nullable) NSArray<JHGaugeBand *> *bands;
 @property (nonatomic, strong) UIColor *trackColor;
 @property (nonatomic, strong) UIColor *needleColor;
 
-/// 请求的刻度间隔数，默认 5，传 0 隐藏刻度。窄布局时自动减少刻度。
+/// Number of tick intervals to request, defaulting to 5. Use 0 to hide ticks. Narrow layouts use fewer intervals.
 @property (nonatomic, assign) NSUInteger tickCount;
 
-/// 最后一次提交后用于绘制的读数，无有效值时为 NAN。
+/// Reading used for drawing after the latest submission, or NAN if invalid.
 @property (nonatomic, readonly) double displayedValue;
 
 @end

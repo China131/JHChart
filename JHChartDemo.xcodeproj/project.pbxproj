@@ -17,8 +17,8 @@
 		FD5A22D84350D41FCC6A07D2 /* JHVolumeProfileChart.m in Sources */ = {isa = PBXBuildFile; fileRef = E3377DDF6F908FA97626DC21 /* JHVolumeProfileChart.m */; };
 		35DFDAEBA7CC114758AD2E3D /* JHViolinChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 0E5082D2398FD4F521C6FC42 /* JHViolinChart.m */; };
 		C4F62AE2A30ED537A87DD627 /* JHBulletChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 4A9F11E4DFBCE300BDFE0D63 /* JHBulletChart.m */; };
-		7D5EE5791EE67E4B00246792 /* 表格图demo-1.png in Resources */ = {isa = PBXBuildFile; fileRef = 7D5EE5781EE67E4B00246792 /* 表格图demo-1.png */; };
-		7D5EE57B1EE67E5500246792 /* 折线图demo-1.png in Resources */ = {isa = PBXBuildFile; fileRef = 7D5EE57A1EE67E5500246792 /* 折线图demo-1.png */; };
+		7D5EE5791EE67E4B00246792 /* Table chart demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = 7D5EE5781EE67E4B00246792 /* Table chart demo 1 image */; };
+		7D5EE57B1EE67E5500246792 /* Line chart demo 1 alternate image in Resources */ = {isa = PBXBuildFile; fileRef = 7D5EE57A1EE67E5500246792 /* Line chart demo 1 alternate image */; };
 		7DEA76351F09DD720060D893 /* JHColumnItem.m in Sources */ = {isa = PBXBuildFile; fileRef = 7DEA76341F09DD720060D893 /* JHColumnItem.m */; };
 		7DEA76381F0A34200060D893 /* JHIndexPath.m in Sources */ = {isa = PBXBuildFile; fileRef = 7DEA76371F0A34200060D893 /* JHIndexPath.m */; };
 		AA0031601CBCCFD500F4FDEB /* JHShowController.m in Sources */ = {isa = PBXBuildFile; fileRef = AA00315F1CBCCFD500F4FDEB /* JHShowController.m */; };
@@ -54,23 +54,23 @@
 		7844CFE7A73E436289B234BF /* JHHierarchyChart.m in Sources */ = {isa = PBXBuildFile; fileRef = AEF669F8A41C49EAA21DAFEE /* JHHierarchyChart.m */; };
 		4F1A4B1E86E24DE2A17B9EA7 /* JHSankeyChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 556BCB8878C546E994A713E4 /* JHSankeyChart.m */; };
 		4B86E23136BC46029FD33392 /* JHMapChart.m in Sources */ = {isa = PBXBuildFile; fileRef = C7AA0A9E796A4D4CBF149C92 /* JHMapChart.m */; };
-		E92CB0411E0BDBFF00861E35 /* 散点图demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E92CB0401E0BDBFF00861E35 /* 散点图demo1.png */; };
-		E95A73C21E0A67CC0016F307 /* 柱状图demo3.png in Resources */ = {isa = PBXBuildFile; fileRef = E95A73C11E0A67CC0016F307 /* 柱状图demo3.png */; };
-		E99BDEDF1D812F720062F314 /* 饼状图demo.gif in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDB1D812F720062F314 /* 饼状图demo.gif */; };
-		E99BDEE01D812F720062F314 /* 环状图demo.gif in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDC1D812F720062F314 /* 环状图demo.gif */; };
-		E99BDEE11D812F720062F314 /* 折线图demo.png in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDD1D812F720062F314 /* 折线图demo.png */; };
-		E99BDEE21D812F720062F314 /* 柱状图demo.gif in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDE1D812F720062F314 /* 柱状图demo.gif */; };
-		E9C0F36E1DCA026800A87CAF /* 雷达图demo.png in Resources */ = {isa = PBXBuildFile; fileRef = E9C0F36D1DCA026800A87CAF /* 雷达图demo.png */; };
-		E9D46C271E08DF020054364A /* 柱状图demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C241E08DF020054364A /* 柱状图demo1.png */; };
-		E9D46C291E08E1420054364A /* 环状图demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C281E08E1420054364A /* 环状图demo1.png */; };
-		E9D46C2B1E08E48D0054364A /* 表格demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C2A1E08E48D0054364A /* 表格demo1.png */; };
-		E9D46C2D1E08EABC0054364A /* 雷达图demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C2C1E08EABC0054364A /* 雷达图demo1.png */; };
+		E92CB0411E0BDBFF00861E35 /* Scatter chart demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = E92CB0401E0BDBFF00861E35 /* Scatter chart demo 1 image */; };
+		E95A73C21E0A67CC0016F307 /* Column chart demo 3 image in Resources */ = {isa = PBXBuildFile; fileRef = E95A73C11E0A67CC0016F307 /* Column chart demo 3 image */; };
+		E99BDEDF1D812F720062F314 /* Pie chart demo animation in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDB1D812F720062F314 /* Pie chart demo animation */; };
+		E99BDEE01D812F720062F314 /* Ring chart demo animation in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDC1D812F720062F314 /* Ring chart demo animation */; };
+		E99BDEE11D812F720062F314 /* Line chart demo image in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDD1D812F720062F314 /* Line chart demo image */; };
+		E99BDEE21D812F720062F314 /* Column chart demo animation in Resources */ = {isa = PBXBuildFile; fileRef = E99BDEDE1D812F720062F314 /* Column chart demo animation */; };
+		E9C0F36E1DCA026800A87CAF /* Radar chart demo image in Resources */ = {isa = PBXBuildFile; fileRef = E9C0F36D1DCA026800A87CAF /* Radar chart demo image */; };
+		E9D46C271E08DF020054364A /* Column chart demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C241E08DF020054364A /* Column chart demo 1 image */; };
+		E9D46C291E08E1420054364A /* Ring chart demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C281E08E1420054364A /* Ring chart demo 1 image */; };
+		E9D46C2B1E08E48D0054364A /* Table demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C2A1E08E48D0054364A /* Table demo 1 image */; };
+		E9D46C2D1E08EABC0054364A /* Radar chart demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C2C1E08EABC0054364A /* Radar chart demo 1 image */; };
 		E9D46C2F1E08F0E80054364A /* JHChart.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D46C2E1E08F0E80054364A /* JHChart.png */; };
-		E9D49A151E091EAD000453F0 /* 折线图demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A121E091EAD000453F0 /* 折线图demo1.png */; };
-		E9D49A161E091EAD000453F0 /* 折线图demo2.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A131E091EAD000453F0 /* 折线图demo2.png */; };
-		E9D49A171E091EAD000453F0 /* 折线图demo3.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A141E091EAD000453F0 /* 折线图demo3.png */; };
-		E9D49A191E0927EC000453F0 /* 柱状图demo2.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A181E0927EC000453F0 /* 柱状图demo2.png */; };
-		E9D49A1B1E092D21000453F0 /* 饼状图demo1.png in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A1A1E092D21000453F0 /* 饼状图demo1.png */; };
+		E9D49A151E091EAD000453F0 /* Line chart demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A121E091EAD000453F0 /* Line chart demo 1 image */; };
+		E9D49A161E091EAD000453F0 /* Line chart demo 2 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A131E091EAD000453F0 /* Line chart demo 2 image */; };
+		E9D49A171E091EAD000453F0 /* Line chart demo 3 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A141E091EAD000453F0 /* Line chart demo 3 image */; };
+		E9D49A191E0927EC000453F0 /* Column chart demo 2 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A181E0927EC000453F0 /* Column chart demo 2 image */; };
+		E9D49A1B1E092D21000453F0 /* Pie chart demo 1 image in Resources */ = {isa = PBXBuildFile; fileRef = E9D49A1A1E092D21000453F0 /* Pie chart demo 1 image */; };
 		E9DAFF3E1D6EB6E900D4E148 /* JHTableDataRowModel.m in Sources */ = {isa = PBXBuildFile; fileRef = E9DAFF3D1D6EB6E900D4E148 /* JHTableDataRowModel.m */; };
 /* End PBXBuildFile section */
 
@@ -114,8 +114,8 @@
 		DFB76BB21846049304D6D995 /* JHViolinChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHViolinChart.h"; sourceTree = "<group>"; };
 		4A9F11E4DFBCE300BDFE0D63 /* JHBulletChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHBulletChart.m"; sourceTree = "<group>"; };
 		DE24EFC57F9E67B01D5C8FB1 /* JHBulletChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHBulletChart.h"; sourceTree = "<group>"; };
-		7D5EE5781EE67E4B00246792 /* 表格图demo-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "表格图demo-1.png"; sourceTree = "<group>"; };
-		7D5EE57A1EE67E5500246792 /* 折线图demo-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo-1.png"; sourceTree = "<group>"; };
+		7D5EE5781EE67E4B00246792 /* Table chart demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "表格图demo-1.png"; sourceTree = "<group>"; };
+		7D5EE57A1EE67E5500246792 /* Line chart demo 1 alternate image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo-1.png"; sourceTree = "<group>"; };
 		7DEA76331F09DD720060D893 /* JHColumnItem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JHColumnItem.h; sourceTree = "<group>"; };
 		7DEA76341F09DD720060D893 /* JHColumnItem.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = JHColumnItem.m; sourceTree = "<group>"; };
 		7DEA76361F0A34200060D893 /* JHIndexPath.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JHIndexPath.h; sourceTree = "<group>"; };
@@ -187,23 +187,23 @@
 		556BCB8878C546E994A713E4 /* JHSankeyChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHSankeyChart.m; sourceTree = "<group>"; };
 		FC7D3B31A2F64C8489310E30 /* JHMapChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = JHMapChart.h; sourceTree = "<group>"; };
 		C7AA0A9E796A4D4CBF149C92 /* JHMapChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHMapChart.m; sourceTree = "<group>"; };
-		E92CB0401E0BDBFF00861E35 /* 散点图demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "散点图demo1.png"; sourceTree = "<group>"; };
-		E95A73C11E0A67CC0016F307 /* 柱状图demo3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "柱状图demo3.png"; sourceTree = "<group>"; };
-		E99BDEDB1D812F720062F314 /* 饼状图demo.gif */ = {isa = PBXFileReference; lastKnownFileType = image.gif; path = "饼状图demo.gif"; sourceTree = "<group>"; };
-		E99BDEDC1D812F720062F314 /* 环状图demo.gif */ = {isa = PBXFileReference; lastKnownFileType = image.gif; path = "环状图demo.gif"; sourceTree = "<group>"; };
-		E99BDEDD1D812F720062F314 /* 折线图demo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo.png"; sourceTree = "<group>"; };
-		E99BDEDE1D812F720062F314 /* 柱状图demo.gif */ = {isa = PBXFileReference; lastKnownFileType = image.gif; path = "柱状图demo.gif"; sourceTree = "<group>"; };
-		E9C0F36D1DCA026800A87CAF /* 雷达图demo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "雷达图demo.png"; sourceTree = "<group>"; };
-		E9D46C241E08DF020054364A /* 柱状图demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "柱状图demo1.png"; sourceTree = "<group>"; };
-		E9D46C281E08E1420054364A /* 环状图demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "环状图demo1.png"; sourceTree = "<group>"; };
-		E9D46C2A1E08E48D0054364A /* 表格demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "表格demo1.png"; sourceTree = "<group>"; };
-		E9D46C2C1E08EABC0054364A /* 雷达图demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "雷达图demo1.png"; sourceTree = "<group>"; };
+		E92CB0401E0BDBFF00861E35 /* Scatter chart demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "散点图demo1.png"; sourceTree = "<group>"; };
+		E95A73C11E0A67CC0016F307 /* Column chart demo 3 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "柱状图demo3.png"; sourceTree = "<group>"; };
+		E99BDEDB1D812F720062F314 /* Pie chart demo animation */ = {isa = PBXFileReference; lastKnownFileType = image.gif; path = "饼状图demo.gif"; sourceTree = "<group>"; };
+		E99BDEDC1D812F720062F314 /* Ring chart demo animation */ = {isa = PBXFileReference; lastKnownFileType = image.gif; path = "环状图demo.gif"; sourceTree = "<group>"; };
+		E99BDEDD1D812F720062F314 /* Line chart demo image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo.png"; sourceTree = "<group>"; };
+		E99BDEDE1D812F720062F314 /* Column chart demo animation */ = {isa = PBXFileReference; lastKnownFileType = image.gif; path = "柱状图demo.gif"; sourceTree = "<group>"; };
+		E9C0F36D1DCA026800A87CAF /* Radar chart demo image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "雷达图demo.png"; sourceTree = "<group>"; };
+		E9D46C241E08DF020054364A /* Column chart demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "柱状图demo1.png"; sourceTree = "<group>"; };
+		E9D46C281E08E1420054364A /* Ring chart demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "环状图demo1.png"; sourceTree = "<group>"; };
+		E9D46C2A1E08E48D0054364A /* Table demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "表格demo1.png"; sourceTree = "<group>"; };
+		E9D46C2C1E08EABC0054364A /* Radar chart demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "雷达图demo1.png"; sourceTree = "<group>"; };
 		E9D46C2E1E08F0E80054364A /* JHChart.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = JHChart.png; sourceTree = "<group>"; };
-		E9D49A121E091EAD000453F0 /* 折线图demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo1.png"; sourceTree = "<group>"; };
-		E9D49A131E091EAD000453F0 /* 折线图demo2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo2.png"; sourceTree = "<group>"; };
-		E9D49A141E091EAD000453F0 /* 折线图demo3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo3.png"; sourceTree = "<group>"; };
-		E9D49A181E0927EC000453F0 /* 柱状图demo2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "柱状图demo2.png"; sourceTree = "<group>"; };
-		E9D49A1A1E092D21000453F0 /* 饼状图demo1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "饼状图demo1.png"; sourceTree = "<group>"; };
+		E9D49A121E091EAD000453F0 /* Line chart demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo1.png"; sourceTree = "<group>"; };
+		E9D49A131E091EAD000453F0 /* Line chart demo 2 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo2.png"; sourceTree = "<group>"; };
+		E9D49A141E091EAD000453F0 /* Line chart demo 3 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "折线图demo3.png"; sourceTree = "<group>"; };
+		E9D49A181E0927EC000453F0 /* Column chart demo 2 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "柱状图demo2.png"; sourceTree = "<group>"; };
+		E9D49A1A1E092D21000453F0 /* Pie chart demo 1 image */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "饼状图demo1.png"; sourceTree = "<group>"; };
 		E9DAFF3C1D6EB6E900D4E148 /* JHTableDataRowModel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = JHTableDataRowModel.h; sourceTree = "<group>"; };
 		E9DAFF3D1D6EB6E900D4E148 /* JHTableDataRowModel.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = JHTableDataRowModel.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -386,25 +386,25 @@
 		AAF615181CBF9E7F00E066C3 /* GIFResource */ = {
 			isa = PBXGroup;
 			children = (
-				7D5EE57A1EE67E5500246792 /* 折线图demo-1.png */,
-				7D5EE5781EE67E4B00246792 /* 表格图demo-1.png */,
-				E92CB0401E0BDBFF00861E35 /* 散点图demo1.png */,
-				E9D49A1A1E092D21000453F0 /* 饼状图demo1.png */,
-				E9D49A121E091EAD000453F0 /* 折线图demo1.png */,
-				E9D49A131E091EAD000453F0 /* 折线图demo2.png */,
-				E9D49A141E091EAD000453F0 /* 折线图demo3.png */,
+				7D5EE57A1EE67E5500246792 /* Line chart demo 1 alternate image */,
+				7D5EE5781EE67E4B00246792 /* Table chart demo 1 image */,
+				E92CB0401E0BDBFF00861E35 /* Scatter chart demo 1 image */,
+				E9D49A1A1E092D21000453F0 /* Pie chart demo 1 image */,
+				E9D49A121E091EAD000453F0 /* Line chart demo 1 image */,
+				E9D49A131E091EAD000453F0 /* Line chart demo 2 image */,
+				E9D49A141E091EAD000453F0 /* Line chart demo 3 image */,
 				E9D46C2E1E08F0E80054364A /* JHChart.png */,
-				E9D46C2C1E08EABC0054364A /* 雷达图demo1.png */,
-				E9D46C2A1E08E48D0054364A /* 表格demo1.png */,
-				E9D46C281E08E1420054364A /* 环状图demo1.png */,
-				E9D46C241E08DF020054364A /* 柱状图demo1.png */,
-				E9D49A181E0927EC000453F0 /* 柱状图demo2.png */,
-				E95A73C11E0A67CC0016F307 /* 柱状图demo3.png */,
-				E9C0F36D1DCA026800A87CAF /* 雷达图demo.png */,
-				E99BDEDB1D812F720062F314 /* 饼状图demo.gif */,
-				E99BDEDC1D812F720062F314 /* 环状图demo.gif */,
-				E99BDEDD1D812F720062F314 /* 折线图demo.png */,
-				E99BDEDE1D812F720062F314 /* 柱状图demo.gif */,
+				E9D46C2C1E08EABC0054364A /* Radar chart demo 1 image */,
+				E9D46C2A1E08E48D0054364A /* Table demo 1 image */,
+				E9D46C281E08E1420054364A /* Ring chart demo 1 image */,
+				E9D46C241E08DF020054364A /* Column chart demo 1 image */,
+				E9D49A181E0927EC000453F0 /* Column chart demo 2 image */,
+				E95A73C11E0A67CC0016F307 /* Column chart demo 3 image */,
+				E9C0F36D1DCA026800A87CAF /* Radar chart demo image */,
+				E99BDEDB1D812F720062F314 /* Pie chart demo animation */,
+				E99BDEDC1D812F720062F314 /* Ring chart demo animation */,
+				E99BDEDD1D812F720062F314 /* Line chart demo image */,
+				E99BDEDE1D812F720062F314 /* Column chart demo animation */,
 			);
 			path = GIFResource;
 			sourceTree = "<group>";
@@ -513,28 +513,28 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				E9C0F36E1DCA026800A87CAF /* 雷达图demo.png in Resources */,
+				E9C0F36E1DCA026800A87CAF /* Radar chart demo image in Resources */,
 				AA5E2BC11CBA298F00FC19EE /* LaunchScreen.storyboard in Resources */,
-				E9D49A171E091EAD000453F0 /* 折线图demo3.png in Resources */,
-				E9D46C271E08DF020054364A /* 柱状图demo1.png in Resources */,
+				E9D49A171E091EAD000453F0 /* Line chart demo 3 image in Resources */,
+				E9D46C271E08DF020054364A /* Column chart demo 1 image in Resources */,
 				E9D46C2F1E08F0E80054364A /* JHChart.png in Resources */,
-				E92CB0411E0BDBFF00861E35 /* 散点图demo1.png in Resources */,
-				E9D49A191E0927EC000453F0 /* 柱状图demo2.png in Resources */,
-				E99BDEDF1D812F720062F314 /* 饼状图demo.gif in Resources */,
-				E9D46C2D1E08EABC0054364A /* 雷达图demo1.png in Resources */,
-				E9D46C2B1E08E48D0054364A /* 表格demo1.png in Resources */,
-				E9D46C291E08E1420054364A /* 环状图demo1.png in Resources */,
-				E9D49A161E091EAD000453F0 /* 折线图demo2.png in Resources */,
-				E99BDEE11D812F720062F314 /* 折线图demo.png in Resources */,
-				E9D49A1B1E092D21000453F0 /* 饼状图demo1.png in Resources */,
-				E99BDEE01D812F720062F314 /* 环状图demo.gif in Resources */,
-				E9D49A151E091EAD000453F0 /* 折线图demo1.png in Resources */,
+				E92CB0411E0BDBFF00861E35 /* Scatter chart demo 1 image in Resources */,
+				E9D49A191E0927EC000453F0 /* Column chart demo 2 image in Resources */,
+				E99BDEDF1D812F720062F314 /* Pie chart demo animation in Resources */,
+				E9D46C2D1E08EABC0054364A /* Radar chart demo 1 image in Resources */,
+				E9D46C2B1E08E48D0054364A /* Table demo 1 image in Resources */,
+				E9D46C291E08E1420054364A /* Ring chart demo 1 image in Resources */,
+				E9D49A161E091EAD000453F0 /* Line chart demo 2 image in Resources */,
+				E99BDEE11D812F720062F314 /* Line chart demo image in Resources */,
+				E9D49A1B1E092D21000453F0 /* Pie chart demo 1 image in Resources */,
+				E99BDEE01D812F720062F314 /* Ring chart demo animation in Resources */,
+				E9D49A151E091EAD000453F0 /* Line chart demo 1 image in Resources */,
 				AA5E2BBE1CBA298F00FC19EE /* Assets.xcassets in Resources */,
 				AA5E2BBC1CBA298F00FC19EE /* Main.storyboard in Resources */,
-				7D5EE57B1EE67E5500246792 /* 折线图demo-1.png in Resources */,
-				E99BDEE21D812F720062F314 /* 柱状图demo.gif in Resources */,
-				7D5EE5791EE67E4B00246792 /* 表格图demo-1.png in Resources */,
-				E95A73C21E0A67CC0016F307 /* 柱状图demo3.png in Resources */,
+				7D5EE57B1EE67E5500246792 /* Line chart demo 1 alternate image in Resources */,
+				E99BDEE21D812F720062F314 /* Column chart demo animation in Resources */,
+				7D5EE5791EE67E4B00246792 /* Table chart demo 1 image in Resources */,
+				E95A73C21E0A67CC0016F307 /* Column chart demo 3 image in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

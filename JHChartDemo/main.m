@@ -2,8 +2,8 @@
 //  main.m
 //  JHChartDemo
 //
-//  Created by cjatech-简豪 on 16/4/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by cjatech-Jian Hao on 16/4/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import <UIKit/UIKit.h>

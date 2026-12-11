@@ -2,12 +2,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// 以完整数据源的索引为分组起点，只裁剪可见窗口两端。
+/// Anchor buckets to the full data indexes and clip only the visible window's ends.
 static inline NSUInteger JHFinancialBucketCount(NSRange range, NSUInteger stride) {
     return range.length ? (NSMaxRange(range) - 1) / stride - range.location / stride + 1 : 0;
 }
 
-/// 返回指定分组与可见窗口的交集。
+/// Return the intersection of the requested bucket and the visible window.
 static inline NSRange JHFinancialBucketRange(NSRange range, NSUInteger stride, NSUInteger bucket) {
     NSUInteger start = (range.location / stride + bucket) * stride;
     NSUInteger end = start + MIN(stride, NSMaxRange(range) - start);
@@ -15,7 +15,7 @@ static inline NSRange JHFinancialBucketRange(NSRange range, NSUInteger stride, N
     return NSMakeRange(start, end - start);
 }
 
-/// 调整缓存并返回当前窗口中可以直接复用的连续分组。
+/// Update the cache and return the consecutive buckets the current window can reuse.
 NSRange JHFinancialReuseBuckets(NSMutableData *data, NSUInteger itemSize, NSRange previous,
                                 NSRange current, NSUInteger stride, NSUInteger dirtyFrom);
 
@@ -32,7 +32,7 @@ typedef NS_ENUM(NSUInteger, JHFinancialLine) {
 
 enum { JHFinancialEMALimit = 6, JHFinancialBollingerLimit = 512 };
 
-/// 沿用前两个 EMA 输出槽位，追加更多可配置周期。
+/// Keep the first two EMA output slots and append more configurable periods.
 static inline JHFinancialLine JHFinancialEMALine(NSUInteger index) {
     return index < 2 ? JHFinancialLineEMA20 + index : JHFinancialLineEMA3 + index - 2;
 }
@@ -54,7 +54,7 @@ typedef struct {
 
 @interface JHFinancialIndicatorSeries : NSObject
 
-/// 缺少种子、处于另一趋势方向或遇到无效样本时，连续缓存中的对应值为 NaN。
+/// Store NaN when a value has no seed, belongs to the other trend direction, or comes from an invalid sample.
 @property (nonatomic, strong, readonly) NSMutableData *values;
 - (void)rebuildSummaries;
 - (void)updateTail:(double)value replacing:(BOOL)replacing;
@@ -69,7 +69,7 @@ typedef struct {
 - (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone;
 - (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone
                         parameters:(JHFinancialIndicatorParameters)parameters;
-/// 原位替换已重算的可配置指标。其他序列及其密集绘制缓存继续复用。
+/// Replace recalculated configurable indicators in place while reusing other series and their dense rendering caches.
 - (void)applyRebuiltParametersFrom:(JHFinancialIndicatorValues *)values;
 - (nullable JHFinancialIndicatorSeries *)seriesForLine:(JHFinancialLine)line;
 - (double)valueForLine:(JHFinancialLine)line atIndex:(NSUInteger)index;

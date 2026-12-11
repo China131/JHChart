@@ -12,7 +12,7 @@
 
 @implementation JHParetoChart
 
-/// 排序后用相对最大值累计，避免有效输入相加时溢出。
+/// Sort and accumulate relative to the maximum to prevent overflow when summing valid inputs.
 - (void)showAnimation {
     self.contentMode = UIViewContentModeRedraw;
     if (!_categoryTap) {
@@ -48,7 +48,7 @@
     [self presentChartContent:_sortedCategoryIndexes.count > 0];
 }
 
-/// 清空绘制快照与命中数据。
+/// Clear the rendered snapshot and hit-test data.
 - (void)clear {
     [super clear];
     _sortedCategoryIndexes = @[];
@@ -58,7 +58,7 @@
     [self setNeedsDisplay];
 }
 
-/// 按两侧刻度所需空间计算绘图区。
+/// Compute the plot area from the space required by both value axes.
 - (CGRect)paretoPlot {
     UIEdgeInsets insets = self.contentInsets;
     insets.left = MAX(42, insets.left);
@@ -67,20 +67,20 @@
     return JHChartInsetPlot(self.bounds, insets);
 }
 
-/// 由绘图区槽位还原业务分类索引。
+/// Map a plot slot to the original category index.
 - (NSUInteger)slotAtPoint:(CGPoint)point {
     CGRect plot = [self paretoPlot];
     if (!_sortedCategoryIndexes.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
     return MIN(_sortedCategoryIndexes.count - 1, (NSUInteger)((point.x - plot.origin.x) / plot.size.width * _sortedCategoryIndexes.count));
 }
 
-/// 返回原始输入索引。
+/// Return the original input index.
 - (NSUInteger)categoryIndexAtPoint:(CGPoint)point {
     NSUInteger slot = [self slotAtPoint:point];
     return slot == NSNotFound ? NSNotFound : _sortedCategoryIndexes[slot].unsignedIntegerValue;
 }
 
-/// 点击同时交付柱值和累计占比。
+/// Report the bar value and cumulative share together on tap.
 - (void)selectCategory:(UITapGestureRecognizer *)tap {
     NSUInteger slot = [self slotAtPoint:[tap locationInView:self]];
     if (slot == NSNotFound || !_categorySelectionHandler) return;
@@ -88,7 +88,7 @@
     _categorySelectionHandler(self, index, _submittedValues[index].doubleValue, _cumulativePercentages[slot].doubleValue);
 }
 
-/// 两轴共享网格，但累计线使用明确的百分比比例。
+/// Share grid lines between the axes and plot the cumulative line on a percentage scale.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self paretoPlot];
     if (!_sortedCategoryIndexes.count || CGRectIsEmpty(plot)) return;

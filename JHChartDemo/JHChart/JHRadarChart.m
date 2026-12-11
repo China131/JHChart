@@ -2,14 +2,14 @@
 //  JHRadarChart.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/9/9.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/9/9.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHRadarChart.h"
 #import "JHChartRenderingInternal.h"
 
-/// 无读数的维度不参与数据多边形或点击提示。
+/// Exclude dimensions with missing values from polygons and tap readouts.
 static double JHRadarValue(id value) {
     return [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
 }
@@ -20,14 +20,14 @@ static double JHRadarValue(id value) {
 
 @implementation JHRadarAxisElement
 
-/// 缓存标签在画布中的位置，滚动时按当前容器位置换算屏幕坐标。
+/// Cache the label's canvas position and convert it to screen coordinates as the container scrolls.
 - (CGRect)accessibilityFrame {
     UIView *canvas = self.accessibilityContainer;
     UIScreen *screen = canvas.window.screen;
     return screen ? [canvas convertRect:_labelFrame toCoordinateSpace:screen.coordinateSpace] : CGRectZero;
 }
 
-/// 容器坐标与轴标签使用同一份几何数据。
+/// Share geometry between accessibility container coordinates and axis labels.
 - (CGRect)accessibilityFrameInContainerSpace {
     return _labelFrame;
 }
@@ -44,7 +44,7 @@ static double JHRadarValue(id value) {
 
 @implementation JHRadarLabelCanvas
 
-/// 密集且无轴点击时一次绘制所有名称，按原轴顺序保留叠放和截断。
+/// Batch dense labels when axis taps are disabled, preserving overlap and truncation in axis order.
 - (void)drawRect:(CGRect)rect {
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.alignment = NSTextAlignmentNatural;
@@ -60,7 +60,7 @@ static double JHRadarValue(id value) {
     }
 }
 
-/// 保留每一个独立的轴名称供 VoiceOver 读取，只在辅助功能请求时创建元素。
+/// Keep individual axis names available to VoiceOver and create accessibility elements on demand.
 - (NSArray *)accessibilityElements {
     if (!_axisAccessibilityElements) {
         NSMutableArray *elements = [NSMutableArray arrayWithCapacity:_titles.count];
@@ -78,7 +78,7 @@ static double JHRadarValue(id value) {
     return _axisAccessibilityElements;
 }
 
-/// 颜色由 UIKit 特征动态解析，外观切换后刷新文字画布。
+/// Redraw the text canvas when UIKit resolves dynamic colors for a new appearance.
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     [self setNeedsDisplay];
@@ -115,19 +115,19 @@ static double JHRadarValue(id value) {
     
 }
 
-/// 初始化程序创建的雷达图。
+/// Initialize a programmatically created radar chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureRadarDefaults];
     return self;
 }
 
-/// 解档后也需要刻度、颜色和图层缓存。
+/// Restore tick, color, and layer caches when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureRadarDefaults];
     return self;
 }
 
-/// 使用当前尺寸设置雷达图的默认绘制属性。
+/// Set rendering defaults from the current chart size.
 - (void)configureRadarDefaults {
     _gridLayers = [NSMutableArray array];
     _seriesLayers = [NSMutableArray array];
@@ -142,13 +142,13 @@ static double JHRadarValue(id value) {
     self.descTextColor = UIColor.darkGrayColor;
 }
 
-/// 保留调用方显式设置的中心点。
+/// Preserve the center specified by the caller.
 - (void)setChartOrigin:(CGPoint)chartOrigin {
     [super setChartOrigin:chartOrigin];
     _customOrigin = YES;
 }
 
-/// 根据短边确定半径，为雷达维度名称保留可点击空间。
+/// Derive the radius from the shorter dimension and reserve tappable space for axis names.
 - (void)updateRadarGeometry {
     if (!_customOrigin) {
         [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
@@ -160,13 +160,13 @@ static double JHRadarValue(id value) {
     _chartRadius = MAX(0, available - margin);
 }
 
-/// 尺寸变化时重建当前图形和标签，避免继续点击旧位置。
+/// Rebuild shapes and labels on resize so taps use the new positions.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_axisDirections.length && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderRadar];
 }
 
-/// 将会改变网格或标签的配置和纯数据刷新区分开。
+/// Separate grid and label changes from data-only refreshes.
 - (NSArray *)currentGridConfiguration {
     id empty = NSNull.null;
     return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithCGPoint:self.chartOrigin],
@@ -175,7 +175,7 @@ static double JHRadarValue(id value) {
              _layerBoardColor ?: empty, _speraLineColor ?: empty];
 }
 
-/// 绘制共享网格并预计算各轴方向，数值刷新沿用静态的布局。
+/// Draw the shared grid and precompute axis directions so data refreshes can reuse the layout.
 - (void)drawRadarGrid {
     NSUInteger count = _valueDescArray.count;
     NSMutableData *directions = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
@@ -218,7 +218,7 @@ static double JHRadarValue(id value) {
     CGPathRelease(spokes);
 }
 
-/// 只替换数据多边形，几何和配色不变的网格留在原处。
+/// Replace data polygons while preserving a grid with unchanged geometry and styling.
 - (void)drawRadarSeries {
     const CGPoint *axes = _axisDirections.bytes;
     NSUInteger count = _axisDirections.length / sizeof(CGPoint);
@@ -250,7 +250,7 @@ static double JHRadarValue(id value) {
     }
 }
 
-/// 创建统一样式的网格或数据图层。
+/// Create a grid or data layer with shared styling.
 - (CAShapeLayer *)addRadarPath:(CGPathRef)path fill:(UIColor *)fill stroke:(UIColor *)stroke {
     CAShapeLayer *layer = [CAShapeLayer layer];
     layer.path = path;
@@ -260,7 +260,7 @@ static double JHRadarValue(id value) {
     return layer;
 }
 
-/// 普通标签和密集画布共用相同的定位、边界和字号。
+/// Use the same positions, bounds, and font size for ordinary and batched labels.
 - (CGRect)axisLabelFrameForSize:(CGSize)textSize font:(UIFont *)font direction:(CGPoint)direction {
     CGFloat widthLimit = MIN(100, CGRectGetWidth(self.bounds));
     CGFloat width = MIN(widthLimit, ceil(textSize.width));
@@ -272,7 +272,7 @@ static double JHRadarValue(id value) {
     return CGRectMake(x - width / 2, y - height / 2, width, height);
 }
 
-/// 可点击的轴保留独立命中区域和原始索引。
+/// Give tappable axes separate hit regions and original indexes.
 - (void)addLabelForAxis:(NSUInteger)index frame:(CGRect)frame font:(UIFont *)font {
     UILabel *label = [[UILabel alloc] initWithFrame:frame];
     label.font = font;
@@ -287,7 +287,7 @@ static double JHRadarValue(id value) {
     [self addSubview:label];
 }
 
-/// 只为密集标签建立一个透明画布，随后添加的网格与系列仍保持原来的层级。
+/// Use one transparent canvas for dense labels and preserve the stacking order of later grid and series layers.
 - (void)drawDenseAxisLabels:(NSData *)positions font:(UIFont *)font {
     JHRadarLabelCanvas *canvas = [[JHRadarLabelCanvas alloc] initWithFrame:self.bounds];
     canvas.bounds = self.bounds;
@@ -303,7 +303,7 @@ static double JHRadarValue(id value) {
     [canvas setNeedsDisplay];
 }
 
-/// 清理网格与标签，保留调用方添加的其他视图。
+/// Clear the grid and labels while retaining views added by callers.
 - (void)clearRadarGrid {
     for (CALayer *layer in _gridLayers) [layer removeFromSuperlayer];
     for (UIView *label in _axisLabels) [label removeFromSuperview];
@@ -315,7 +315,7 @@ static double JHRadarValue(id value) {
     _gridConfiguration = nil;
 }
 
-/// 清理上轮数据显示和提示。
+/// Clear previously displayed series and readouts.
 - (void)clearRadarSeries {
     for (CALayer *layer in _seriesLayers) [layer removeFromSuperlayer];
     [_seriesLayers removeAllObjects];
@@ -324,20 +324,20 @@ static double JHRadarValue(id value) {
     _displayedValues = nil;
 }
 
-/// 移除图表持有的所有视图和图层。
+/// Remove the views and layers owned by the chart.
 - (void)clear {
     [super clear];
     [self clearRadarSeries];
     [self clearRadarGrid];
 }
 
-/// 根据配置决定是否重建网格，数据更新始终刷新曲面和点击快照。
+/// Rebuild the grid when settings require it and always update polygons and tap snapshots with new data.
 - (void)showAnimation {
     [self renderRadar];
     [self presentChartContent:_axisDirections.length > 0 && _valueDataArray.count > 0];
 }
 
-/// 尺寸调整更新投影时不重放入场动画。
+/// Update the projection on resize without replaying the entrance animation.
 - (void)renderRadar {
     if (!_valueDescArray.count || !isfinite(self.perfectNumber) || self.perfectNumber <= 0) {
         [self clear];
@@ -360,13 +360,13 @@ static double JHRadarValue(id value) {
     [self drawRadarSeries];
 }
 
-/// 显示点击的维度对应的所有系列数值。
+/// Show every series value for the tapped dimension.
 - (void)handleAxisTap:(UITapGestureRecognizer *)tap {
     if (tap.view.superview != self) return;
     [self showValuesForAxis:(NSUInteger)tap.view.tag];
 }
 
-/// 取本轮绘制的数据，并把提示限制在雷达图的边界内。
+/// Use the rendered data and keep the readout inside the radar chart.
 - (void)showValuesForAxis:(NSUInteger)index {
     if (!_showsAxisValuesOnTap || index >= _axisLabels.count) return;
     NSMutableArray<NSString *> *values = [NSMutableArray array];

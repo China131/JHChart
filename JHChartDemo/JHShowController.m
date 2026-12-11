@@ -2,8 +2,8 @@
 //  JHShowController.m
 //  JHChartDemo
 //
-//  Created by cjatech-简豪 on 16/4/12.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by cjatech-Jian Hao on 16/4/12.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHShowController.h"
@@ -72,20 +72,20 @@ static const JHDemoExample JHDemoExamples[] = {
     {@"collapsible-tree", @"Product organization", @"Expand Engineering to reveal its teams", JHDemoStructure}
 };
 
-/// 从 RGB 色值创建示例用色，不依赖系统外观或设备色板。
+/// Build demo colors from RGB values independently of system appearance and device palettes.
 static UIColor *JHDemoColor(uint32_t rgb) {
     return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0
                            green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
 }
 
-/// 给每组示例选择同色系的底色和强调色。
+/// Pick a coordinated background and accent for each demo group.
 static UIColor *JHDemoCategoryColor(JHDemoCategory category, BOOL canvas) {
     static const uint32_t accents[] = {0x4655C9, 0x00786F, 0x3D5DCD, 0x7450AE, 0xA45126, 0x0D726B};
     static const uint32_t backgrounds[] = {0xE8ECFD, 0xE2F2EF, 0xE6EFFD, 0xF0E9FA, 0xFAECE1, 0xE2F2EF};
     return JHDemoColor(canvas ? backgrounds[category] : accents[category]);
 }
 
-/// 蓝、青、紫与暖色可在浅底上区分，同时保持系列之间的颜色一致。
+/// Use distinct blue, teal, purple, and warm colors on light backgrounds and keep series colors consistent.
 static NSArray<UIColor *> *JHDemoPalette(void) {
     return @[JHDemoColor(0x4655C9), JHDemoColor(0x078479), JHDemoColor(0x9868D1),
              JHDemoColor(0xDD8050), JHDemoColor(0x79A6E9), JHDemoColor(0xB15271)];
@@ -129,7 +129,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 
 @implementation JHShowController
 
-/// 根据目录中的索引装载对应的图表示例。
+/// Load the chart example at the catalog index.
 - (void)viewDidLoad {
     [super viewDidLoad];
     if (self.index < 0 || self.index >= sizeof(JHDemoExamples) / sizeof(JHDemoExamples[0])) return;
@@ -188,7 +188,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     }
 }
 
-/// 用同一张卡片承载应用内交互和文档截图。
+/// Use the same card for in-app interaction and documentation screenshots.
 - (void)installExampleCardInView:(UIView *)parent {
     self.exampleCard = [UIView new];
     self.exampleCard.backgroundColor = UIColor.whiteColor;
@@ -218,7 +218,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     [self.exampleCard addSubview:self.exampleRule];
 }
 
-/// 更新标题和图表的共同留白，使用相同宽度测量表格内容。
+/// Update spacing for the heading and plot, using the same width to measure table contents.
 - (CGRect)layoutCardAt:(CGPoint)origin width:(CGFloat)width plotHeight:(CGFloat)height {
     CGFloat innerWidth = MAX(0, width - 2 * JHDemoCardInset);
     CGFloat legendHeight = self.exampleLegend ? 50 : 0;
@@ -231,12 +231,12 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     return CGRectMake(JHDemoCardInset, JHDemoCardHeader, innerWidth, height);
 }
 
-/// 提供初始图表大小，正式宽度以容器的安全区为准。
+/// Provide an initial chart size and take the final width from the container's safe area.
 - (CGRect)exampleFrameWithHeight:(CGFloat)height {
     return CGRectMake(0, 0, MAX(0, CGRectGetWidth(self.view.bounds) - 2 * (JHDemoCardInset + JHDemoCardMargin)), height);
 }
 
-/// 安装独立示例，横屏或短屏可滚动查看完整图表。
+/// Mount a standalone example that scrolls on short or landscape screens.
 - (void)showExampleChart:(JHChart *)chart {
     self.exampleChart = chart;
     chart.backgroundColor = UIColor.whiteColor;
@@ -260,7 +260,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     [chart showAnimation];
 }
 
-/// 显示简明的名称与份额，让饼图图例在较窄的卡片内也可读。
+/// Keep pie legends legible on narrow cards with short names and shares.
 - (UIStackView *)pieLegendForChart:(JHPieChart *)chart {
     UIStackView *legend = [UIStackView new];
     legend.axis = UILayoutConstraintAxisVertical;
@@ -289,7 +289,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     return legend;
 }
 
-/// 更新视口宽度，并在表格宽度变化时重新测量可换行的内容。
+/// Update the viewport width and remeasure wrapping table content when the table width changes.
 - (void)layoutExampleChart {
     JHChart *chart = self.exampleChart;
     if (!chart) return;
@@ -314,7 +314,7 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     self.exampleScrollView.contentSize = CGSizeMake(CGRectGetWidth(viewport), CGRectGetMaxY(self.exampleCard.frame) + JHDemoCardMargin);
 }
 
-/// 为折线示例设置一致的网格、刻度和系列颜色。
+/// Use consistent grids, ticks, and series colors in line chart examples.
 static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     chart.enablesViewportInteraction = YES;
     chart.contentInsets = UIEdgeInsetsMake(16, 34, 27, 16);
@@ -332,7 +332,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     chart.showPointDescription = NO;
 }
 
-/// 展示月度趋势、目标线和平滑走势。
+/// Show a smoothed monthly trend and its target line.
 - (void)showFirstQuardrant {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
     JHStyleDemoLine(chart, @[JHDemoPalette()[0]]);
@@ -346,7 +346,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     [self showExampleChart:chart];
 }
 
-/// 展示发布前后的双系列填充折线。
+/// Show two filled series before and after launch.
 - (void)showFirstAndSecondQuardrant {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
     JHStyleDemoLine(chart, @[JHDemoPalette()[0], JHDemoPalette()[1]]);
@@ -358,7 +358,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     [self showExampleChart:chart];
 }
 
-/// 展示同时包含流入和流出的月度现金流。
+/// Show monthly cash flow with inflows and outflows.
 - (void)showFirstAndFouthQuardrant {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
     JHStyleDemoLine(chart, @[JHDemoPalette()[0], JHDemoPalette()[3]]);
@@ -369,7 +369,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     [self showExampleChart:chart];
 }
 
-/// 比较上线前后跨越 X、Y 零点的两组变化。
+/// Compare two sets of changes across zero on both axes before and after rollout.
 - (void)showAllQuardrant {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
     JHStyleDemoLine(chart, @[JHDemoPalette()[2], JHDemoPalette()[1]]);
@@ -379,7 +379,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     [self showExampleChart:chart];
 }
 
-/// 展示流量来源占比、图例和扇区点选。
+/// Show traffic source shares with a legend and selectable slices.
 - (void)showPieChartUpView {
     JHPieChart *chart = [[JHPieChart alloc] initWithFrame:[self exampleFrameWithHeight:204]];
     chart.colorArr = [JHDemoPalette() subarrayWithRange:NSMakeRange(0, 5)];
@@ -396,7 +396,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
 }
 
 
-/// 用环形留白、间隔和简短图例对比各地区的订单份额。
+/// Compare regional order shares with spaced ring segments and a compact legend.
 - (void)showRingChartView {
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:[self exampleFrameWithHeight:260]];
     ring.dataInspectionEnabled = YES;
@@ -410,7 +410,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     [self showExampleChart:ring];
 }
 
-/// 同一组月度数据分别展示单柱、分组柱和堆叠柱叠加趋势。
+/// Use one monthly dataset for single columns, grouped columns, and stacked columns with a trend.
 - (void)showVerticalColumns:(JHDemoColumnStyle)style {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:[self exampleFrameWithHeight:246]];
     chart.enablesCategoryZoom = YES;
@@ -466,7 +466,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     [self showExampleChart:chart];
 }
 
-/// 展示分组横条、正负堆叠和数值轴配置。
+/// Show horizontal grouped bars, signed stacks, and value-axis options.
 - (void)showHorizontalBars {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:[self exampleFrameWithHeight:222]];
     chart.originSize = CGPointMake(35, 26);
@@ -484,7 +484,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     [self showExampleChart:chart];
 }
 
-/// 设置两种表格示例的字重、边框和行距。
+/// Set font weights, borders, and row spacing for both table examples.
 static void JHStyleDemoTable(JHTableChart *table) {
     table.automaticallySizesRows = YES;
     table.minHeightItems = 38;
@@ -497,7 +497,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     table.lineColor = JHDemoColor(0xDDE5F1);
 }
 
-/// 用对齐的数字和简短状态展示实用的库存表。
+/// Present an inventory table with aligned counts and short status labels.
 - (void)showTableView {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:[self exampleFrameWithHeight:0]];
     JHStyleDemoTable(table);
@@ -513,7 +513,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:table];
 }
 
-/// 用两组轮廓比较六项产品评分。
+/// Compare six product ratings using two polygon outlines.
 - (void)showRadarChartView {
     JHRadarChart *chart = [[JHRadarChart alloc] initWithFrame:[self exampleFrameWithHeight:246]];
     chart.valueDescArray = @[@"Speed", @"Design", @"Battery", @"Display", @"Audio", @"Value"];
@@ -530,7 +530,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:chart];
 }
 
-/// 用访客来源、页面与结果三列展示多入多出的真实比例。
+/// Show proportional many-to-many flow across traffic sources, pages, and outcomes.
 - (void)showSankey {
     JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:[self exampleFrameWithHeight:229]];
     chart.nodeColors = @[JHDemoPalette()[0], JHDemoPalette()[2], JHDemoPalette()[4], JHDemoPalette()[5], JHDemoPalette()[1], JHDemoPalette()[3]];
@@ -545,7 +545,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:chart];
 }
 
-/// 使用简化的美国四角州地理边界，展示离线分区着色和缺测区域。
+/// Use simplified Four Corners state boundaries to demonstrate offline choropleth rendering and regions with missing data.
 - (void)showMapChart {
     JHMapChart *chart = [[JHMapChart alloc] initWithFrame:[self exampleFrameWithHeight:244]];
     chart.minimumColor = JHDemoColor(0xD8F2EA);
@@ -568,7 +568,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:chart];
 }
 
-/// 让矩形树图和旭日图对照展示同一组类别及其子分类的权重。
+/// Compare the weights of the same categories and subcategories in a treemap and a sunburst chart.
 - (void)showHierarchy:(JHHierarchyChartStyle)style {
     JHHierarchyChart *chart = [[JHHierarchyChart alloc] initWithFrame:[self exampleFrameWithHeight:249]];
     chart.groupColors = @[JHDemoPalette()[0], JHDemoPalette()[1], JHDemoPalette()[2]];
@@ -587,7 +587,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:chart];
 }
 
-/// 将设计、开发、测试与发布里程碑排到同一条时间轴上。
+/// Place design, development, testing, and release milestones on one timeline.
 - (void)showGantt {
     JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:[self exampleFrameWithHeight:215]];
     chart.taskColor = JHDemoColor(0xD9DFFA);
@@ -606,7 +606,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:chart];
 }
 
-/// 显示收入减掉成本和费用后的累计结果。
+/// Show the running total as costs and expenses are subtracted from revenue.
 - (void)showWaterfall {
     JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
     chart.increaseColor = JHDemoPalette()[1];
@@ -621,7 +621,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:chart];
 }
 
-/// 显示每个转化阶段的计数及其相对访客数的比例。
+/// Show each conversion stage's count and its share of total visitors.
 - (void)showFunnel {
     JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:[self exampleFrameWithHeight:222]];
     chart.stageColors = @[JHDemoColor(0x3C4EBE), JHDemoColor(0x5563D0), JHDemoColor(0x6E72D6), JHDemoColor(0x886BCC), JHDemoColor(0xA06BC4)];
@@ -631,7 +631,7 @@ static void JHStyleDemoTable(JHTableChart *table) {
     [self showExampleChart:chart];
 }
 
-/// 用三个色段展示目标达成率当前的位置。
+/// Use three color bands to show where the current attainment rate falls.
 - (void)showGauge {
     JHGaugeChart *chart = [[JHGaugeChart alloc] initWithFrame:[self exampleFrameWithHeight:196]];
     chart.trackColor = JHDemoColor(0xE9EEF6);
@@ -653,7 +653,7 @@ typedef NS_ENUM(NSUInteger, JHFinancialDemoExample) {
     JHFinancialDemoExampleVolume
 };
 
-/// 用相同的时间索引生成初始、历史分页和新增样本。
+/// Generate initial, historical, and new samples from the same time index.
 static JHFinancialSample *JHFinancialDemoSample(NSTimeInterval interval, NSUInteger index) {
     double open = 75 + index * 0.08 + sin(index * 0.24) * 4;
     double close = open + cos(index * 1.6) * 2.8;
@@ -662,7 +662,7 @@ static JHFinancialSample *JHFinancialDemoSample(NSTimeInterval interval, NSUInte
                                              low:MIN(open, close) - 1 close:close volume:80 + (index * 37) % 280];
 }
 
-/// 按请求范围生成一个升序页面，不保留重复的全量历史副本。
+/// Generate the requested page in ascending order and store only that range.
 static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval, NSUInteger start, NSUInteger end) {
     NSMutableArray<JHFinancialSample *> *page = [NSMutableArray arrayWithCapacity:end - start];
     for (NSUInteger index = start; index < end; index++) {
@@ -671,7 +671,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     return page;
 }
 
-/// 在同一个行情视图中提供周期切换、组合示例和单项指标设置。
+/// Offer interval switching, presets, and individual indicator settings in one market chart.
 - (void)showFinancialChart:(JHFinancialChartStyle)style {
     UISegmentedControl *periods = [[UISegmentedControl alloc] initWithItems:@[@"1m", @"15m", @"1H", @"1D"]];
     periods.selectedSegmentIndex = 3;
@@ -730,7 +730,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     self.financialHint = sourceLabel;
 }
 
-/// 旋转时按安全区重排工具栏和图表，给时间轴及操作提示留出空间。
+/// On rotation, reflow the toolbar and chart within the safe area and reserve space for the time axis and interaction hints.
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     if (!self.financialChart) {
@@ -751,7 +751,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     }];
     CGFloat cardTop = top + 70;
     CGFloat available = CGRectGetMaxY(safe) - cardTop - JHDemoCardInset - 29;
-    // 矮横屏优先留给价格和成交量，缩短卡片标题区域。
+    // In short landscape layouts, reduce the card header height to give price and volume more room.
     BOOL compact = available < 256;
     CGFloat height = self.capturesPreview ? self.previewFinancialHeight
         : MIN(430, MAX(0, available - (compact ? 6 : JHDemoCardHeader)));
@@ -768,7 +768,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     self.financialHint.frame = CGRectMake(left, CGRectGetMaxY(self.exampleCard.frame) + 3, width, 24);
 }
 
-/// 从演示菜单切换坐标轴类型、恢复自动缩放或调整右侧留白。
+/// Use the demo menu to switch axis modes, restore autoscaling, or adjust right padding.
 - (void)showFinancialPriceAxisOptions:(UIButton *)button {
     JHFinancialChart *chart = self.financialChart;
     NSArray<NSString *> *names = @[@"线性", @"对数", @"百分比"];
@@ -798,7 +798,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [self presentViewController:menu animated:YES completion:nil];
 }
 
-/// 使用当前可见样本演示水平线、买卖点与事件标记。
+/// Use the visible samples to demonstrate horizontal lines, trade markers, and event markers.
 - (void)toggleFinancialAnnotations {
     JHFinancialChart *chart = self.financialChart;
     if (chart.markers.count || chart.priceLines.count) {
@@ -823,7 +823,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     ];
 }
 
-/// 在已加载的行情中查看快捷时间范围，或输入日期定位。
+/// Browse preset ranges within loaded market data or jump to an entered date.
 - (void)showFinancialDateOptions:(UIButton *)button {
     const struct { NSString * __unsafe_unretained title; NSTimeInterval duration; } ranges[] = {
         {@"最近 24 小时", 86400}, {@"最近 7 天", 7 * 86400}, {@"最近 30 天", 30 * 86400}
@@ -847,7 +847,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [self presentViewController:menu animated:YES completion:nil];
 }
 
-/// 使用演示行情的时区解析日期，定位后保留之前的缩放级别。
+/// Parse the date in the demo market's time zone and preserve the zoom level when jumping.
 - (void)promptForFinancialDate {
     NSDateFormatter *formatter = [NSDateFormatter new];
     formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
@@ -873,7 +873,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [self presentViewController:prompt animated:YES completion:nil];
 }
 
-/// 使用同一个模拟行情和图表实例切换示例，个人指标设置仍可单独调整。
+/// Switch presets on the same chart and simulated feed while keeping indicator settings individually editable.
 - (void)showFinancialExampleOptions:(UIButton *)button {
     NSArray<NSString *> *names = @[@"日内盯盘", @"趋势与波动", @"量价与动量"];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"K 线组合示例" message:nil
@@ -890,7 +890,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-/// 每个示例给出指标、周期和视口，分别演示跟盘、回看历史和跨面板查值。
+/// Each preset specifies indicators, an interval, and a viewport to demonstrate live following, historical browsing, or cross-panel inspection.
 - (void)applyFinancialExample:(JHFinancialDemoExample)example {
     NSInteger period;
     NSRange range;
@@ -937,7 +937,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     self.financialHint.text = hint;
 }
 
-/// 在窄屏也能逐项切换指标，保留图表的时间周期和缩放位置。
+/// Toggle one indicator at a time on narrow screens while preserving the interval and zoom position.
 - (void)showFinancialIndicatorOptions:(UIButton *)button {
     NSArray<NSString *> *names = @[@"MACD", @"RSI", @"EMA", @"BOLL", @"KDJ", @"VWAP", @"ATR", @"OBV", @"DMI / ADX", @"Supertrend"];
     const JHFinancialIndicators flags[] = {JHFinancialIndicatorMACD, JHFinancialIndicatorRSI, JHFinancialIndicatorEMA,
@@ -973,7 +973,7 @@ static NSArray<JHFinancialSample *> *JHFinancialDemoPage(NSTimeInterval interval
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-/// 读取演示输入里的数值列表，允许中英文逗号和字段两侧的空白。
+/// Parse demo input as a list of numbers, accepting ASCII and full-width commas and whitespace around fields.
 static NSArray<NSNumber *> *JHFinancialDemoNumbers(NSString *text) {
     NSString *normalized = [text stringByReplacingOccurrencesOfString:@"，" withString:@","];
     NSMutableArray<NSNumber *> *values = [NSMutableArray array];
@@ -987,7 +987,7 @@ static NSArray<NSNumber *> *JHFinancialDemoNumbers(NSString *text) {
     return values;
 }
 
-/// 检查演示中所有以 K 线根数为单位的设置。
+/// Validate all demo settings expressed as a candle count.
 static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     for (NSNumber *value in values) {
         double period = value.doubleValue;
@@ -996,7 +996,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     return YES;
 }
 
-/// 用同一个表单配置四组指标，保存前验证整组输入。
+/// Configure four indicator groups in one form and validate the entire input before saving.
 - (void)editFinancialIndicatorParameters {
     JHFinancialChart *chart = self.financialChart;
     NSMutableArray<NSString *> *ema = [NSMutableArray array];
@@ -1045,7 +1045,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self presentViewController:form animated:YES completion:nil];
 }
 
-/// 切换时间周期时替换初始页面，重置上一周期的手势及历史请求。
+/// Replace the initial page when the interval changes and reset gestures and history requests for the previous interval.
 - (void)changeFinancialInterval:(UISegmentedControl *)control {
     const NSTimeInterval intervals[] = {60, 900, 3600, 86400};
     self.financialInterval = intervals[control.selectedSegmentIndex];
@@ -1061,12 +1061,12 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self.financialChart resetWithSamples:samples];
 }
 
-/// 用公共接口返回到正在更新的末端。
+/// Use the public API to return to the live edge.
 - (void)scrollFinancialToLatest {
     [self.financialChart scrollToLatest];
 }
 
-/// 只在行情演示可见时运行模拟行情。
+/// Run the simulated feed only while the market chart demo is visible.
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     if (self.financialChart && !self.financialTimer && !self.capturesPreview) {
@@ -1075,14 +1075,14 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     }
 }
 
-/// 退出演示后释放计时器，避免后台绘制及循环持有。
+/// Release the timer when leaving the demo to stop background drawing and break the retain cycle.
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self.financialTimer invalidate];
     self.financialTimer = nil;
 }
 
-/// 模拟同周期内的报价更新，每五次更新追加一根新 K 线。
+/// Simulate quote changes within the interval and append a new candle every fifth update.
 - (void)advanceFinancialDemo:(NSTimer *)timer {
     JHFinancialSample *last = self.financialLastSample;
     NSTimeInterval interval = self.financialInterval;
@@ -1099,7 +1099,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     if ([self.financialChart upsertSample:next]) self.financialLastSample = next;
 }
 
-/// 模拟加载上一页，只返回早于图上第一根的时间段。
+/// Simulate loading an earlier page by returning only samples that predate the first candle on the chart.
 - (void)financialChart:(JHFinancialChart *)chart loadHistoryBeforeDate:(NSDate *)date
              completion:(JHFinancialHistoryCompletion)completion {
     NSTimeInterval interval = self.financialInterval;
@@ -1108,7 +1108,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     completion(JHFinancialDemoPage(interval, start, end), start > 0);
 }
 
-/// 展示分组区间、带估计值的置信区间或样本分布。
+/// Show grouped ranges, confidence intervals with estimates, or sample distributions.
 - (void)showIntervals:(JHIntervalChartStyle)style {
     JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:[self exampleFrameWithHeight:222]];
     chart.lineColor = JHDemoPalette()[style == JHIntervalChartStyleErrorBar ? 1 : 2];
@@ -1133,7 +1133,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 展示工作时段的矩阵热力图，或将日数据排成按周浏览的日历。
+/// Show a matrix heatmap of working hours or arrange daily data in calendar weeks.
 - (void)showHeatmap:(BOOL)calendarStyle {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:[self exampleFrameWithHeight:230]];
     chart.minimumColor = JHDemoColor(0xEEEAFB);
@@ -1167,7 +1167,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 将一组原始测量值分箱，展示相邻区间的频数。
+/// Bin raw measurements to show the frequency of adjacent intervals.
 - (void)showHistogram {
     JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:[self exampleFrameWithHeight:222]];
     chart.barColor = JHDemoPalette()[2];
@@ -1178,7 +1178,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 在同一组时间数据上展示实际累计值或百分比构成。
+/// Show cumulative values or percentage composition for the same time series.
 - (void)showStackedAreas:(JHLineChartAreaStacking)stacking {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:230]];
     chart.xLineDataArr = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May", @"Jun"];
@@ -1198,7 +1198,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 用纵横坐标与独立的面积值展示气泡图。
+/// Demonstrate a bubble chart with two position coordinates and a separate area value.
 - (void)showBubbleChart {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:[self exampleFrameWithHeight:229]];
     chart.dataInspectionEnabled = YES;
@@ -1217,7 +1217,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 用数值位置和三个等级的颜色展示散点分布。
+/// Show a scatter distribution with numeric positions and three color categories.
 - (void)showScatterChart {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:[self exampleFrameWithHeight:229]];
     chart.dataInspectionEnabled = YES;
@@ -1243,7 +1243,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 使用同一段采样展示正值波形和以零为中心的双向波形。
+/// Use the same samples for a positive waveform and a bidirectional waveform centered on zero.
 - (void)showWave:(JHWaveChartType)type {
     JHWaveChart *chart = [[JHWaveChart alloc] initWithFrame:[self exampleFrameWithHeight:218] andType:type];
     chart.dataInspectionEnabled = YES;
@@ -1269,23 +1269,23 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     self.navigationItem.title = [NSString stringWithFormat:@"柱 · 第 %lu 组", (unsigned long)indexPath.section + 1];
 }
 
-/// 显示折线所选的原始组和数值。
+/// Show the selected line chart point's original group and value.
 - (void)columnChart:(JHColumnChart *)chart didSelectLineValue:(double)value atGroup:(NSUInteger)group {
     self.navigationItem.title = [NSString stringWithFormat:@"线 · %@ · %.1f", chart.xShowInfoText[group], value];
 }
 
-/// 在导航栏显示选中的原始单元格值。
+/// Show the selected cell's original value in the navigation bar.
 - (void)tableChart:(JHTableChart *)chart didSelectCellAtRow:(NSInteger)row column:(NSInteger)column
              subRow:(NSInteger)subRow value:(id)value {
     self.navigationItem.title = [value description];
 }
 
-/// 显示选中的列标题。
+/// Show the selected column title.
 - (void)tableChart:(JHTableChart *)chart didSelectColumnTitleAtIndex:(NSInteger)column {
     self.navigationItem.title = chart.colTitleArr[column];
 }
 
-/// 点击表头时显示表格标题。
+/// Show the table title when its header is tapped.
 - (void)tableChartDidSelectTitle:(JHTableChart *)chart {
     self.navigationItem.title = chart.tableTitleString;
 }
@@ -1301,7 +1301,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
 
 
 
-/// 阶梯线按事件实际时间绘图，用近一年高密度数据验证手势。
+/// Plot steps at their actual event times and use nearly a year of dense data to test gestures.
 - (void)showStepTimeSeries {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:250]];
     JHStyleDemoLine(chart, @[JHDemoPalette()[0]]);
@@ -1341,7 +1341,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 并排比较不同业务单元的实际值和目标。
+/// Compare actual and target values for different business units side by side.
 - (void)showBulletChart {
     JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:[self exampleFrameWithHeight:198]];
     chart.bandColors = @[JHDemoColor(0xEEF0FA), JHDemoColor(0xDFE5FC), JHDemoColor(0xCCD6F8)];
@@ -1358,7 +1358,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 显示中位数接近但分布形状不同的延迟数据。
+/// Show latency datasets with similar medians and different distribution shapes.
 - (void)showViolinChart {
     JHViolinChart *chart = [[JHViolinChart alloc] initWithFrame:[self exampleFrameWithHeight:223]];
     chart.dataInspectionEnabled = YES;
@@ -1375,7 +1375,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 用模拟的按价成交记录展示成交量峰值和价值区。
+/// Use simulated trades by price to show the peak-volume price and the value area.
 - (void)showVolumeProfile {
     JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:[self exampleFrameWithHeight:242]];
     chart.valueAreaColor = JHDemoPalette()[1];
@@ -1394,7 +1394,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 展示有环、双向连接及自连的服务拓扑。
+/// Show a service topology with cycles, bidirectional links, and self-loops.
 - (void)showNetworkChart {
     JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:[self exampleFrameWithHeight:255]];
     chart.nodeColor = JHDemoPalette()[1];
@@ -1416,7 +1416,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 展示跨行组别和跨列标题，点击合并区域任一点返回左上单元格。
+/// Show row-spanning groups and column-spanning headers. A tap anywhere in a merged region resolves to its top-left cell.
 - (void)showMergedTable {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:[self exampleFrameWithHeight:0]];
     JHStyleDemoTable(table);
@@ -1432,7 +1432,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:table];
 }
 
-/// 两张图共享业务时间，通过可切换模式体验点、区间和实时追加。
+/// Share timestamps across two charts and switch between point selection, range selection, and live appends.
 - (void)showLinkedTrends {
     JHChart *container = [[JHChart alloc] initWithFrame:[self exampleFrameWithHeight:430]];
     CGFloat width = CGRectGetWidth(container.bounds);
@@ -1508,14 +1508,14 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [detail showAnimation];
 }
 
-/// 单指选区和视口平移使用同一手势入口。
+/// Use one gesture handler for single-finger range selection and viewport panning.
 - (void)changeTrendMode:(UISegmentedControl *)control {
     self.trendOverview.enablesRangeSelection = control.selectedSegmentIndex == 1;
     [self.trendOverview clearXRangeSelection];
     [self.trendDetail clearXRangeSelection];
 }
 
-/// 用批量追加入口给两张图写入同一个时间点。
+/// Use the batch append API to add data at the same time to both charts.
 - (void)appendTrendMinute:(UIButton *)button {
     NSDate *last = self.trendOverview.xValues.lastObject;
     NSDate *next = [last dateByAddingTimeInterval:60];
@@ -1527,7 +1527,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     }
 }
 
-/// 用故障类别展示累计贡献，并保留原始类别索引。
+/// Show the cumulative contribution of fault categories while preserving original category indices.
 - (void)showParetoChart {
     JHParetoChart *chart = [[JHParetoChart alloc] initWithFrame:[self exampleFrameWithHeight:222]];
     chart.barColor = JHDemoPalette()[2];
@@ -1542,7 +1542,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 示例仅使用模拟挂单，两个方向从各自最优价向外累计。
+/// Use simulated orders and accumulate each side outward from its own best price.
 - (void)showOrderBookDepth {
     JHOrderBookDepthChart *chart = [[JHOrderBookDepthChart alloc] initWithFrame:[self exampleFrameWithHeight:229]];
     JHStyleDemoLine(chart, @[JHDemoPalette()[1], JHDemoPalette()[5]]);
@@ -1562,7 +1562,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 两期颜色固定，便于看出各地区变化的方向。
+/// Keep each period's color fixed so the direction of change is visible for each region.
 - (void)showDumbbellChart {
     JHDumbbellChart *chart = [[JHDumbbellChart alloc] initWithFrame:[self exampleFrameWithHeight:222]];
     chart.firstColor = JHDemoPalette()[2];
@@ -1578,7 +1578,7 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
-/// 展开部门查看子团队，重新打开分支时保留内部状态。
+/// Expand a department to see its teams and preserve descendant state when reopening a branch.
 - (void)showTreeChart {
     JHTreeChart *chart = [[JHTreeChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
     chart.contentInsets = UIEdgeInsetsZero;
@@ -1607,7 +1607,7 @@ static const JHDemoExample JHDemoMarketPreviews[] = {
     {@"kline-example-volume", @"Volume & momentum", @"Daily candles with KDJ, OBV, and RSI", JHDemoMarket}
 };
 
-/// 使用同一个实盘示例的指标、注释及预设入口，固定截图时的数据状态。
+/// Use the same indicators, annotations, and presets as the live demo with fixed data for screenshots.
 - (void)applyMarketPreview:(JHDemoMarketPreview)preview {
     switch (preview) {
         case JHDemoMarketMomentum:
@@ -1626,7 +1626,7 @@ static const JHDemoExample JHDemoMarketPreviews[] = {
     }
 }
 
-/// 将 Demo 中的标题、图表和配色按 2× 输出，便于 README 缩放。
+/// Export demo titles, charts, and colors at 2× for scaling in the README.
 static BOOL JHWriteGalleryImage(UIView *view, CGRect crop, UIColor *canvas, NSString *name, NSURL *directory, NSError **error) {
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = 2;
@@ -1642,7 +1642,7 @@ static BOOL JHWriteGalleryImage(UIView *view, CGRect crop, UIColor *canvas, NSSt
                       options:NSDataWritingAtomic error:error];
 }
 
-/// 固定导出宽度，完整保留高度依图形而变的应用内卡片。
+/// Use a fixed export width and preserve the full height of each in-app chart card.
 + (BOOL)exportExample:(JHDemoExample)example index:(NSInteger)index marketPreview:(NSInteger)marketPreview
                inHost:(UIViewController *)host directory:(NSURL *)directory error:(NSError **)error {
     JHShowController *demo = [JHShowController new];
@@ -1670,7 +1670,7 @@ static BOOL JHWriteGalleryImage(UIView *view, CGRect crop, UIColor *canvas, NSSt
     return saved;
 }
 
-/// 遍历真实示例并写入完成标记，脚本只在整套截图成功后替换文档图片。
+/// Capture the actual demos and write a completion marker. Replace documentation images only after the full capture succeeds.
 + (void)exportGalleryFromController:(UIViewController *)host {
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *documents = [files URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;

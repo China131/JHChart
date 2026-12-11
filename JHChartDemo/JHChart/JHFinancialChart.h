@@ -39,7 +39,7 @@ typedef NS_OPTIONS(NSUInteger, JHFinancialIndicators) {
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
-/// 时间、价格和成交量须为有限值；开收盘价超出高低区间或成交量为负时返回 nil。
+/// Time, prices, and volume must be finite. Return nil if an open or close falls outside the high-low range or volume is negative.
 - (nullable instancetype)initWithDate:(NSDate *)date open:(double)open high:(double)high low:(double)low
                                  close:(double)close volume:(double)volume NS_DESIGNATED_INITIALIZER;
 
@@ -51,7 +51,7 @@ typedef NS_OPTIONS(NSUInteger, JHFinancialIndicators) {
 @property (nonatomic, strong, readonly) UIColor *color;
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
-/// 价格须为有限值。未设置标题时，标签显示该价格。
+/// The price must be finite. If the title is omitted, the label shows the price.
 - (nullable instancetype)initWithPrice:(double)price title:(nullable NSString *)title color:(UIColor *)color NS_DESIGNATED_INITIALIZER;
 @end
 
@@ -69,41 +69,41 @@ typedef NS_ENUM(NSInteger, JHFinancialMarkerStyle) {
 @property (nonatomic, strong, readonly) UIColor *color;
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
-/// 使用原始开盘时间和价格定位。成交时间应由调用方先对齐到所属 K 线。
+/// Position the marker by original opening time and price. Callers should align trade times to their candle first.
 - (nullable instancetype)initWithCandleDate:(NSDate *)date price:(double)price style:(JHFinancialMarkerStyle)style
                                     title:(nullable NSString *)title color:(UIColor *)color NS_DESIGNATED_INITIALIZER;
 @end
 
 @class JHFinancialChart;
 
-/// nil 表示本次加载失败，可在下一次拖动时重试。空数组表示请求成功但没有更早的数据。
+/// Pass nil for a failed load that may be retried on the next drag. An empty array means the request succeeded and no earlier data exists.
 typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nullable samples, BOOL hasMore);
 
 @protocol JHFinancialChartDelegate <NSObject>
 @optional
-/// 选中变化时返回原始数据和其在完整数据源中的索引。
+/// Report the original sample and its index in the full data source when selection changes.
 - (void)financialChart:(JHFinancialChart *)chart didSelectSample:(JHFinancialSample *)sample index:(NSUInteger)index;
-/// 向历史端拖到边界时请求早于 date 的升序数据。同一请求完成前不会重复发起。
+/// At the historical edge, request data before date in ascending order. Only one request may be outstanding.
 - (void)financialChart:(JHFinancialChart *)chart loadHistoryBeforeDate:(NSDate *)date
              completion:(JHFinancialHistoryCompletion)completion;
 @end
 
-/// UIKit 视图与行情更新方法在主线程使用。历史加载 completion 可从任意线程调用。
+/// Use the UIKit view and quote update methods on the main thread. The history completion can run on any thread.
 @interface JHFinancialChart : JHChart
 
-/// 按时间升序提交等交易周期数据，调用 showAnimation 刷新。读取时返回不可变快照。
+/// Submit equal-period data in ascending time order and call showAnimation to refresh. Reads return an immutable snapshot.
 @property (nonatomic, copy, nullable) NSArray<JHFinancialSample *> *samples;
 @property (nonatomic, assign) JHFinancialChartStyle style;
 @property (nonatomic, assign) BOOL showsVolume;
-/// 在最新一根可见时显示收盘价横线及标签。默认关闭。
+/// Show the closing price line and label when the latest candle is visible. Off by default.
 @property (nonatomic, assign) BOOL showsLatestPrice;
-/// 为十字线显示价格和时间轴标签，以及涨跌幅和振幅。默认关闭。
+/// Show price and time labels, percentage change, and range for the crosshair. Off by default.
 @property (nonatomic, assign) BOOL showsCrosshairLabels;
-/// 价格轴和读数的小数位。默认 -1 自动格式化，可设置 0 到 18。
+/// Decimal places for the price axis and readout. The default of -1 formats automatically. Valid explicit values are 0 through 18.
 @property (nonatomic, assign) NSInteger priceDecimalPlaces;
-/// 默认线性。对数模式遇到非正价格域时使用线性坐标。百分比以窗口首根有效 K 线的收盘价为基准。
+/// Defaults to linear. A logarithmic axis falls back to linear for a nonpositive price range. Percentages use the first valid candle's close in the window.
 @property (nonatomic, assign) JHFinancialPriceScaleMode priceScaleMode;
-/// K 线数据右侧的留白，单位为点，默认为零。最多占绘图区宽度的一半。
+/// Right padding after the candle data, in points. Defaults to zero and is capped at half the plot width.
 @property (nonatomic, assign) CGFloat rightMargin;
 @property (nonatomic, assign) BOOL gesturesEnabled;
 @property (nonatomic, strong) UIColor *risingColor;
@@ -111,78 +111,78 @@ typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nul
 @property (nonatomic, strong) UIColor *flatColor;
 @property (nonatomic, copy) NSDateFormatter *dateFormatter;
 @property (nonatomic, weak, nullable) id<JHFinancialChartDelegate> delegate;
-/// 标注独立绘制，修改时不重画蜡烛。越出价格范围的标注隐藏。
+/// Annotations render independently of candles and are hidden outside the price range.
 @property (nonatomic, copy) NSArray<JHFinancialPriceLine *> *priceLines;
-/// 标记按开盘时间定位，密集窗口每个显示分组最多保留每种样式的一个点。
+/// Place markers by opening time. Dense windows show at most one marker per style in each display group.
 @property (nonatomic, copy) NSArray<JHFinancialMarker *> *markers;
 
-/// 简单移动平均的周期数，单位为 K 线根数。空数组隐藏均线，缺少完整周期的点留空。
+/// Simple moving average periods in candles. An empty array hides averages. Points without a full period are omitted.
 @property (nonatomic, copy) NSArray<NSNumber *> *priceMovingAveragePeriods;
 @property (nonatomic, copy) NSArray<NSNumber *> *volumeMovingAveragePeriods;
-/// 可同时启用主图叠加和副图指标，默认均关闭。大批量数据的指标在后台重算。
+/// Price overlays and study panels can be enabled together. All are off by default. Large datasets recompute indicators in the background.
 @property (nonatomic, assign) JHFinancialIndicators indicators;
-/// 默认 12、26、9。周期须为正且快线小于慢线。
+/// Defaults to 12, 26, and 9. Periods must be positive, and the fast period must be shorter than the slow period.
 @property (nonatomic, readonly) NSUInteger macdFastPeriod;
 @property (nonatomic, readonly) NSUInteger macdSlowPeriod;
 @property (nonatomic, readonly) NSUInteger macdSignalPeriod;
 - (BOOL)setMACDFastPeriod:(NSUInteger)fast slowPeriod:(NSUInteger)slow signalPeriod:(NSUInteger)signal;
-/// 默认 14。设为零时保留现有配置。
+/// Defaults to 14. Setting zero keeps the current period.
 @property (nonatomic) NSUInteger rsiPeriod;
-/// 同时叠加最多六条 EMA，默认 @[@20, @50]。过滤零、非整数和重复周期。
+/// Overlay up to six EMAs. Defaults to @[@20, @50]. Ignore zero, fractional, and duplicate periods.
 @property (nonatomic, copy) NSArray<NSNumber *> *emaPeriods;
-/// 布林带默认 20 根，宽度为两倍总体标准差。周期支持 2 到 512，倍数须为有限正数。
+/// Bollinger Bands default to 20 candles and two population standard deviations. Periods range from 2 to 512, with a finite positive multiplier.
 @property (nonatomic, readonly) NSUInteger bollingerPeriod;
 @property (nonatomic, readonly) double bollingerDeviationMultiplier;
 - (BOOL)setBollingerPeriod:(NSUInteger)period deviationMultiplier:(double)multiplier;
-/// VWAP 以本时区的日历日重置，默认 UTC。成交价使用每根 K 线的 (H + L + C) / 3。
+/// VWAP resets on calendar days in this time zone, UTC by default. Each candle uses (H + L + C) / 3 as its trade price.
 @property (nonatomic, copy) NSTimeZone *vwapTimeZone;
 
-/// 有更早数据可加载时为 YES。默认开启，历史请求完成后根据 hasMore 更新。
+/// YES when earlier data may be loaded. Initially enabled and updated from hasMore after a history request.
 @property (nonatomic, assign) BOOL hasMoreHistory;
 
-/// 读取已显示的范围。设置时 location 为 NSNotFound 表示跟随最新数据，length 为 0 表示全量。
-/// 默认跟随最近 60 根。范围自动裁到数据源内，横向拖动和捏合也会更新。
+/// Read the visible range. When setting it, use NSNotFound for location to follow the latest data or zero for length to show all data.
+/// Follows the latest 60 candles by default. The range is clamped to the data and also updates on pan or pinch.
 @property (nonatomic, assign) NSRange visibleRange;
 
 @property (nonatomic, readonly) NSUInteger selectedSampleIndex;
 
-/// 切换交易对或周期时提交新数据，重置为最近 60 根并使旧的历史回调失效。
-/// 大批量数据先更新蜡烛，指标在后台重算完成后显示。
+/// Submit new data when switching instruments or periods, reset to the latest 60 candles, and invalidate old history callbacks.
+/// For large datasets, refresh the candles first and display indicators once background computation finishes.
 - (void)resetWithSamples:(nullable NSArray<JHFinancialSample *> *)samples;
 
-/// 同开盘时间替换末根，较新时间追加。已提交的空数据也可以追加，较早的更新返回 NO。
+/// Replace the last candle at the same opening time or append a later one. Appending to a submitted empty dataset is valid. Earlier updates return NO.
 - (BOOL)upsertSample:(JHFinancialSample *)sample;
 
-/// 前插升序历史并保留可见时间范围。忽略和当前数据重叠的尾段，返回实际插入数量。
-/// 数据和选中索引立即更新。较长历史的递推指标会在后台重算，完成前暂时留空。
+/// Prepend history in ascending order and keep the visible time range. Skip any overlapping suffix and return the inserted count.
+/// Update the data and selection indexes immediately. For long histories, compute recursive indicators in the background and leave them blank until ready.
 - (NSUInteger)prependSamples:(NSArray<JHFinancialSample *> *)samples;
 
-/// 保持当前缩放并回到最新行情，继续跟随新增 K 线。
+/// Return to the latest quotes at the current zoom and resume following new candles.
 - (void)scrollToLatest;
 
-/// 保持当前窗口长度，定位并选中目标时间或其后的第一根已加载 K 线。
-/// 晚于历史末尾时选择末根。数据为空或日期无效时返回 NO。
+/// Keep the window length and select the first loaded candle at or after the requested time.
+/// Select the last candle for a date beyond the loaded history. Return NO for empty data or an invalid date.
 - (BOOL)scrollToDate:(NSDate *)date;
 
-/// 展示已加载数据中开盘时间处于闭区间的 K 线，固定窗口以便回看。
-/// 区间无数据或日期无效时返回 NO，并保留原窗口。
+/// Show loaded candles whose opening times fall within the closed interval and keep the window fixed for review.
+/// Return NO and keep the old window for an invalid date or an interval with no data.
 - (BOOL)showDateRangeFrom:(NSDate *)startDate through:(NSDate *)endDate;
 
-/// 固定主图价格轴的原始价格范围，不影响成交量和副图。仅接受有限且严格递增的上下界。
-/// 在价格轴区域上下拖动也可固定范围，双击价格轴恢复自动缩放。
+/// Fix the raw price range of the main panel without affecting volume or study panels. Both bounds must be finite and strictly increasing.
+/// Drag vertically on the price axis to fix its range, or double-tap the axis to restore autoscaling.
 - (BOOL)setPriceRangeFrom:(double)minimum to:(double)maximum NS_SWIFT_NAME(setPriceRange(from:to:));
 
-/// 恢复随可见数据自动计算价格范围，保留缩放模式和时间窗口。
+/// Restore automatic price bounds from visible data while keeping the zoom mode and time window.
 - (void)resetPriceRange;
 
-/// 设置某个副图的偏好高度（点）。零折叠副图并保留指标，实际高度受绘图区限制。
-/// 支持 MACD、RSI、KDJ、ATR、OBV、DMI 中的单个指标。
+/// Set a study panel's preferred height in points. Zero collapses the panel without disabling the indicator. Actual height is constrained by the plot.
+/// Accepts a single MACD, RSI, KDJ, ATR, OBV, or DMI study.
 - (BOOL)setPanelHeight:(CGFloat)height forIndicator:(JHFinancialIndicators)indicator;
 
-/// 恢复所有指标副图的默认高度，包括此前折叠的副图。
+/// Restore default heights for all study panels, including collapsed panels.
 - (void)resetIndicatorPanelHeights;
 
-/// 显示指定可见样本的十字光标。传 NSNotFound 或不可见的索引清除选中。
+/// Show the crosshair for a visible sample. Pass NSNotFound or an index outside the visible range to clear selection.
 - (void)selectSampleAtIndex:(NSUInteger)index;
 
 @end

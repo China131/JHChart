@@ -9,12 +9,12 @@ typedef NS_ENUM(NSInteger, JHIntervalChartStyle) {
     JHIntervalChartStyleBoxPlot
 };
 
-/// 一个类别的区间或统计量。所有工厂方法都会验证数值及顺序。
+/// A category's interval or statistics. All factory methods validate values and ordering.
 @interface JHIntervalSample : NSObject
 
 @property (nonatomic, readonly) double lowerValue;
 @property (nonatomic, readonly) double upperValue;
-@property (nonatomic, readonly) double estimate; // 区间没有中心值时为 NAN。
+@property (nonatomic, readonly) double estimate; // NAN when the interval has no center value.
 @property (nonatomic, readonly) double lowerQuartile;
 @property (nonatomic, readonly) double upperQuartile;
 @property (nonatomic, copy, readonly) NSArray<NSNumber *> *outliers;
@@ -25,7 +25,7 @@ typedef NS_ENUM(NSInteger, JHIntervalChartStyle) {
 + (nullable instancetype)rangeFrom:(double)lower to:(double)upper;
 + (nullable instancetype)rangeFrom:(double)lower to:(double)upper estimate:(double)estimate;
 
-/// 箱线图的两端是胡须，可额外传入胡须外的离群点。
+/// The box plot endpoints are whiskers. Outliers beyond them are optional.
 + (nullable instancetype)boxFrom:(double)lowerWhisker
                    lowerQuartile:(double)lowerQuartile
                           median:(double)median
@@ -33,7 +33,7 @@ typedef NS_ENUM(NSInteger, JHIntervalChartStyle) {
                               to:(double)upperWhisker
                         outliers:(nullable NSArray<NSNumber *> *)outliers;
 
-/// 以含端点的线性插值求四分位数，胡须取 1.5×IQR 内最远的样本，最短到相邻四分位数。
+/// Compute inclusive quartiles by linear interpolation. Each whisker reaches the farthest sample within 1.5×IQR, or the adjacent quartile if none extends beyond it.
 + (nullable instancetype)boxWithValues:(NSArray<NSNumber *> *)values;
 
 @end
@@ -42,12 +42,12 @@ typedef NS_ENUM(NSInteger, JHIntervalChartStyle) {
 
 @property (nonatomic, assign) JHIntervalChartStyle style;
 
-/// 每项为一个 JHIntervalSample，NSNull 保留该类别位置并断开区间带。
+/// Each entry is a JHIntervalSample. NSNull preserves the category position and breaks the interval band.
 @property (nonatomic, copy, nullable) NSArray *samples;
 @property (nonatomic, copy, nullable) NSArray<NSString *> *xLabels;
 @property (nonatomic, strong) UIColor *lineColor;
 
-/// 省略时按当前样式取 lineColor 的默认透明度。
+/// When omitted, use lineColor at the default opacity for the current style.
 @property (nonatomic, strong, nullable) UIColor *fillColor;
 
 @end

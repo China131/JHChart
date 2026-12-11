@@ -10,21 +10,21 @@
 #import "../JHChartDemo/JHChart/JHPieItemsView.h"
 #import "../JHChartDemo/JHChart/JHShowInfoView.h"
 
-/// 将 UIKit 绘制到位图，触发与页面重绘相同的 drawRect: 路径。
+/// Render UIKit into a bitmap through the same drawRect: path used for a normal redraw.
 static void DrawChart(JHChart *chart) {
     UIGraphicsBeginImageContextWithOptions(chart.bounds.size, NO, 1);
     @try { [chart drawRect:chart.bounds]; }
     @finally { UIGraphicsEndImageContext(); }
 }
 
-/// 仪表盘的固定表盘与透明读数视图都通过实际图层完成绘制。
+/// Render the gauge's static dial and transparent readout through their actual layers.
 static void DisplayGauge(JHGaugeChart *chart) {
     [chart layoutIfNeeded];
     [chart.layer displayIfNeeded];
     for (UIView *view in chart.subviews) [view.layer displayIfNeeded];
 }
 
-/// 将测试输入的类别索引和数值投影到区间图使用的坐标轴。
+/// Project category indices and values onto the range chart's axes.
 static CGPoint IntervalPoint(JHIntervalChart *chart, NSUInteger index, double value, double minimum, double maximum) {
     UIEdgeInsets insets = chart.contentInsets;
     CGFloat width = chart.bounds.size.width - insets.left - insets.right;
@@ -33,7 +33,7 @@ static CGPoint IntervalPoint(JHIntervalChart *chart, NSUInteger index, double va
                        insets.top + (maximum - value) / (maximum - minimum) * height);
 }
 
-/// 根据已知的日期比例获取测试用的甘特图位置。
+/// Compute a test position on the Gantt chart from a known date fraction.
 static CGPoint GanttPoint(JHGanttChart *chart, double fraction, double row) {
     CGRect content = UIEdgeInsetsInsetRect(chart.bounds, chart.contentInsets);
     CGFloat labelWidth = MIN(112, content.size.width * 0.32);
@@ -41,13 +41,13 @@ static CGPoint GanttPoint(JHGanttChart *chart, double fraction, double row) {
                        content.origin.y + (row + 0.5) * content.size.height / chart.tasks.count);
 }
 
-/// 生成闭合的测试地理边界，以经度在前、纬度在后的 GeoJSON 顺序存储。
+/// Generate a closed test boundary in GeoJSON order, with longitude first and latitude second.
 static NSArray *MapTestRing(double west, double south, double east, double north) {
     return @[@[@(west), @(south)], @[@(east), @(south)], @[@(east), @(north)],
              @[@(west), @(north)], @[@(west), @(south)]];
 }
 
-/// 在一条直边增加顶点，保持测试区域形状不变。
+/// Add vertices along a straight edge to preserve the test region's shape.
 static NSArray *MapTestDenseRing(void) {
     NSMutableArray *ring = [NSMutableArray array];
     for (NSUInteger i = 0; i < 8200; i++) [ring addObject:@[@(8.0 * i / 8200), @0]];
@@ -55,20 +55,20 @@ static NSArray *MapTestDenseRing(void) {
     return ring;
 }
 
-/// 为地图解析与投影测试生成同样的 FeatureCollection 输入。
+/// Generate the same FeatureCollection input for map parsing and projection tests.
 static NSDictionary *MapTestFeature(id identifier, NSString *type, NSArray *coordinates) {
     return @{@"type": @"Feature", @"id": identifier,
              @"properties": @{@"code": [identifier description], @"name": [identifier description]},
              @"geometry": @{@"type": type, @"coordinates": coordinates}};
 }
 
-/// 将对应形状转为调用方会传入的 GeoJSON 数据。
+/// Encode the shape as GeoJSON data in the format callers supply.
 static NSData *MapTestData(NSArray *features) {
     return [NSJSONSerialization dataWithJSONObject:@{@"type": @"FeatureCollection", @"features": features}
                                            options:0 error:NULL];
 }
 
-/// 用 UIKit 的归档路径重建自定义视图，同时覆盖仍受支持的旧系统。
+/// Recreate the custom view through UIKit archiving and cover older supported systems.
 static id DecodeChart(JHChart *chart) {
     if (@available(iOS 11.0, *)) {
         NSData *data = [NSKeyedArchiver archivedDataWithRootObject:chart requiringSecureCoding:NO error:NULL];
@@ -84,7 +84,7 @@ static id DecodeChart(JHChart *chart) {
 #pragma clang diagnostic pop
 }
 
-/// 返回视图直接拥有的某种子视图；不假定 UIKit 的内部子视图排列。
+/// Return a direct subview by type without assuming UIKit's internal subview order.
 static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
     return [parent.subviews filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id view, NSDictionary *bindings) {
         return [view isKindOfClass:cls];
@@ -93,7 +93,7 @@ static NSArray *SubviewsOfClass(UIView *parent, Class cls) {
 
 typedef struct { uint8_t red, green, blue, alpha; } ChartPixel;
 
-/// 实际合成一个像素，读取图层坐标处的颜色与透明度。
+/// Composite one pixel and read its color and alpha at the specified layer coordinate.
 static ChartPixel PixelInChartLayerAtScale(CALayer *layer, CGPoint point, CGFloat scale) {
     ChartPixel pixel = {0};
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
@@ -109,23 +109,23 @@ static ChartPixel PixelInChartLayerAtScale(CALayer *layer, CGPoint point, CGFloa
     return pixel;
 }
 
-/// 保留其他绘制测试的 1 倍采样坐标。
+/// Keep the 1× sample coordinates used by other rendering tests.
 static ChartPixel PixelInChartLayer(CALayer *layer, CGPoint point) {
     return PixelInChartLayerAtScale(layer, point, 1);
 }
 
-/// 验证细线与子图层在指定倍率的实际颜色。
+/// Check the rendered colors of thin lines and sublayers at the requested scale.
 static BOOL LayerDrawsBlueAtScale(CALayer *layer, CGPoint point, CGFloat scale) {
     ChartPixel pixel = PixelInChartLayerAtScale(layer, point, scale);
     return pixel.blue > 175 && pixel.red < 80 && pixel.green < 80 && pixel.alpha > 200;
 }
 
-/// 验证子图层经过滚动坐标转换后仍绘制预期颜色。
+/// Check that sublayers render the expected color after conversion from scroll coordinates.
 static BOOL LayerDrawsBlueAtPoint(CALayer *layer, CGPoint point) {
     return LayerDrawsBlueAtScale(layer, point, 1);
 }
 
-/// 创建指定时区中某一天的测试样本。
+/// Create a sample for a given calendar day in the specified time zone.
 static NSDate *ChartDate(NSCalendar *calendar, NSInteger year, NSInteger month, NSInteger day, NSInteger hour) {
     NSDateComponents *components = [NSDateComponents new];
     components.year = year;
@@ -135,7 +135,7 @@ static NSDate *ChartDate(NSCalendar *calendar, NSInteger year, NSInteger month, 
     return [calendar dateFromComponents:components];
 }
 
-/// 生成带稳定时间戳、严格符合 OHLC 约束的一组行情数据。
+/// Generate market data with stable timestamps and valid OHLC values.
 static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
     NSMutableArray *samples = [NSMutableArray arrayWithCapacity:count];
     for (NSUInteger i = 0; i < count; i++) {
@@ -175,7 +175,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHObservedMap
-/// 记录分区标题颜色和实际绘制的图例端点。
+/// Record region label colors and the rendered legend endpoints.
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
        WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
     self.drawnTextColors[text] = color;
@@ -193,7 +193,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHObservedSankey
-/// 在相同数据和绘制条件下对照矢量连带与密集分块。
+/// Compare vector ribbons and dense tiles with identical data and rendering conditions.
 - (BOOL)drawRibbonTilesWithPalette:(NSArray *)palette context:(CGContextRef)context {
     _paintedTiles = !_usesVectorReference && [super drawRibbonTilesWithPalette:palette context:context];
     return _paintedTiles;
@@ -201,7 +201,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHObservedWaterfall
-/// 检查连线对应的累计值，不受线段的抗锯齿像素影响。
+/// Check cumulative values directly to keep the assertion independent of line antialiasing.
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
                andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
     if (dotted) [self.connectorY addObject:@(start.y)];
@@ -214,7 +214,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHObservedFunnel
-/// 记录实际投放到图面的阶段名称、数据与比例。
+/// Record the stage names, values, and percentages sent to the renderer.
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect
        WithColor:(UIColor *)color font:(UIFont *)font {
     [self.drawnLabels addObject:text];
@@ -227,7 +227,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHObservedGauge
-/// 捕捉实际绘制的端点刻度和仪表读数。
+/// Capture the rendered endpoint ticks and gauge reading.
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
        WithColor:(UIColor *)color andFontSize:(CGFloat)size {
     [self.drawnLabels addObject:text];
@@ -243,11 +243,11 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHFinancialTestPan
-/// 将实际手势处理器置于可重复的阶段。
+/// Drive the actual gesture handler through reproducible states.
 - (UIGestureRecognizerState)state { return self.reportedState; }
-/// 返回以图表坐标计的累计拖动距离。
+/// Return the cumulative drag translation in chart coordinates.
 - (CGPoint)translationInView:(UIView *)view { return self.translation; }
-/// 模拟当前触点和手势方向，使同一个拖动入口能测试价格轴。
+/// Simulate the current touch location and gesture direction to exercise the price axis through the same pan handler.
 - (CGPoint)locationInView:(UIView *)view { return self.focalPoint; }
 - (CGPoint)velocityInView:(UIView *)view { return self.velocity; }
 @end
@@ -258,9 +258,9 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHFinancialTestPinch
-/// 驱动与真实捏合相同的状态分支。
+/// Drive the state branches used by a real pinch.
 - (UIGestureRecognizerState)state { return self.reportedState; }
-/// 固定双指中心，用于校验缩放锚点。
+/// Fix the midpoint between the fingers to check the zoom anchor.
 - (CGPoint)locationInView:(UIView *)view { return self.focalPoint; }
 @end
 
@@ -270,9 +270,9 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHFinancialTestLongPress
-/// 提供与实际按住、拖动、抬手一致的手势状态。
+/// Provide the gesture states of an actual press, drag, and release.
 - (UIGestureRecognizerState)state { return self.reportedState; }
-/// 以图表坐标移动手指，覆盖副图及图外位置。
+/// Move the touch in chart coordinates through indicator panes and beyond the chart.
 - (CGPoint)locationInView:(UIView *)view { return self.focalPoint; }
 @end
 
@@ -293,7 +293,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHObservedFinancialChart
-/// 记录真正送到指标渲染器的面板边界。
+/// Record the pane bounds passed to the indicator renderer.
 - (void)strokeIndicator:(JHFinancialIndicatorSeries *)series color:(UIColor *)color inPlot:(CGRect)plot
                slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride minimum:(double)minimum maximum:(double)maximum
              logarithmic:(BOOL)logarithmic context:(CGContextRef)context {
@@ -302,44 +302,44 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
                    maximum:maximum logarithmic:logarithmic context:context];
 }
 
-/// 在已重算的快照真正进入图表后通知测试。
+/// Notify the test once the chart receives the recalculated snapshot.
 - (void)applyRebuiltIndicatorValues:(JHFinancialIndicatorValues *)values
                             snapshot:(NSArray<JHFinancialSample *> *)snapshot {
     [super applyRebuiltIndicatorValues:values snapshot:snapshot];
     if (self.didApplyIndicators) self.didApplyIndicators();
 }
 
-/// 统计主图重绘，验证移动十字线不使底图失效。
+/// Count price plot redraws to verify that moving the crosshair leaves the base rendering valid.
 - (void)drawRect:(CGRect)rect {
     self.priceDraws++;
     [super drawRect:rect];
 }
 
-/// 统计底图实际绘制最新价标签的次数。
+/// Count how often the base chart draws the latest price label.
 - (void)drawLatestPriceInPlot:(CGRect)plot context:(CGContextRef)context {
     self.latestPriceDraws++;
     [super drawLatestPriceInPlot:plot context:context];
 }
-/// 记录轴标签、区间涨跌和指标副图的读数。
+/// Record axis labels, price change over the range, and indicator-pane readouts.
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect
        WithColor:(UIColor *)color font:(UIFont *)font {
     [self.drawnText addObject:text];
     if (text) self.textFrames[text] = [NSValue valueWithCGRect:rect];
     [super drawText:text context:context atPoint:rect WithColor:color font:font];
 }
-/// 检查 marker 的真实投影位置和密集绘制数量。
+/// Check the projected marker positions and the marker count in dense rendering.
 - (void)drawMarker:(JHFinancialMarker *)marker atPoint:(CGPoint)point pricePlot:(CGRect)plot
         showsTitle:(BOOL)showsTitle context:(CGContextRef)context {
     self.markerDraws++;
     self.lastMarkerPoint = point;
     [super drawMarker:marker atPoint:point pricePlot:plot showsTitle:showsTitle context:context];
 }
-/// 记录实际绘制的价格轴与副图刻度。
+/// Record the price-axis and indicator-pane ticks sent to the renderer.
 - (void)drawAxisLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y context:(CGContextRef)context {
     [self.axisLabels addObject:text];
     [super drawAxisLabel:text x:x y:y context:context];
 }
-/// 记录贯穿价格及副图的垂直十字线。
+/// Record the vertical crosshair spanning the price and indicator panes.
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
                andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
     if (dotted && start.x == end.x) {
@@ -348,7 +348,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
     }
     [super drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:dotted andColor:color];
 }
-/// 记录回调是否对应数据源中的原始对象。
+/// Record whether the callback refers to the original data source object.
 - (void)financialChart:(JHFinancialChart *)chart didSelectSample:(JHFinancialSample *)sample index:(NSUInteger)index {
     self.reportedIndex = index;
     self.reportedSample = sample;
@@ -362,7 +362,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 @end
 
 @implementation JHFinancialHistoryProbe
-/// 暂存分页回调，测试拖动中返回、失败重试和晚到的旧周期数据。
+/// Store pagination callbacks to test responses during a drag, failed requests followed by a retry, and late results from a previous interval.
 - (void)financialChart:(JHFinancialChart *)chart loadHistoryBeforeDate:(NSDate *)date
              completion:(JHFinancialHistoryCompletion)completion {
     self.requests++;
@@ -371,7 +371,7 @@ static NSArray<JHFinancialSample *> *FinancialSamples(NSUInteger count) {
 }
 @end
 
-/// 读取一条滚动均线的缓存，核对实际绘制使用的索引和数值。
+/// Read the moving-average cache to check the indices and values used for rendering.
 static double FinancialAverageValue(JHFinancialChart *chart, NSString *key, NSUInteger index) {
     NSArray *series = [chart valueForKey:key];
     NSData *data = [series.firstObject valueForKey:@"values"];
@@ -379,12 +379,12 @@ static double FinancialAverageValue(JHFinancialChart *chart, NSString *key, NSUI
     return ((const double *)data.bytes)[index];
 }
 
-/// 测试用同一份渲染缓存核对指标计算结果。
+/// Check indicator calculations using the same cache as the renderer.
 static JHFinancialIndicatorValues *FinancialIndicators(JHFinancialChart *chart) {
     return [chart valueForKey:@"indicatorValues"];
 }
 
-/// 裁剪到指定蜡烛的中心像素列，读取指标路径是否穿过该位置。
+/// Clip to the selected candle's center pixel column to check whether the indicator path crosses it.
 static BOOL FinancialIndicatorCrossesIndex(JHFinancialChart *chart, JHFinancialIndicatorSeries *series,
                                             NSUInteger index, NSUInteger stride) {
     uint8_t pixels[120] = {0};
@@ -402,7 +402,7 @@ static BOOL FinancialIndicatorCrossesIndex(JHFinancialChart *chart, JHFinancialI
     return NO;
 }
 
-/// 读取真实指标序列，不用测试版公式代替。
+/// Read the indicator series computed by the chart.
 static double FinancialIndicatorValue(JHFinancialChart *chart, JHFinancialLine line, NSUInteger index) {
     return [FinancialIndicators(chart) valueForLine:line atIndex:index];
 }
@@ -411,14 +411,14 @@ static const JHFinancialIndicators AllFinancialIndicators = JHFinancialIndicator
     JHFinancialIndicatorEMA | JHFinancialIndicatorBollingerBands | JHFinancialIndicatorKDJ | JHFinancialIndicatorVWAP |
     JHFinancialIndicatorATR | JHFinancialIndicatorOBV | JHFinancialIndicatorDMI | JHFinancialIndicatorSupertrend;
 
-/// 触发 UIKit 正常的底图和透明读数层路径。
+/// Trigger UIKit's normal drawing paths for the base chart and transparent readout.
 static void DrawFinancialLayers(JHFinancialChart *chart) {
     [chart layoutIfNeeded];
     [chart.layer displayIfNeeded];
     for (UIView *view in chart.subviews) [view.layer displayIfNeeded];
 }
 
-/// 以足够大的右拖距离触发历史边界分支。
+/// Drag far enough to the right to reach the historical boundary.
 static void StartFinancialHistoryPan(JHFinancialChart *chart, JHFinancialTestPan *pan) {
     pan.reportedState = UIGestureRecognizerStateBegan;
     [chart handlePan:pan];
@@ -429,14 +429,14 @@ static void StartFinancialHistoryPan(JHFinancialChart *chart, JHFinancialTestPan
 
 typedef struct { NSUInteger lines, curves; } LinePathElements;
 
-/// 区分描边中的直线和三次曲线段。
+/// Distinguish straight and cubic segments in the stroke path.
 static void CountLinePathElement(void *context, const CGPathElement *element) {
     LinePathElements *counts = context;
     if (element->type == kCGPathElementAddLineToPoint) counts->lines++;
     if (element->type == kCGPathElementAddCurveToPoint) counts->curves++;
 }
 
-/// 查找当前滚动视图已经挂载的分组柱。
+/// Find grouped bars currently mounted in the scroll view.
 static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     for (UIView *tile in scroll.subviews) {
         for (JHColumnItem *bar in SubviewsOfClass(tile, JHColumnItem.class)) {
@@ -456,29 +456,29 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 @property (nonatomic, copy) void (^displayRequested)(JHObservedLine *line);
 @end
 @implementation JHObservedLine
-/// 记录刻度的实际文字框，核对端点标签在小尺寸下仍完整留在图表内。
+/// Record actual tick text bounds and verify that endpoint labels fit inside the chart at small sizes.
 - (void)drawBoundedAxisLabel:(NSString *)text frame:(CGRect)frame color:(UIColor *)color
                         font:(UIFont *)font context:(CGContextRef)context {
     [self.axisLabelFrames addObject:[NSValue valueWithCGRect:frame]];
     [super drawBoundedAxisLabel:text frame:frame color:color font:font context:context];
 }
-/// 动画结束时由组件发起重绘，测试可等待这一可观察事件。
+/// The chart requests a redraw when the animation ends, giving tests an observable event to wait for.
 - (void)setNeedsDisplay {
     [super setNeedsDisplay];
     void (^callback)(JHObservedLine *) = self.displayRequested;
     if (callback) callback(self);
 }
-/// 记录对外可见的刻度和点说明。
+/// Record visible tick labels and point annotations.
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)p WithColor:(UIColor *)color andFontSize:(CGFloat)size {
     [self.texts addObject:text];
     [super drawText:text andContext:context atPoint:p WithColor:color andFontSize:size];
 }
-/// 记录在矩形内绘制的说明文字。
+/// Record annotation text drawn inside rectangles.
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect WithColor:(UIColor *)color font:(UIFont *)font {
     [self.texts addObject:text];
     [super drawText:text context:context atPoint:rect WithColor:color font:font];
 }
-/// 记录右轴、参考线和横跨整个绘图区的网格。
+/// Record the right axis, reference lines, and grid lines spanning the plot.
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
     CGFloat right = CGRectGetWidth(self.bounds) - self.contentInsets.right;
     if (start.x == right && end.x == right - 3 && start.y == end.y) self.drewRightTick = YES;
@@ -505,20 +505,20 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 @property (nonatomic) CGRect centerTextFrame;
 @end
 @implementation JHObservedRing
-/// 记录每个百分比文字占用的区域，验证同侧间距。
+/// Record the bounds of each percentage label to verify spacing on the same side.
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)p WithColor:(UIColor *)color andFontSize:(CGFloat)size {
     [self.labelTexts addObject:text];
     CGSize extent = [text sizeWithAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:size]}];
     [self.labelFrames addObject:[NSValue valueWithCGRect:(CGRect){p, extent}]];
     [super drawText:text andContext:context atPoint:p WithColor:color andFontSize:size];
 }
-/// 记录下方图例与环外引线实际请求的名称。
+/// Record names requested for the bottom legend and outside-ring callouts.
 - (NSString *)textForSegment:(NSUInteger)index {
     NSString *text = [super textForSegment:index];
     [self.segmentTexts addObject:text];
     return text;
 }
-/// 记录中心文字的实际绘制范围。
+/// Record the rendered bounds of the center text.
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect WithColor:(UIColor *)color font:(UIFont *)font {
     self.drawnCenter = text;
     self.centerTextFrame = rect;
@@ -533,7 +533,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 @end
 @implementation JHObservedScatter
 
-/// 记录 X 轴刻度的位置，用来对照散点的真实路径。
+/// Record X-axis tick positions and compare them with the scatter plot's rendered path.
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
            andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
     if (start.y == self.chartOrigin.y && start.x == end.x && start.y - end.y == 3) {
@@ -542,7 +542,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [super drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:dotted andColor:color];
 }
 
-/// 记录 X、Y 两轴各自绘制的文字。
+/// Record the text drawn on each axis.
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
        WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
     if (point.x < self.chartOrigin.x && point.y < self.chartOrigin.y) [self.yLabels addObject:text];
@@ -557,7 +557,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 @end
 
 @implementation JHObservedWave
-/// 记录波形刻度标签及其占用宽度。
+/// Record waveform tick labels and their rendered widths.
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
        WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
     [self.labels addObject:text];
@@ -581,7 +581,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *textFrames;
 @end
 @implementation JHObservedTable
-/// 记录普通正文及子行的最终绘制颜色。
+/// Record the final colors for body text and subordinate rows.
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect WithColor:(UIColor *)color font:(UIFont *)font {
     self.colors[text] = color;
     self.textFrames[text] = [NSValue valueWithCGRect:rect];
@@ -614,18 +614,18 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 @end
 
 @implementation JHChartTestTap
-/// 将测试中的点击送入图表自身的命中和回调路径。
+/// Send a test tap through the chart's own hit-testing and callback path.
 - (CGPoint)locationInView:(UIView *)view { return self.point; }
 @end
 
-/// 记录柱图实际发送给业务方的组号和原始值。
+/// Record the group index and original value delivered by the bar chart.
 @interface JHOverlayRecorder : NSObject <JHColumnChartDelegate>
 @property (nonatomic) double value;
 @property (nonatomic) NSUInteger group;
 @end
 
 @implementation JHOverlayRecorder
-/// 捕获命中后代理收到的值与组索引。
+/// Capture the value and group index the delegate receives after a hit.
 - (void)columnChart:(JHColumnChart *)chart didSelectLineValue:(double)value atGroup:(NSUInteger)group {
     self.value = value;
     self.group = group;
@@ -642,7 +642,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 
 @implementation JHChartDemoTests
 
-/// 等到最后一个排队的指标任务把结果发布回主线程。
+/// Wait for the last queued indicator task to publish its result on the main thread.
 - (void)waitForFinancialRebuild:(JHFinancialChart *)chart {
     [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
         return ![[value valueForKey:@"indicatorRebuildRunning"] boolValue];
@@ -650,7 +650,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [self waitForExpectationsWithTimeout:3 handler:nil];
 }
 
-/// 创建与 Demo 使用相同入口的折线图，并令测试同步绘制。
+/// Create a line chart through the same entry point as the demo and render it synchronously for the test.
 - (JHObservedLine *)lineChart {
     JHObservedLine *line = [[JHObservedLine alloc] initWithFrame:CGRectMake(0, 0, 320, 240)
                                                 andLineChartType:JHChartLineEveryValueForEveryX];
@@ -660,7 +660,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     return line;
 }
 
-/// #63 单点和单月数据的坐标必须有限，且落在对应的 X 刻度上。
+/// #63 Single-point and single-month data must have finite coordinates on the corresponding X-axis tick.
 - (void)testSinglePointHasFinitePosition {
     JHObservedLine *line = [self lineChart];
     line.xLineDataArr = @[@"一月"];
@@ -674,7 +674,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([line.texts containsObject:@"(一月,3)"]);
 }
 
-/// #16、#69 验证配置顺序、右轴独立比例和右侧短刻线。
+/// #16 and #69 Check configuration order, independent right-axis scaling, and short right-axis ticks.
 - (void)testDualAxisSurvivesUpdatingValues {
     JHObservedLine *line = [self lineChart];
     NSArray *ticks = @[@[@2,@4,@6], @[@10,@20,@30]];
@@ -694,7 +694,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(layers[2].position.y, layers[5].position.y, 0.001);
 }
 
-/// #67 普通折线及曲线都应生成有面积的填充轮廓。
+/// #67 Straight and curved lines both produce a fill outline with nonzero area.
 - (void)testFillPathContainsAreaBelowStroke {
     for (NSNumber *curved in @[@NO,@YES]) {
         JHObservedLine *line = [self lineChart];
@@ -708,7 +708,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 堆叠色带从前一系列的累计值开始，点说明仍保留原始数据。
+/// Each stacked band starts at the previous series' running total, and point annotations preserve the original values.
 - (void)testStackedAreaStartsAtThePreviousSeriesAndKeepsOriginalValues {
     JHObservedLine *chart = [self lineChart];
     chart.contentFill = YES;
@@ -733,7 +733,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMaxY(CGPathGetBoundingBox(upper.path)), chart.chartOrigin.y, 0.001);
 }
 
-/// 正负分别归一化，大数和全零列不会令百分比坐标失效。
+/// Normalize positive and negative values separately and keep percentage coordinates valid for large numbers and all-zero columns.
 - (void)testPercentStackedAreaUsesASeparateTotalForEachSide {
     JHObservedLine *chart = [self lineChart];
     chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
@@ -759,7 +759,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart.texts containsObject:@"-100%"]);
 }
 
-/// 缺测破开色带，正负过渡只收拢到各自基底，调尺寸后刷新坐标。
+/// Missing values split bands, sign changes taper to their own baselines, and resizing refreshes coordinates.
 - (void)testStackedAreaKeepsGapsAndSplitsAtSignChanges {
     JHObservedLine *chart = [self lineChart];
     chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
@@ -789,7 +789,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.count, 0u);
 }
 
-/// 绝对堆叠按合计自动定标，覆盖换数据后累计范围增大的情况。
+/// Absolute stacks autoscale to their totals, including when replacing data increases the cumulative range.
 - (void)testStackedAreaScaleTracksTheCumulativeTotalAfterRefresh {
     JHObservedLine *chart = [self lineChart];
     chart.contentFill = YES;
@@ -806,7 +806,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGRectContainsRect(chart.bounds, CGPathGetBoundingBox(top.path)));
 }
 
-/// 自动刻度的舍入不能令有限的堆叠总量生成无穷刻度。
+/// Automatic tick rounding preserves finite ticks for finite stack totals.
 - (void)testStackedAreaKeepsFiniteTicksAtLargeMagnitudes {
     JHObservedLine *chart = [self lineChart];
     chart.contentFill = YES;
@@ -827,7 +827,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGPathGetBoundingBox(top.path).size.height > 10);
 }
 
-/// #35、#66 重绘必须保留点说明，旋转文字和曲线不会叠加旧内容。
+/// #35 and #66 Redrawing preserves point annotations and replaces previous rotated text and curves.
 - (void)testStaticRedrawKeepsOffsetLabelsAndStableLayerCount {
     JHObservedLine *line = [self lineChart];
     line.drawPathFromXIndex = 1;
@@ -849,7 +849,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(line.layer.sublayers.count, 0u);
 }
 
-/// 动画中把两条曲线替换成一条，旧回调不能再加点或用新颜色数组越界。
+/// When an animation replaces two curves with one, stale callbacks leave points unchanged and stay within the new color array.
 - (void)testReplacingAnAnimatingSeriesDoesNotRestoreOldLayers {
     JHObservedLine *line = [self lineChart];
     line.animationDuration = 0.02;
@@ -872,7 +872,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [self waitForExpectationsWithTimeout:2 handler:nil];
 }
 
-/// 跨零的小范围数据只生成单调的五组正负刻度。
+/// A small range crossing zero produces exactly five ordered ticks spanning both signs.
 - (void)testSmallSignedRangesInBothQuadrants {
     for (NSNumber *mode in @[@(JHLineChartQuadrantTypeFirstAndFouthQuardrant), @(JHLineChartQuadrantTypeAllQuardrant)]) {
         JHObservedLine *line = [self lineChart];
@@ -886,7 +886,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 空数组应清除上一次成功绘制的柱项，保留调用方视图。
+/// An empty array clears the last successfully rendered bars and preserves caller-owned views.
 - (void)testEmptyColumnRefresh {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
     chart.animationDuration = 0;
@@ -900,7 +900,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGSizeEqualToSize(scroll.contentSize, CGSizeZero));
 }
 
-/// 普通竖柱在 Auto Layout 确定尺寸后出现，后续改变高度也更新柱体。
+/// Vertical bars appear after Auto Layout sets the size and update when the height changes.
 - (void)testSmallVerticalColumnsRebuildAfterInitialLayout {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectZero];
     chart.animationDuration = 0;
@@ -922,17 +922,17 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(column.frame.size.height > original);
 }
 
-/// 实际点击回调需兼容旧版分组索引。
+/// Tap callbacks preserve compatibility with legacy group indices.
 - (void)columnChart:(JHColumnChart *)chart columnItem:(UIView *)item didClickAtIndexRow:(NSIndexPath *)indexPath {
     self.legacyIndex = indexPath;
 }
 
-/// 记录新版回调的组、列和堆叠段。
+/// Record the group, column, and stack segment passed to the new callback.
 - (void)columnChart:(JHColumnChart *)chart columnItem:(JHColumnItem *)item didClickAtIndexPath:(JHIndexPath *)indexPath {
     self.selectedIndex = indexPath;
 }
 
-/// #15、#61 每段紧接前一段，点击非首组、非首列也能返回原始索引。
+/// #15 and #61 Stack segments abut and taps outside the first group and column still return the original indices.
 - (void)testStackedColumnGeometryAndClick {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
     chart.delegate = self;
@@ -955,7 +955,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(self.legacyIndex, [NSIndexPath indexPathForRow:1 inSection:1]);
 }
 
-/// #75 与混合图刷新：字号、顶边距、折线点和颜色均随本轮配置生效。
+/// #75 Redrawing a combined chart applies the current font size, top margin, line points, and colors.
 - (void)testColumnOverlayRefreshAndValueFont {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
     chart.animationDuration = 0;
@@ -987,7 +987,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(end.y < CGRectGetMinY(bars.lastObject.frame) && end.y >= 40);
 }
 
-/// 小数扇区共享浮点总量，顺序模式仍覆盖完整圆周。
+/// Fractional slices share a floating-point total and still cover the full circle in sequential mode.
 - (void)testFractionalPieAnglesAndLegend {
     JHPieChart *chart = [[JHPieChart alloc] initWithFrame:CGRectMake(0,0,320,420)];
     chart.animationDuration = 0;
@@ -1008,7 +1008,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// #32、#59、#60 选中最后一块再缩减数据和清空，触摸区域、提示与视图同步。
+/// #32, #59, and #60 Select the last slice, then shrink and clear the data. Keep hit areas, callouts, and views in sync.
 - (void)testPieResizeReselectAndClear {
     JHPieChart *chart = [[JHPieChart alloc] initWithFrame:CGRectMake(0,0,321,421)];
     chart.animationDuration = 0;
@@ -1039,7 +1039,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// #6 与 #57 反复刷新不会修改正在遍历的集合，密集百分比也能分别阅读。
+/// #6 and #57 Repeated refreshes leave collections stable during enumeration and keep dense percentage labels readable.
 - (void)testRingRefreshZeroDataAndLabelSpacing {
     JHObservedRing *ring = [[JHObservedRing alloc] initWithFrame:CGRectMake(0,0,320,300)];
     ring.labelFrames = [NSMutableArray array];
@@ -1064,7 +1064,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(ring.labelFrames.count, 0u);
 }
 
-/// 密集圆环验证自定义圆心、扇段颜色、中心留空和动画切回。
+/// Check the custom center, slice colors, center opening, and return to animated rendering in a dense donut chart.
 - (void)testDenseStaticRingKeepsSegmentColorsAndHole {
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 300)];
     ring.animationDuration = 0;
@@ -1100,7 +1100,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(segments.superlayer);
 }
 
-/// 无尺寸变更时，布局和显式刷新均能显示新倍率下的圆环位图。
+/// With dimensions unchanged, both layout and explicit refresh display the donut bitmap at the new scale.
 - (void)testDenseRingTracksDisplayScale {
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
     ring.animationDuration = 0;
@@ -1125,7 +1125,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// #44 仅数值改变时复用一份网格，替换数据图层。
+/// #44 Changing only values reuses the grid and replaces the data layer.
 - (void)testRadarRefreshReusesGridAndReplacesValues {
     JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0,0,320,320)];
     radar.valueDescArray = @[@"A",@"B",@"C"];
@@ -1145,7 +1145,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(radar.layer.sublayers.count, 0u);
 }
 
-/// 散点图的大值换成小数时缩放恢复正常，空数据移除旧点。
+/// Replacing large scatter values with fractions restores the scale. Empty data clears old points.
 - (void)testScatterRecomputesFractionalRange {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0,0,320,200)];
     chart.xLineDataArray = @[@0,@1];
@@ -1165,7 +1165,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.count, 0u);
 }
 
-/// 按表格代理协议返回不同实例，模拟列表单元格重绘。
+/// Return distinct objects through the table delegate to simulate redrawing list cells.
 - (UIView *)tableChart:(JHTableChart *)chart viewForContentAtRow:(NSInteger)row column:(NSInteger)column subRow:(NSInteger)subRow contentSize:(CGSize)contentSize {
     UIView *view = [UIView new];
     if (self.requestedTableRows) {
@@ -1175,7 +1175,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     return view;
 }
 
-/// #53 表格无表名时多次重绘，行位置固定，外部添加的视图保留。
+/// #53 Repeatedly redraw a table without a title. Row positions stay fixed and externally added views remain.
 - (void)testTableRedrawWithoutTitle {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0,0,300,200)];
     table.delegate = self;
@@ -1194,7 +1194,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(external.superview, table);
 }
 
-/// 正文列颜色同时适用于标量和嵌套单元格。
+/// Body column colors apply to both scalar and nested cells.
 - (void)testTableBodyColorsApplyToSubrows {
     JHObservedTable *table = [[JHObservedTable alloc] initWithFrame:CGRectMake(0,0,300,200)];
     table.colors = [NSMutableDictionary dictionary];
@@ -1207,7 +1207,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(table.colors[@"二"], UIColor.blueColor);
     XCTAssertEqualObjects(table.colors[@"三"], UIColor.blueColor);
 }
-/// #16 显式零刻度与非等差刻度按各自的区间换算。
+/// #16 Map an explicit zero and unevenly spaced ticks using their respective intervals.
 - (void)testNonUniformScaleStartingAtZero {
     JHObservedLine *line = [self lineChart];
     line.yLineDataArr = @[@0,@10,@30];
@@ -1221,7 +1221,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(baseline - layers[3].position.y, 1.5 * firstStep, 0.001);
 }
 
-/// 不等距的正负字符串刻度分别插值，超出范围时延续最后一个区间。
+/// Interpolate positive and negative string ticks separately and extend the outermost interval for out-of-range values.
 - (void)testSignedLineInterpolatesAndExtrapolatesCustomTicks {
     JHObservedLine *line = [self lineChart];
     line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
@@ -1241,7 +1241,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(layers[5].position.y, originY + 2.5 * step, 0.001);
 }
 
-/// #7、#23 相邻月份太密时保留坐标点，仅抽取能放下的文字。
+/// #7 and #23 Keep data coordinates for closely spaced months and show only the labels that fit.
 - (void)testDenseXAxisKeepsPointsAndSpacesLabels {
     JHObservedLine *line = [self lineChart];
     NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
@@ -1260,7 +1260,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(line.layer.sublayers.count, ticks.count + 1);
 }
 
-/// 大量不透明标记共享图层，每个数据点仍落在标记路径内。
+/// Many opaque markers share a layer while every point remains inside its marker path.
 - (void)testDenseLineMarkersKeepAllCoordinates {
     JHObservedLine *line = [self lineChart];
     NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
@@ -1282,7 +1282,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 密集半透明标记使用相同的绘制顺序，切换颜色与缩放时同步更新画布。
+/// Dense translucent markers preserve draw order and update the canvas when colors or scale change.
 - (void)testDenseTranslucentLineMarkersCompositeInSeriesOrder {
     JHObservedLine *line = [self lineChart];
     line.contentScaleFactor = 2;
@@ -1345,7 +1345,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(updated.superlayer);
 }
 
-/// 平板宽度使用受限大小的标记画布，跨画布叠加和缩回单块时都保持正确。
+/// At tablet widths, bound marker canvas sizes and preserve correct compositing across tiles and after shrinking to one tile.
 - (void)testWideDenseLineMarkersCompositeAcrossTilesAndResize {
     JHObservedLine *line = [self lineChart];
     line.frame = CGRectMake(0, 0, 1180, 820);
@@ -1392,7 +1392,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(right.superlayer);
 }
 
-/// 平板尺寸的陡密曲线使用受控近似，稀疏曲线仍保留三次曲线路径。
+/// At tablet sizes, approximate steep dense curves within bounds and retain cubic paths for sparse curves.
 - (void)testWideLineApproximatesSteepSegmentsAndPreservesEndpoints {
     JHObservedLine *line = [self lineChart];
     line.frame = CGRectMake(0, 0, 1180, 820);
@@ -1438,7 +1438,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(sparse.curves, 1u);
 }
 
-/// 密集描边保留极值、首尾和缺测分段，原始数据坐标仍可供标记使用。
+/// Dense strokes preserve extrema, endpoints, and gaps, with original coordinates still available to markers.
 - (void)testDenseLineSamplesPathWithoutLosingExtremaOrMissingRun {
     JHObservedLine *line = [self lineChart];
     line.contentScaleFactor = 2;
@@ -1473,7 +1473,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     CGPathRelease(hit);
 }
 
-/// 显式播放描边动画时，密集标记仍在动画结束后出现。
+/// With explicit stroke animation, dense markers still appear after the animation completes.
 - (void)testAnimatedDenseLineAddsMarkersAfterStroke {
     JHObservedLine *line = [self lineChart];
     line.animationDuration = 0.03;
@@ -1499,7 +1499,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNotNil(markers.contents);
 }
 
-/// 刻线过密时不会重叠成黑条，分辨率变大后可见的标签和刻线重新排布。
+/// Crowded ticks avoid merging into a black band. Visible labels and ticks reflow at higher resolution.
 - (void)testDenseLineTicksRemainSpacedWhenResizing {
     JHObservedLine *line = [self lineChart];
     NSMutableArray *ticks = [NSMutableArray array];
@@ -1517,7 +1517,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(line.horizontalTicks.count > previousCount);
 }
 
-/// 正负网格保留配置数量，密集轴标签减少且共用一个零点标签。
+/// Keep the configured number of positive and negative grid lines, thin dense labels, and share one zero label.
 - (void)testDenseSignedYLabelsKeepZeroAndEndsWithoutCrowding {
     JHObservedLine *line = [self lineChart];
     line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
@@ -1540,7 +1540,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(line.texts.count < 25);
 }
 
-/// 缺测位置保留刻度，既不跨空连线和填充，也不会创建非法的标记图层。
+/// Missing values keep their ticks, split strokes and fills, and leave no invalid marker layers.
 - (void)testLineWithMissingValuesDrawsSeparateRuns {
     JHObservedLine *line = [self lineChart];
     line.xLineDataArr = @[@"A", @"B", @"C", @"D", @"E", @"F", @"G", @"H", @"I"];
@@ -1566,7 +1566,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(line.layer.sublayers.count, 0u);
 }
 
-/// 布局从零尺寸变宽后，折线无需重新传数据即可重投影。
+/// A line chart laid out from zero width reprojects its data automatically.
 - (void)testLineReprojectsAfterInitialLayout {
     JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectZero];
     line.animationDuration = 0;
@@ -1583,7 +1583,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(line.layer.sublayers.count, 0u);
 }
 
-/// 多条线在相同位置相交时最多在该点上下各显示一条说明。
+/// When several lines cross at one point, display at most one callout above it and one below it.
 - (void)testCoincidentPointDescriptionsDoNotCoverOneAnother {
     JHObservedLine *line = [self lineChart];
     line.valueArr = @[@[@3], @[@3], @[@3]];
@@ -1594,7 +1594,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(count, 2u);
 }
 
-/// 不完整的跨象限系列和右边只有零刻度的 X 轴也能安全显示。
+/// Render incomplete series spanning multiple quadrants and an X-axis whose right side has only a zero tick.
 - (void)testPartialSeriesAcrossTheYAxis {
     JHObservedLine *line = [self lineChart];
     line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndSecondQuardrant;
@@ -1606,7 +1606,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(line.layer.sublayers.count, 2u);
 }
 
-/// 只有零数据的散点图保持空白，即使 X 轴仅提供原点也不会产生非法半径。
+/// An all-zero scatter plot stays blank and keeps radii valid when the origin is the only X-axis tick.
 - (void)testAllZeroScatterWithSingleTick {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0,0,300,180)];
     chart.xLineDataArray = @[@0];
@@ -1616,7 +1616,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.count, 0u);
 }
 
-/// 无列标题的表格也能根据数据列数等分，不会给代理无穷大的宽度。
+/// Without headers, divide table width by the data column count and pass finite widths to the delegate.
 - (void)testTableWithoutColumnHeaders {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0,0,300,160)];
     table.delegate = self;
@@ -1628,7 +1628,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     for (UIView *cell in table.subviews) XCTAssertEqualWithAccuracy(cell.bounds.size.width, expected, 0.001);
 }
 
-/// 多组宽度不同时每组仍紧接前一组，末组标签和柱项均在可滚动范围内。
+/// Groups of different widths still abut, and the last group's labels and bars remain in the scrollable range.
 - (void)testUnevenColumnGroupsDoNotOverlap {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,240,200)];
     chart.animationDuration = 0;
@@ -1643,14 +1643,14 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMinX(bars[3].frame) - CGRectGetMaxX(bars[2].frame), 6, 0.001);
     XCTAssertTrue(CGRectGetMaxX(bars[3].frame) <= scroll.contentSize.width);
 }
-/// 饼图透明覆盖层的四角应让触摸穿过，边缘仍可选择扇区。
+/// The transparent pie overlay passes through touches at its corners and still lets users select slices near its edges.
 - (void)testPieHitAreaMatchesTheCircle {
     JHPieForeBGView *front = [[JHPieForeBGView alloc] initWithFrame:CGRectMake(0,0,100,100)];
     XCTAssertFalse([front pointInside:CGPointMake(1,1) withEvent:nil]);
     XCTAssertTrue([front pointInside:CGPointMake(50,1) withEvent:nil]);
 }
 
-/// #20 同时完成的多条动画只绘制一轮顶点，随后的重绘仍保留说明。
+/// #20 Animations that finish together draw vertices once, and subsequent redraws retain annotations.
 - (void)testAnimatedSeriesFinishWithOneMarkerPerPoint {
     JHObservedLine *line = [self lineChart];
     line.valueArr = @[@[@1,@2],@[@4,@6]];
@@ -1672,7 +1672,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         XCTAssertTrue([line.texts containsObject:@"(A,1)"]);
     }
 }
-/// 模拟 Storyboard 走 initWithCoder: 后配置数据和绘制。
+/// Simulate storyboard initialization through initWithCoder: before supplying data and rendering.
 - (void)testDecodedLineCanDrawAndReplaceItsLayers {
     JHLineChart *original = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,300,200)];
     JHLineChart *line = DecodeChart(original);
@@ -1688,7 +1688,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(line.layer.sublayers.count, 3u);
 }
 
-/// 遵守可选协议的代理在静态和动画结束两条路径都能安全使用。
+/// A delegate that omits optional methods works in both static rendering and the animation completion path.
 - (void)testPieSliceAcceptsDelegateWithoutOptionalCompletion {
     JHPieItemsView *slice = [[JHPieItemsView alloc] initWithFrame:CGRectMake(0,0,50,50)
                                                  andBeginAngle:0 andEndAngle:M_PI andFillColor:UIColor.redColor];
@@ -1701,7 +1701,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [slice animationDidStop:[CAAnimation animation] finished:YES];
 }
 
-/// 容器放不下完整图例时，保留可绘制的扇区和可访问的提示。
+/// When the full legend cannot fit, retain drawable slices and accessible callouts.
 - (void)testManyPieDescriptionsKeepChartVisible {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0,0,240,140)];
     pie.animationDuration = 0;
@@ -1718,7 +1718,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([tip.showContentString hasPrefix:@"L"]);
 }
 
-/// 正在绘制和未轮到的扇区都不能打断动画链，已完成的扇区可以点击。
+/// Only completed slices accept taps while the animation chain is running.
 - (void)testOrderedPieAllowsSelectionOnlyAfterSectorFinishes {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0,0,240,180)];
     pie.animationType = JHPieChartAnimationByOrder;
@@ -1754,7 +1754,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([[sectors valueForKey:@"selectedIndex"] unsignedIntegerValue], 2u);
 }
 
-/// 非等距刻度的中间刻度和对应散点必须处在同一 X 坐标。
+/// An intermediate tick on an uneven scale shares the same X coordinate as its scatter point.
 - (void)testScatterPointAlignsWithUnevenXTicks {
     JHObservedScatter *scatter = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0,0,300,220)];
     scatter.xTicks = [NSMutableArray array];
@@ -1769,7 +1769,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(x, scatter.xTicks[0].doubleValue + (scatter.xTicks[2].doubleValue - scatter.xTicks[0].doubleValue) / 4, 0.001);
 }
 
-/// 密集乱序刻度按实际坐标排列，两端刻度与散点位置保持一致。
+/// Dense unsorted ticks follow their projected coordinates, and endpoint ticks align with the scatter points.
 - (void)testDenseScatterAxisKeepsExtremaAndOriginalCoordinates {
     JHObservedScatter *scatter = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     scatter.xLabels = [NSMutableArray array];
@@ -1793,7 +1793,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMidX(CGPathGetBoundingBox(lastDot.path)), scatter.xTicks.lastObject.doubleValue, 0.001);
 }
 
-/// 气泡的面积独立于 Y 坐标。无手动刻度时，负值端点也出现在范围内。
+/// Bubble area is independent of the Y coordinate. Autoscaling includes negative endpoints.
 - (void)testBubbleSizesEncodeAreaAndSupportSignedAxes {
     JHObservedScatter *chart = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
     chart.xLabels = [NSMutableArray array];
@@ -1830,7 +1830,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(chart.yLabels[1], @"0");
 }
 
-/// 无效尺寸保留原始数据下标。换尺寸、换数据和退出气泡模式都重新投影。
+/// Invalid sizes preserve original indices. Resizing, replacing data, and leaving bubble mode all reproject the points.
 - (void)testBubbleRefreshDropsInvalidSizesAndRestoresScatter {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
     chart.xLineDataArray = @[@-1, @5];
@@ -1866,7 +1866,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.lastObject.sublayers.count, 5u);
 }
 
-/// 密集气泡与矢量绘制共享相同坐标，负 Y 区域和圆边缘均有实际像素。
+/// Dense bubbles use the same coordinates as vector rendering and draw pixels in the negative Y region and along circle edges.
 - (void)testDenseBubbleUsesSameGeometryAsSparseRendering {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
     chart.xLineDataArray = @[@-2, @4];
@@ -1895,7 +1895,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(LayerDrawsBlueAtPoint(canvas, outside));
 }
 
-/// 零值纵坐标和单个自动 X 刻度不产生 NaN，布局后最大圆仍完整显示。
+/// Zero Y values and one automatic X tick produce finite coordinates, and the largest circle fits after layout.
 - (void)testBubbleWithOneXCoordinateRendersAfterInitialLayout {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectZero];
     chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(-1, 0)]];
@@ -1911,7 +1911,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(bounds.size.width, 2 * chart.maxRadius, 0.001);
 }
 
-/// 分界值归入右侧，最后一个右端点计入。NaN、无穷及范围外样本跳过。
+/// Bin edges belong to the bin on the right, and the final right edge is included. Skip NaN, infinity, and out-of-range samples.
 - (void)testHistogramExplicitBinsKeepBoundaryValues {
     JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
     chart.animationDuration = 0;
@@ -1930,7 +1930,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(bars.superlayer);
 }
 
-/// 自动边界覆盖样本范围，常量和相邻的可表示浮点数也能计数。
+/// Automatic edges span the sample range and can count constants and adjacent representable floating-point values.
 - (void)testHistogramAutomaticallyBinsConstantAndAdjacentSamples {
     JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
     chart.animationDuration = 0;
@@ -1955,7 +1955,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.count, 0u);
 }
 
-/// 自动分箱在双精度边界两侧的计数与使用同一显式边界时一致。
+/// Automatic bins count samples on either side of a double-precision edge the same way as explicit bins with that edge.
 - (void)testHistogramAutomaticEstimatePreservesExactBinEdges {
     JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
     chart.animationDuration = 0;
@@ -1974,7 +1974,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(chart.binCounts, expected);
 }
 
-/// 宽度不同且计数相同的区间密度反比于宽度，布局后复用同一份计数。
+/// With equal counts, density is inversely proportional to bin width. Relayout reuses the counts.
 - (void)testHistogramDensityRepresentsAreaAndSurvivesResize {
     JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectZero];
     chart.animationDuration = 0;
@@ -2006,7 +2006,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.binCounts.count, 0u);
 }
 
-/// 色阶端点按数值映射，超出范围时钳制，短行和空值使用缺测色。
+/// Map gradient endpoints by value and clamp out-of-range inputs. Short rows and empty values use the missing-data color.
 - (void)testHeatmapRendersValuesAndMissingCellsWithSharedScale {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
     chart.contentInsets = UIEdgeInsetsMake(10, 10, 10, 10);
@@ -2046,7 +2046,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(cleared.red > 210 && cleared.green > 210 && cleared.blue > 210);
 }
 
-/// 同时反转色阶和数值后，亚像素网格的每个单元格仍应显示相同的颜色。
+/// Reversing both the gradient and the values preserves the color of each subpixel cell.
 - (void)testSubpixelHeatmapPreservesColorOrder {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 180, 100)];
     chart.contentInsets = UIEdgeInsetsZero;
@@ -2070,7 +2070,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(pixels[0].blue, pixels[1].blue);
 }
 
-/// 批量填色保留透明度、行末缺测颜色和单元格间距。
+/// Batched fills preserve alpha, missing colors at row ends, and cell spacing.
 - (void)testDenseHeatmapKeepsCellColorsAndGutters {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 256, 240)];
     chart.contentInsets = UIEdgeInsetsZero;
@@ -2101,7 +2101,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(gutter.red > 240 && gutter.green > 240 && gutter.blue > 240);
 }
 
-/// 日历按本地天数前进。夏令时切换后列仍然连续，同一天使用最新值。
+/// The calendar advances in local days. Columns stay consecutive across daylight saving time changes, and the latest value wins for each day.
 - (void)testCalendarHeatmapUsesLocalDatesAcrossDaylightSavingTime {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
@@ -2145,7 +2145,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(chart.yLabels);
 }
 
-/// 跨国际日期变更线跳过的一天应留空，周六和下一周的周一保持各自的行列。
+/// A day skipped across the International Date Line stays blank, and Saturday and the following Monday retain their positions.
 - (void)testCalendarHeatmapKeepsWeekdaysWhenALocalDayIsSkipped {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
@@ -2166,7 +2166,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(chart.values[0][1], @1);
 }
 
-/// 相同的样本值使用渐变中点，换数据后自动按当前范围重定色阶。
+/// Equal values use the gradient midpoint. Replacing the data rescales the gradient to the current range.
 - (void)testHeatmapUpdatesAutomaticColorRangeForConstantValues {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 240, 150)];
     chart.showsColorScale = NO;
@@ -2186,7 +2186,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(180, 60)));
 }
 
-/// 闰日、跨月的月份标签以及倒置日期范围都使用同一套日历边界。
+/// Leap day, month labels, and reversed date ranges all use the same calendar boundaries.
 - (void)testCalendarHeatmapIncludesLeapDayAndRejectsReversedRange {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
@@ -2212,7 +2212,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(chart.values);
 }
 
-/// 上下边界之间才有填充，NSNull 两侧分别闭合，区间带不跨缺测位置。
+/// Fill only between the bounds. Close each side of an NSNull gap independently so the band stops at the missing value.
 - (void)testIntervalAreaPreservesBandAndMissingCategory {
     JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
     chart.style = JHIntervalChartStyleRangeArea;
@@ -2237,7 +2237,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawChart(chart);
 }
 
-/// 密集区间在分块边界连续，缺测区保持留白，换成少量数据后恢复普通图层。
+/// Dense ranges remain continuous across tiles and leave gaps blank. Sparse replacement data restores ordinary layers.
 - (void)testDenseIntervalAreaPreservesCoverageAndMissingRun {
     JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
     chart.style = JHIntervalChartStyleRangeArea;
@@ -2269,7 +2269,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart.layer.sublayers.firstObject isKindOfClass:CAShapeLayer.class]);
 }
 
-/// 区间柱可位于零轴上下，不从零补齐。重复提交及旋转复用图层。
+/// Range bars can sit on either side of zero and are drawn only between their bounds. Resubmission and rotation reuse layers.
 - (void)testIntervalColumnsKeepSeparateBoundsAndRefreshGeometry {
     JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectMake(0, 0, 350, 240)];
     chart.animationDuration = 0;
@@ -2303,7 +2303,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.count, 0u);
 }
 
-/// 误差棒的上下端独立于点估计，缺少点估计时仍绘制边界。
+/// Error bar endpoints are independent of the estimate and remain visible when the estimate is missing.
 - (void)testIntervalErrorBarsDrawAsymmetricBoundsAndOptionalEstimate {
     JHIntervalChart *chart = [[JHIntervalChart alloc] initWithFrame:CGRectZero];
     chart.style = JHIntervalChartStyleErrorBar;
@@ -2327,7 +2327,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     CGPathRelease(hit);
 }
 
-/// 箱线图按线性插值求四分位数，并将超出 1.5×IQR 的值保留为独立离群点。
+/// Compute box plot quartiles by linear interpolation and retain values beyond 1.5×IQR as separate outliers.
 - (void)testIntervalBoxComputesQuartilesAndWhiskers {
     JHIntervalSample *box = [JHIntervalSample boxWithValues:@[@30, @6, @1, @7, @2, @3, @4, @5, @(NAN)]];
     XCTAssertNotNil(box);
@@ -2349,7 +2349,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(([JHIntervalSample boxWithValues:@[@(INFINITY), @(NAN)]]));
 }
 
-/// 箱体与中位线使用统计值，离群值纳入轴范围但独立于箱体绘制。
+/// The box and median line use summary statistics. Outliers affect the axis range and are drawn separately.
 - (void)testIntervalBoxPlotsOutliersAndRejectsInvalidStatistics {
     XCTAssertNil([JHIntervalSample rangeFrom:2 to:1]);
     XCTAssertNil([JHIntervalSample rangeFrom:1 to:2 estimate:3]);
@@ -2374,7 +2374,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.layer.sublayers.count, 0u);
 }
 
-/// 确认不可形成 OHLC 区间的数据被拒绝，平盘和负价格仍可表达。
+/// Reject invalid OHLC ranges while accepting flat candles and negative prices.
 - (void)testFinancialSampleValidatesPriceAndVolume {
     NSDate *date = [NSDate dateWithTimeIntervalSince1970:0];
     XCTAssertNil([[JHFinancialSample alloc] initWithDate:date open:5 high:4 low:1 close:3 volume:1]);
@@ -2390,7 +2390,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(flat.close, -5, 0.001);
 }
 
-/// 默认窗口在追加后向右推进，设置历史窗口后继续保留原始范围。
+/// The default window advances on append, and an explicitly set historical window keeps its original range.
 - (void)testFinancialWindowFollowsLatestAndPreservesHistoricalSelection {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
     chart.samples = FinancialSamples(80);
@@ -2417,7 +2417,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(0, 0)));
 }
 
-/// 通过实际手势处理器验证横向拖动、双指焦点缩放和右端跟随。
+/// Use the actual gesture handlers to check horizontal panning, pinch-centered zoom, and live following.
 - (void)testFinancialGesturesPanAndZoomAroundTheVisibleFocus {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 340, 250)];
     chart.samples = FinancialSamples(42);
@@ -2454,7 +2454,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     for (UIGestureRecognizer *recognizer in chart.gestureRecognizers) XCTAssertFalse(recognizer.enabled);
 }
 
-/// 蜡烛实体、OHLC 左开右收和成交量使用各自的高度及同一交易周期的横向中心。
+/// Candle bodies, left open and right close OHLC ticks, and volume use their own heights and the same horizontal center for each interval.
 - (void)testFinancialDrawsCandlesOHLCAndVolumeWithSharedX {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320, 260)];
     chart.risingColor = UIColor.blueColor;
@@ -2494,7 +2494,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(closeRight.blue > closeRight.red + 40);
 }
 
-/// 点击成交量区域返回对应的原始样本，十字光标位置随图表宽度更新。
+/// Tapping the volume pane returns its original sample, and the crosshair position follows changes in chart width.
 - (void)testFinancialCrosshairUsesTheSameIndexInBothPanels {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
     chart.delegate = chart;
@@ -2518,7 +2518,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.selectedSampleIndex, NSNotFound);
 }
 
-/// 验证 MACD 与 Wilder RSI 的起始索引、零变化和单边趋势。
+/// Check the initial valid indices, flat values, and one-way trends for MACD and Wilder RSI.
 - (void)testFinancialIndicatorsUseFullWindowsAndWilderRSI {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI;
@@ -2546,7 +2546,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.visibleRange.length, 35u);
 }
 
-/// 同周期频繁改价、下一周期和前插历史，与重新提交完整数据的结果一致。
+/// Frequent updates within an interval, appends, and historical prepends match a full data resubmission.
 - (void)testFinancialIndicatorsMatchCompleteDataAfterLiveEditsAndHistory {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     JHFinancialChart *reference = [[JHFinancialChart alloc] initWithFrame:chart.frame];
@@ -2576,7 +2576,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 线性行情可核对自定义周期的首个有效索引、递推值和布林带宽度。
+/// Use linear price data to check the first valid index, recursive values, and Bollinger Band width for custom periods.
 - (void)testFinancialCustomParametersAndIndependentCaches {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 360)];
     [chart resetWithSamples:FinancialSamples(64)];
@@ -2614,7 +2614,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(FinancialIndicators(chart) == values);
 }
 
-/// 长周期布林带按独立的逐窗总体标准差核对，覆盖重新归一化和跨出极端值。
+/// Compare long-period Bollinger Bands with independently computed population standard deviations per window, including renormalization and extremes leaving the window.
 - (void)testFinancialRollingBollingerMatchesReference {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 240)];
     NSUInteger period = 311;
@@ -2651,7 +2651,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
                                (1 + 2 * sqrt(2)) / 3, 1e-12);
 }
 
-/// 成交量缩放后，最后的指标面板必须恰好停在共享时间轴。
+/// After volume resizing, the last indicator pane must end exactly at the shared time axis.
 - (void)testFinancialResizedPanelsEndAtSharedAxis {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320.5, 280.5)];
     chart.showsVolume = YES;
@@ -2669,7 +2669,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 紧凑布局保留指标图形，仅在面板间距足够时绘制名称与实时数据。
+/// Compact layout keeps indicator plots and draws their names and live values only when the panes have room.
 - (void)testFinancialCompactLegendsDoNotCoverAnotherPanel {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320, 125)];
     chart.indicators = JHFinancialIndicatorMACD | JHFinancialIndicatorRSI | JHFinancialIndicatorATR;
@@ -2686,7 +2686,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNotNil(chart.textFrames[@"RSI14 100"]);
 }
 
-/// 副图拖动和折叠仅修改布局，保留可见窗口、选中和连续指标缓存。
+/// Dragging and collapsing an indicator pane change its layout while preserving the visible window, selection, and continuous indicator cache.
 - (void)testFinancialStudyPanelResizeAndCollapseKeepData {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 480)];
     chart.textFrames = [NSMutableDictionary dictionary];
@@ -2731,7 +2731,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGRectEqualToRect(chart.textFrames[@"RSI14 100"].CGRectValue, frame));
 }
 
-/// 多次修改后台参数并同时推送实时行情，与最新参数全量重算的结果一致。
+/// Repeated background parameter changes with concurrent live updates match a full recomputation using the latest parameters.
 - (void)testFinancialBackgroundParameterUpdateReusesUnaffectedSeries {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(4202);
@@ -2769,7 +2769,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 线性行情可手算 EMA、布林带、KDJ、波幅、方向指标和趋势切换的种子。
+/// Linear price data makes it possible to verify initial EMA, Bollinger Bands, KDJ, true range, directional indicators, and trend changes by hand.
 - (void)testFinancialNewIndicatorsMatchKnownLinearFixture {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 430)];
     chart.indicators = AllFinancialIndicators;
@@ -2797,7 +2797,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineTrendUp, 27), 20, 0.000001);
 }
 
-/// VWAP 按本地日界重置，跨夏令时与零成交量均保留正确语义。
+/// VWAP resets at the local day boundary and handles daylight saving changes and zero-volume samples.
 - (void)testFinancialVWAPUsesTradingDayAndVolume {
     NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     NSTimeZone *zone = [NSTimeZone timeZoneWithName:@"America/Los_Angeles"];
@@ -2822,7 +2822,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(FinancialIndicatorValue(chart, JHFinancialLineVWAP, 2), 48, 0.000001);
 }
 
-/// 密集绘图的摘要包括首尾碎块，并在末根替换后立即更新最高值。
+/// Dense rendering summaries include partial edge groups and update the high immediately when the last candle is replaced.
 - (void)testFinancialIndicatorExtremaAcrossBlockBoundaries {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 430)];
     chart.indicators = JHFinancialIndicatorOBV;
@@ -2844,13 +2844,13 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     JHFinancialSample *appended = FinancialSamples(131).lastObject;
     XCTAssertTrue([chart upsertSample:appended]);
     cached = [series denseExtremaInRange:NSMakeRange(3, 127) stride:9];
-    // 末组按全量索引对齐，仍须保留窗口实际覆盖的 126～129。
+    // The last bucket aligns to absolute indices and retains the visible samples at indices 126–129.
     XCTAssertEqual(cached[14].valueCount, 4u);
     XCTAssertEqual(cached[14].highIndex, 128u);
     XCTAssertEqualWithAccuracy(cached[14].high, FinancialIndicatorValue(chart, JHFinancialLineOBV, 128), 0.000001);
 }
 
-/// 长按副图后跟随手指，保持视口并只刷新透明读数层。
+/// Long pressing an indicator pane follows the finger, preserves the viewport, and refreshes only the transparent readout.
 - (void)testFinancialLongPressScrubsAcrossPanelsWithoutRedrawingPrice {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 340)];
     chart.delegate = chart;
@@ -2886,7 +2886,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.priceDraws, paints);
 }
 
-/// UIKit 应放行轻点、捏合和外层手势，静止的单指拖动仍不启动。
+/// UIKit allows taps, pinches, and ancestor gestures, while a stationary one-finger touch leaves panning inactive.
 - (void)testFinancialGestureGateOnlyChecksItsOwnPanDirection {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     [chart resetWithSamples:FinancialSamples(80)];
@@ -2902,7 +2902,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart gestureRecognizerShouldBegin:parent.panGestureRecognizer]);
 }
 
-/// 更新标注不重画底图，前插历史后标记仍留在原时间和同一坐标上。
+/// Annotation updates leave the base chart intact, and prepending history preserves each marker's timestamp and position.
 - (void)testFinancialAnnotationsFollowTimeWithoutRedrawingPrice {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     chart.showsVolume = NO;
@@ -2946,7 +2946,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([chart valueForKey:@"annotationView"]);
 }
 
-/// 密集行情每种样式按绘制分组采样，标注数量与屏幕宽度相关。
+/// Each dense chart style samples by rendering group, and annotation counts scale with screen width.
 - (void)testFinancialDenseMarkersDrawOnePerStyleAndBucket {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(10000);
@@ -2965,7 +2965,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         style:JHFinancialMarkerStyleBuy title:nil color:UIColor.greenColor]);
 }
 
-/// 乱序的同类型标记按时间定位，同一根 K 线保留最先提交的标记。
+/// Position unsorted markers of the same kind by time and keep the first submitted marker for each candle.
 - (void)testFinancialUnorderedMarkersPreserveSameDateOrder {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(12);
@@ -2993,7 +2993,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse([chart.drawnText containsObject:@"First"]);
 }
 
-/// 空位、精确端点、时间间隔和未提交的新数据都按已显示窗口处理。
+/// Resolve gaps, exact boundaries, time intervals, and pending new data against the displayed window.
 - (void)testFinancialDateNavigationUsesCommittedSamples {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSArray<JHFinancialSample *> *series = FinancialSamples(120);
@@ -3022,7 +3022,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse([chart scrollToDate:series.firstObject.date]);
 }
 
-/// 对数轴等距表示相同价格倍数，非正价格可回退到线性，百分比轴只改变读数。
+/// On a log axis, equal distances represent equal price ratios. Nonpositive prices can fall back to a linear axis, and percent mode changes only readouts.
 - (void)testFinancialLogarithmicAndPercentageScales {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 400, 320)];
     chart.axisLabels = [NSMutableArray array];
@@ -3065,7 +3065,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(isfinite([chart priceY:1e-12 plot:plot]));
 }
 
-/// 主图固定范围时，超界蜡烛不出现在图上，成交量仍按自身数值域绘制。
+/// With a fixed price range, out-of-range candles are hidden and volume continues to use its own domain.
 - (void)testFinancialManualPriceRangeClipsOnlyPriceAndRestoresAuto {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 360, 260)];
     chart.risingColor = UIColor.blueColor;
@@ -3092,7 +3092,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, priceCenter));
 }
 
-/// 上拖价格轴收窄主图价格范围，十字光标和水平窗口仍然指向原来的样本。
+/// Dragging the price axis upward narrows its range while the crosshair and time window keep pointing to the original samples.
 - (void)testFinancialAxisDragPreservesViewportAndSelection {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     chart.showsVolume = NO;
@@ -3125,7 +3125,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse([[chart valueForKey:@"fixedPriceRange"] boolValue]);
 }
 
-/// 各面板、轻点位置和捏合焦点共用扣除右侧留白的时间轴。
+/// All panes, tap locations, and pinch anchors use the time axis after subtracting right padding.
 - (void)testFinancialRightMarginSharesSelectionAndPinchCoordinates {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     [chart resetWithSamples:FinancialSamples(100)];
@@ -3153,7 +3153,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.rightMargin, 0);
 }
 
-/// 固定窗口离开最新端时只需重绘一次，后续窗口外的更新无需重绘。
+/// A fixed window redraws once when leaving the live edge. Later updates outside the window leave it intact.
 - (void)testFinancialFixedWindowHidesLatestPriceAfterAppend {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(102);
@@ -3176,7 +3176,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.latestPriceDraws, 2u);
 }
 
-/// 实时替换同周期，追加下一周期，浏览历史时保持原来的窗口。
+/// Live updates replace the current interval and append the next one while historical browsing preserves the original window.
 - (void)testFinancialUpsertPreservesHistoricalWindowAndPublishedSnapshots {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(84);
@@ -3204,7 +3204,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.samples.count, 1u);
 }
 
-/// 分页只插入真正更早的部分并保持正在进行的拖动和选中下标。
+/// Pagination prepends only older data and preserves the active pan and selected index.
 - (void)testFinancialHistoryPrependsWithoutJumpWhileFingerStaysDown {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     JHFinancialHistoryProbe *probe = [JHFinancialHistoryProbe new];
@@ -3235,7 +3235,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.samples.count, 27u);
 }
 
-/// 历史分页先保留屏幕里的蜡烛，恢复跟随时沿用最初配置的窗口。
+/// Prepending history keeps the visible candles in place, and resuming live mode uses the original configured window.
 - (void)testFinancialHistoryPreservesRequestedWindowLength {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(61);
@@ -3260,7 +3260,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(0, 61)));
 }
 
-/// 后台重算期间的末根修订和新蜡烛均计入结果。
+/// Include last-candle revisions and new candles received during background recomputation.
 - (void)testFinancialBackgroundPrependReplaysLiveUpdates {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSUInteger originalEnd = 16400, pageSize = 10;
@@ -3298,7 +3298,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
                                (revision.volume + final.lastObject.volume) / 2, 0.000001);
 }
 
-/// 切换周期后，旧快照完成时不能覆盖新周期的指标和数据。
+/// After switching intervals, a completed stale snapshot leaves the new interval's indicators and data intact.
 - (void)testFinancialBackgroundPrependDiscardsOldPeriod {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSArray *samples = FinancialSamples(4100);
@@ -3319,7 +3319,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(FinancialIndicators(chart) == expected);
 }
 
-/// 大批量切换周期和指标时，最终采用最新配置并包含后台计算期间的实时报价。
+/// Batched interval and indicator changes settle on the latest settings and keep live quotes received during background calculation.
 - (void)testFinancialBackgroundResetAndIndicatorSwitchUseLatestConfiguration {
     JHObservedFinancialChart *chart = [[JHObservedFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(4251);
@@ -3347,7 +3347,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(FinancialIndicators(chart));
 }
 
-/// 在分页等待期间主动插入同一页，回调仍允许继续加载更早的数据。
+/// If the same page is prepended while a request is pending, its callback still permits loading older data.
 - (void)testFinancialHistoryKeepsLoadingAfterAnOverlappingManualPrepend {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     JHFinancialHistoryProbe *probe = [JHFinancialHistoryProbe new];
@@ -3368,7 +3368,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(chart.hasMoreHistory);
 }
 
-/// 失败可在下一次拖动重试，周期切换让旧请求失效，末页停止加载。
+/// A failed request can be retried on the next pan, an interval change invalidates stale requests, and the last page stops loading.
 - (void)testFinancialHistoryRetriesAndDiscardsOldIntervalCompletion {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     JHFinancialHistoryProbe *probe = [JHFinancialHistoryProbe new];
@@ -3395,7 +3395,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(probe.requests, 3u);
 }
 
-/// 价格和成交量的滚动计算对齐各自窗口，历史前插只改变受影响的点。
+/// Rolling price and volume calculations align to their own windows. Prepending history changes only affected points.
 - (void)testFinancialMovingAverageAcrossPrependReplaceAndAppend {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     chart.priceMovingAveragePeriods = @[@3, @3, @0];
@@ -3421,7 +3421,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([[chart valueForKey:price] count], 0u);
 }
 
-/// 未启用技术指标时也后台计算均线，分页、改周期和末端更新只发布最新结果。
+/// Calculate moving averages in the background even with technical indicators disabled. Pagination, interval changes, and live-edge updates publish only the latest result.
 - (void)testFinancialBackgroundMovingAveragesKeepLatestPeriodsAndLiveTail {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(4119);
@@ -3461,7 +3461,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(FinancialAverageValue(chart, @"volumeAverages", 1), (40 + samples.firstObject.volume) / 2, 0.000001);
 }
 
-/// 前插排在指标重建之后时，均线仍包含入队期间的末根修订、追加及后续实时值。
+/// When a prepend is queued after rebuilding indicators, moving averages include all last-candle revisions, appends, and subsequent live values.
 - (void)testQueuedFinancialPrependIncludesLiveTail {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     NSArray<JHFinancialSample *> *samples = FinancialSamples(4203);
@@ -3489,7 +3489,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 缓存只在缺少完整数据时断开，有限极值的均值也保持有限。
+/// The cache has gaps only where full input is unavailable, and the mean of finite extremes stays finite.
 - (void)testFinancialAveragesHandleGapsAndExtremeSamples {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     chart.priceMovingAveragePeriods = @[@2];
@@ -3507,7 +3507,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(FinancialAverageValue(chart, @"volumeAverages", 3) >= DBL_MAX * 0.999999);
 }
 
-/// 后台历史回调在主线程合并，仍保留请求时正在浏览的 K 线。
+/// Merge background history responses on the main thread and retain the candles visible when the request began.
 - (void)testFinancialHistoryAcceptsBackgroundCompletion {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 260)];
     JHFinancialHistoryProbe *probe = [JHFinancialHistoryProbe new];
@@ -3528,7 +3528,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(NSEqualRanges(chart.visibleRange, NSMakeRange(10, 5)));
 }
 
-/// 全量缩小后仍画出同一组内不同蜡烛的最高、最低与成交量峰值。
+/// Zooming out to all data still shows the high, low, and volume peak from different candles within one group.
 - (void)testFinancialDenseViewKeepsCandleAndVolumeExtrema {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 320, 260)];
     chart.flatColor = UIColor.blueColor;
@@ -3555,7 +3555,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     ChartPixel peak = PixelInChartLayer(chart.layer, CGPointMake(x, volumeBottom - height * 0.12));
     XCTAssertTrue(peak.blue > peak.red + 20);
 
-    // 保持视口不变，末根高点进入最后一组的聚合缓存。
+    // With the viewport fixed, a new high on the last candle updates the final group's aggregate cache.
     CGFloat tailX = insets.left + 997.5 * slot;
     CGFloat tailY = insets.top + (priceBottom - insets.top) * 0.2;
     CGPoint tailWick = CGPointMake(tailX, tailY);
@@ -3567,7 +3567,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, tailWick, scale));
 }
 
-/// 密集窗口平移后，离开视口的极值不会留在价格和成交量轴域。
+/// After panning a dense window, extrema outside the viewport drop out of the price and volume domains.
 - (void)testFinancialDenseCandlesUpdateExtremaAtPanEdges {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     NSMutableArray<JHFinancialSample *> *samples = [FinancialSamples(1200) mutableCopy];
@@ -3589,7 +3589,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([[chart valueForKey:@"volumeMaximum"] doubleValue], 5000);
 }
 
-/// 长历史的蜡烛摘要与独立逐根扫描一致，缩放、缺测和末根修订均不改变聚合结果。
+/// Long-history candle aggregates match an independent candle-by-candle scan across zoom, gaps, and last-candle revisions.
 - (void)testFinancialLongHistorySummariesPreserveOHLCAtBucketEdges {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 190, 260)];
     chart.style = JHFinancialChartStyleOHLC;
@@ -3640,7 +3640,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 密集视口前后平移和变更步长时，边缘极值与有效样本数和独立计算一致。
+/// After panning a dense viewport in either direction or changing its stride, edge extrema and valid counts match independent calculations.
 - (void)testFinancialDenseIndicatorBucketsMatchExactRangesAfterPan {
     JHFinancialIndicatorSeries *series = [JHFinancialIndicatorSeries new];
     for (NSUInteger i = 0; i < 529; i++) {
@@ -3669,7 +3669,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 平移一根时复用共同的完整分组，首尾碎组由调用方补算。
+/// Panning by one candle reuses shared full groups. The caller recalculates partial groups at the edges.
 - (void)testFinancialDenseBucketCacheMovesOnlyOverlappingCompleteBuckets {
     NSUInteger oldBuckets[] = {10, 20, 30, 40};
     NSMutableData *data = [NSMutableData dataWithBytes:oldBuckets length:sizeof(oldBuckets)];
@@ -3678,7 +3678,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(((const NSUInteger *)data.bytes)[1], 30u);
 }
 
-/// 相邻趋势落在同一个密集组时，短暂反向的区间仍然保持断线。
+/// A brief reversal preserves a break when adjacent trends fall in one dense group.
 - (void)testFinancialDenseSupertrendKeepsDirectionChanges {
     JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 350, 240)];
     NSMutableArray *samples = [NSMutableArray arrayWithCapacity:1000];
@@ -3697,7 +3697,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(FinancialIndicatorCrossesIndex(chart, down, 502, 12));
 }
 
-/// 瀑布图的合计覆盖当时的累计值，后续增减继续从该值出发。
+/// A waterfall total replaces the running value, and later adjustments start from that value.
 - (void)testWaterfallCumulativeTotalsAndConnectorsAcrossZero {
     JHObservedWaterfall *chart = [[JHObservedWaterfall alloc] initWithFrame:CGRectMake(0, 0, 350, 240)];
     chart.connectorY = [NSMutableArray array];
@@ -3729,7 +3729,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(white.red > 210 && white.green > 210 && white.blue > 210);
 }
 
-/// 跳过非有限数和溢出步骤，刷新与清空后没有旧累计值。
+/// Skip nonfinite values and steps that overflow. Refreshing and clearing discard old running totals.
 - (void)testWaterfallRefreshHandlesOverflowAndAllZero {
     JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:CGRectMake(0, 0, 280, 190)];
     chart.values = @[@(DBL_MAX), @(DBL_MAX), @(NAN), @(-DBL_MAX)];
@@ -3745,7 +3745,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.runningTotals.count, 0u);
 }
 
-/// 密集瀑布图的短虚线与常规绘制一致，缺测仍会截断连线。
+/// Short dashes in dense waterfall charts match regular rendering, and missing values still break connectors.
 - (void)testDenseWaterfallConnectorsKeepGapAndNormalStroke {
     JHWaterfallChart *chart = [[JHWaterfallChart alloc] initWithFrame:CGRectMake(0, 0, 360, 230)];
     JHObservedWaterfall *reference = [[JHObservedWaterfall alloc] initWithFrame:chart.frame];
@@ -3775,7 +3775,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 漏斗允许后续阶段扩大，零值保留整行空白而不挤压其他阶段。
+/// A funnel can widen at a later stage. A zero stage leaves its entire row blank and preserves the spacing of other stages.
 - (void)testFunnelDrawsStageWidthsAndKeepsEmptyStagePositions {
     JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     chart.showsLabels = NO;
@@ -3795,7 +3795,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(150, 185)));
 }
 
-/// 两个梯形共边处按像素覆盖率合成，等色边缘不应显出底色。
+/// Composite shared trapezoid edges by pixel coverage so same-colored edges fully cover the background.
 - (void)testFunnelStageSeamsPreserveOpacityAtRetinaScales {
     for (NSNumber *scale in @[@2, @3]) {
         CGFloat pixel = 1 / scale.doubleValue;
@@ -3819,7 +3819,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 标签以第一阶段为起点计算比例，第一阶段为零时不会生成无穷或 NaN 百分比。
+/// Label percentages use the first stage as their baseline. A zero first stage yields finite percentages.
 - (void)testFunnelShowsConversionOnlyWithAValidBaseline {
     JHObservedFunnel *chart = [[JHObservedFunnel alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
     chart.drawnLabels = [NSMutableArray array];
@@ -3843,7 +3843,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.drawnLabels.count, 0u);
 }
 
-/// 提交相同数值时，标签开关或配色变化仍重新绘制。
+/// Resubmitting identical values redraws the chart when label visibility or colors change.
 - (void)testFunnelRepeatedDataStillUpdatesAppearance {
     JHFunnelChart *chart = [[JHFunnelChart alloc] initWithFrame:CGRectMake(0, 0, 340, 240)];
     chart.values = @[@100, @100];
@@ -3863,7 +3863,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(red.red > 210 && red.blue < 40);
 }
 
-/// 色段边界与指针都采用真实数值，50 落在表盘正上方。
+/// Color band boundaries and the needle use actual values, placing 50 at the top of the dial.
 - (void)testGaugeDrawsBandsAndNeedleOnTheSameScale {
     JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 340, 260)];
     chart.drawnLabels = [NSMutableArray array];
@@ -3892,7 +3892,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(chart.chartOrigin.x > center.x);
 }
 
-/// 读数已拆到子视图后，局部重绘也会显示新单位。
+/// Once the readout has its own subview, a partial redraw still shows the new unit.
 - (void)testGaugePartialRedrawUpdatesUnit {
     JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 320, 260)];
     chart.drawnLabels = [NSMutableArray array];
@@ -3912,7 +3912,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart.drawnLabels containsObject:@"23km"]);
 }
 
-/// 越界读数裁到端点，无效轴域或非有限读数不会生成旧指针。
+/// Clamp out-of-range readings to the endpoints and clear the needle for invalid domains or nonfinite readings.
 - (void)testGaugeClampsReadingsAndClearsInvalidScale {
     JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
     chart.drawnLabels = [NSMutableArray array];
@@ -3941,7 +3941,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([[JHGaugeBand alloc] initWithUpperBound:INFINITY color:UIColor.redColor]);
 }
 
-/// 只更新读数时复用表盘，刻度或范围变化后重绘静态表盘。
+/// Reuse the dial when only the reading changes and redraw it when ticks or the range change.
 - (void)testGaugeReadingUpdatesReuseDialUntilScaleChanges {
     JHObservedGauge *chart = [[JHObservedGauge alloc] initWithFrame:CGRectMake(0, 0, 360, 270)];
     chart.drawnLabels = [NSMutableArray array];
@@ -3987,7 +3987,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart.drawnLabels containsObject:@"75%"]);
 }
 
-/// 进度按时间宽度绘制，依赖线连接前置任务的实际结束位置与后置任务。
+/// Draw progress in units of time and connect the predecessor's actual end to its successor.
 - (void)testGanttRendersProgressAndFinishToStartDependencies {
     JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:CGRectMake(0, 0, 360, 250)];
     chart.progressColor = UIColor.blueColor;
@@ -4004,7 +4004,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     [sources addIndex:9];
     chart.predecessorsByTaskIndex = @{@1: sources};
     [chart showAnimation];
-    [sources removeAllIndexes]; // 已显示的依赖关系取自快照。
+    [sources removeAllIndexes]; // Read visible dependencies from the snapshot.
     [chart.layer displayIfNeeded];
     CGPoint completed = GanttPoint(chart, 0.10, 0), pending = GanttPoint(chart, 0.30, 0);
     XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, completed));
@@ -4021,7 +4021,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, CGPointMake(milestone.x + 3, milestone.y)));
 }
 
-/// 单个里程碑有非零坐标域，尺寸变化更新命中位置，清空后不会命中旧任务。
+/// A single milestone has a nonzero domain. Resizing updates hit testing, and clearing removes old task targets.
 - (void)testGanttMilestoneReprojectsAfterResizeAndClear {
     NSDate *day = [NSDate dateWithTimeIntervalSince1970:0];
     JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:CGRectZero];
@@ -4042,7 +4042,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([chart taskIndexAtPoint:resized], NSNotFound);
 }
 
-/// 任务改变时刷新行与依赖的投影，复用范围未变的日期刻度。
+/// When tasks change, reproject rows and dependencies and reuse date ticks if the range is unchanged.
 - (void)testGanttSameDateRangeUpdatesTaskFramesAndReusesTicks {
     JHGanttChart *chart = [[JHGanttChart alloc] initWithFrame:CGRectMake(0, 0, 360, 220)];
     NSDate *first = [NSDate dateWithTimeIntervalSince1970:0];
@@ -4071,7 +4071,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([[[chart valueForKey:@"renderedTicks"] firstObject] hasPrefix:@"custom"]);
 }
 
-/// 起止时间与进度校验使用同一个公开初始化入口。
+/// Validate start time, end time, and progress through the same public initializer.
 - (void)testGanttTaskRejectsReversedDatesAndInvalidProgress {
     NSDate *start = [NSDate dateWithTimeIntervalSince1970:0], *end = [start dateByAddingTimeInterval:60];
     XCTAssertNil([[JHGanttTask alloc] initWithTitle:@"A" startDate:end endDate:start progress:0.5]);
@@ -4080,7 +4080,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNotNil([[JHGanttTask alloc] initWithTitle:@"A" startDate:start endDate:end progress:0]);
 }
 
-/// 矩形面积由累计权重决定，命中返回叶子，限制深度后返回相应的父节点。
+/// Rectangle area follows cumulative weight. Hits return leaves or the appropriate ancestor when depth is limited.
 - (void)testHierarchyTreemapAllocatesAreasAndSelectsTheDeepestNode {
     JHHierarchyNode *large = [[JHHierarchyNode alloc] initWithTitle:@"Large" weight:2];
     JHHierarchyNode *small = [[JHHierarchyNode alloc] initWithTitle:@"Small" weight:1];
@@ -4109,7 +4109,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart nodeAtPoint:CGPointMake(270, 90)] == leaf);
 }
 
-/// 旭日图的后代扇区被限制在父节点范围内，单独的叶子不会占用外圈。
+/// Descendant sunburst slices stay within the parent's angle, and a leaf occupies only its own ring.
 - (void)testHierarchySunburstSharesAngularRangesAndKeepsOuterRingGaps {
     JHHierarchyNode *large = [[JHHierarchyNode alloc] initWithTitle:@"Large" weight:2];
     JHHierarchyNode *small = [[JHHierarchyNode alloc] initWithTitle:@"Small" weight:1];
@@ -4133,7 +4133,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(empty.red > 210 && empty.green > 210 && empty.blue > 210);
 }
 
-/// 零权重与无效输入不生成图形，布局变化后命中区域会更新。
+/// Skip zero weights and invalid input during rendering and update hit regions after layout changes.
 - (void)testHierarchyHandlesInvalidWeightsAndRebuildsAfterResize {
     XCTAssertNil([[JHHierarchyNode alloc] initWithTitle:@"Negative" weight:-1]);
     XCTAssertNil([[JHHierarchyNode alloc] initWithTitle:@"Invalid" weight:INFINITY]);
@@ -4156,7 +4156,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([chart nodeAtPoint:CGPointMake(300, 240)]);
 }
 
-/// 流带共享同一比例，极大的输入无需相加为一条无限宽的流带。
+/// Flow ribbons share a scale that keeps their widths finite even for extremely large input.
 - (void)testSankeyWidthsStayProportionalAtBothEnds {
     JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:CGRectMake(0, 0, 320, 220)];
     chart.contentInsets = UIEdgeInsetsMake(10, 10, 10, 10);
@@ -4185,7 +4185,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(flow.blue > flow.red + 60);
 }
 
-/// 验证分块后的半透明连带顺序、原始点击索引和仅改标签后的几何复用。
+/// Check the order of translucent tiled ribbons, original hit indices, and geometry reuse after label-only changes.
 - (void)testDenseSankeyTilesMatchVectorRibbonsAndOriginalIndexes {
     NSMutableArray *titles = [NSMutableArray array], *links = [NSMutableArray array];
     NSUInteger columnCount = 25;
@@ -4227,7 +4227,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([tiled valueForKey:@"ribbons"], geometry);
 }
 
-/// 拓扑层次按连接方向确定，节点点击仍对应原始索引。
+/// Link direction determines topology levels, and node taps return original indices.
 - (void)testSankeyTopologicalColumnsAndResizePreserveIndexes {
     JHSankeyChart *chart = [[JHSankeyChart alloc] initWithFrame:CGRectZero];
     chart.contentInsets = UIEdgeInsetsMake(10, 10, 10, 10);
@@ -4247,7 +4247,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([chart nodeIndexAtPoint:CGPointMake(160, 110)], NSNotFound);
 }
 
-/// 有环图和越界连线不会保留之前的流带，提交有效数据后可以继续绘制。
+/// Cycles and out-of-range links clear old ribbons. Submitting valid data restores rendering.
 - (void)testSankeyRejectsCyclesAndInvalidLinksThenRecovers {
     XCTAssertNil([[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:0 value:1]);
     XCTAssertNil([[JHSankeyLink alloc] initWithSourceIndex:0 targetIndex:1 value:0]);
@@ -4272,7 +4272,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([chart linkIndexAtPoint:center], 0u);
 }
 
-/// GeoJSON 编号、孔洞和互不相邻的多边形部件同时参与绘制和选区。
+/// GeoJSON IDs, holes, and disjoint polygon parts participate in rendering and selection.
 - (void)testMapColorsAndHitTestingRespectHolesAndMultiPolygons {
     NSDictionary *a = MapTestFeature(@"A", @"Polygon", @[MapTestRing(0, 0, 4, 4), MapTestRing(1, 1, 3, 3)]);
     NSDictionary *b = MapTestFeature(@2, @"MultiPolygon", @[@[MapTestRing(4, 0, 6, 2)], @[MapTestRing(7, 0, 8, 1)]]);
@@ -4315,7 +4315,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([chart regionAtPoint:CGPointMake(75, 175)]);
 }
 
-/// 密集地图遮罩与同形状矢量地图的孔洞、边线、透明叠加和缩放结果一致。
+/// Dense map masks match vector rendering of the same shapes for holes, outlines, translucent overlaps, and scaling.
 - (void)testDenseMapCoverageMatchesVectorPainting {
     NSMutableArray<JHMapChart *> *maps = [NSMutableArray array];
     for (NSArray *ring in @[MapTestRing(0, 0, 8, 8), MapTestDenseRing()]) {
@@ -4363,7 +4363,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 明确报告错误的 GeoJSON 结构、标识冲突和无效坐标。
+/// Report invalid GeoJSON structures, duplicate IDs, and invalid coordinates explicitly.
 - (void)testMapParserRejectsInvalidFeaturesAndUsesCustomIdentifiers {
     NSError *error = nil;
     NSData *text = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
@@ -4388,7 +4388,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(error.code, JHMapChartErrorInvalidGeometry);
 }
 
-/// 低于或高于固定色域时使用端点颜色，分区文字随背景深浅使用反差色。
+/// Values outside a fixed color domain use endpoint colors, and region labels contrast with their background.
 - (void)testMapClampsLegendDomainAndKeepsLabelsReadable {
     NSDictionary *a = MapTestFeature(@"A", @"Polygon", @[MapTestRing(0, 0, 4, 4)]);
     NSDictionary *b = MapTestFeature(@"B", @"Polygon", @[MapTestRing(4, 0, 8, 4)]);
@@ -4409,7 +4409,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(chart.drawnTextColors[@"150"]);
 }
 
-/// 更换投影会改变纬线位置，已拆分的跨日界线区域不会被错误连到地图中央。
+/// Changing projections moves latitude lines, and split regions crossing the antimeridian stay disconnected across the map center.
 - (void)testMapProjectionsAndSplitAntimeridianShapes {
     NSDictionary *south = MapTestFeature(@"South", @"Polygon", @[MapTestRing(0, 0, 20, 50)]);
     NSDictionary *north = MapTestFeature(@"North", @"Polygon", @[MapTestRing(0, 50, 20, 70)]);
@@ -4436,7 +4436,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([chart regionAtPoint:CGPointMake(180, 90)]);
 }
 
-/// X 无效的点既不绘制，也不改变其余点的尺寸与轴域。
+/// Points with invalid X values are omitted, leaving the remaining point sizes and domains intact.
 - (void)testScatterInvalidXDoesNotAffectYAxisOrPointSize {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     chart.xLineDataArray = @[@0, @1, @2];
@@ -4454,7 +4454,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGRectEqualToRect(CGPathGetPathBoundingBox(last.path), expected));
 }
 
-/// 最大值为 0.01 的轴仍应给出不同的数值刻度。
+/// An axis with a maximum of 0.01 still shows distinct tick values.
 - (void)testScatterYTicksKeepSmallFractions {
     JHObservedScatter *scatter = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0,0,300,220)];
     scatter.yLabels = [NSMutableArray array];
@@ -4468,7 +4468,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([values containsObject:@0.01]);
 }
 
-/// 分界值归入下方区间，超过最后分界的点使用末档颜色。
+/// A threshold belongs to the lower bin, and points above the last threshold use the final color.
 - (void)testScatterLevelColorsUseYThresholds {
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0,0,300,220)];
     scatter.levelEnable = YES;
@@ -4489,7 +4489,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGColorEqualToColor(dots.lastObject.fillColor, UIColor.blueColor.CGColor));
 }
 
-/// 大量散点仍有实际的绘制内容，刷新为空会移除画布。
+/// Dense scatter data still draws visible points, and refreshing with empty data removes the canvas.
 - (void)testDenseScatterPaintsOneLayerAndClears {
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     scatter.xLineDataArray = @[@0, @4];
@@ -4509,7 +4509,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(canvas.superlayer);
 }
 
-/// 完全重叠的点仍按输入顺序叠加，半透明覆盖必须保留底色。
+/// Fully overlapping points composite in input order, and translucent points retain the underlying color.
 - (void)testDenseScatterPreservesCoverageAndTranslucentOrder {
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 34)];
     scatter.contentScaleFactor = 2;
@@ -4539,7 +4539,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(covered.green > 220 && covered.red < 40 && covered.blue < 40);
 }
 
-/// 重复的半透明圆点按原顺序混合，数据刷新与调色板变化使用当前颜色。
+/// Repeated translucent dots blend in input order. Refreshes and palette changes use current colors.
 - (void)testRepeatedTranslucentScatterKeepsOrderAndRefreshesColors {
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 34)];
     scatter.contentScaleFactor = 2;
@@ -4581,7 +4581,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(canvas.superlayer);
 }
 
-/// 圆点内部的分组混色与逐像素计算一致，覆盖未对齐的起点和不足一组的结尾。
+/// Batched blending within circles matches per-pixel blending for unaligned starts and partial final groups.
 - (void)testScatterSolidBandMatchesIndividualPixelBlending {
     uint32_t actual[14], expected[14];
     for (NSUInteger a = 0; a <= 255; a += 17) {
@@ -4598,7 +4598,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 跨分段的连续散点保留半透明覆盖顺序、圆边缘和画布裁剪。
+/// A scatter run crossing tile boundaries preserves translucent compositing order, circle edges, and canvas clipping.
 - (void)testWideContinuousScatterKeepsOrderAndClipsEdges {
     CGRect frame = CGRectMake(0, 0, 1180, 820);
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:frame];
@@ -4660,7 +4660,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(canvas.superlayer);
 }
 
-/// 调整散点图宽度时，已绘制的点跟随刻度移动。
+/// When scatter plot width changes, rendered points move with their ticks.
 - (void)testScatterReprojectsAfterLayoutChanges {
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 200, 190)];
     scatter.xLineDataArray = @[@0, @4];
@@ -4674,7 +4674,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMidX(CGPathGetBoundingBox(after.path)), oldX + 100, 0.001);
 }
 
-/// 相同散点保持绘制结果，原地修改刻度、分级颜色或显式清理后刷新。
+/// Identical scatter data keeps its rendering. In-place changes to ticks or category colors and explicit invalidation trigger a refresh.
 - (void)testScatterReusesOnlyIdenticalRenderingInputs {
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     NSMutableString *tick = [@"4" mutableCopy];
@@ -4700,7 +4700,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(scatter.layer.sublayers.firstObject != replaced);
 }
 
-/// #58 半物理像素处的径向边界应与扇区内部同色，并保留半透明覆盖率。
+/// #58 A radial boundary on a half physical pixel matches the slice interior and preserves translucent coverage.
 - (void)testPieSectorsMeetWithoutHairlines {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 101, 101)];
     pie.backgroundColor = UIColor.whiteColor;
@@ -4735,7 +4735,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertGreaterThan(boundary.blue, 0);
 }
 
-/// 负位移让两个半圆重叠时，后绘制的蓝色扇区仍应盖住红色扇区。
+/// When a negative offset makes two semicircles overlap, the later blue slice still covers the red slice.
 - (void)testInwardPieSelectionPreservesPaintOrder {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
     pie.animationDuration = 0;
@@ -4754,7 +4754,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 超出饼图的选中扇区与提示都保留在实际图表内。
+/// Selected slices offset beyond the pie and their callouts stay inside the actual chart bounds.
 - (void)testPieSelectionStaysInsideFractionalBounds {
     JHPieChart *chart = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 100.5, 100.25)];
     chart.bounds = CGRectMake(6.25, 8.5, 100.5, 100.25);
@@ -4771,7 +4771,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(tip.hidden);
 }
 
-/// 扇区和点击区域在初始 Auto Layout 后同步出现。
+/// Slices and hit regions appear together after initial Auto Layout.
 - (void)testPieAppearsAfterInitialLayout {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectZero];
     pie.animationDuration = 0;
@@ -4786,7 +4786,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(touchArea.center.x, 140, 0.001);
 }
 
-/// 静态饼图重复绘制可复用扇区，刷新仍处理数据变化、取消选中和显式动画。
+/// Repeated static redraws can reuse slices, while refreshes still apply data changes, clear selection, and honor explicit animations.
 - (void)testStaticPieReusesSectorsAndStillClearsSelection {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 280, 220)];
     NSMutableString *value = [@"1" mutableCopy];
@@ -4819,7 +4819,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNotNil([animated.mask.sublayers.firstObject animationForKey:@"strokeEnd"]);
 }
 
-/// 密集静态饼图保留零值之后的原始索引、扇区颜色及两种选中方式。
+/// A dense static pie retains original indices after zero values, slice colors, and both selection methods.
 - (void)testDenseStaticPieKeepsSelectionAndArcColors {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 280, 240)];
     pie.animationDuration = 0;
@@ -4859,7 +4859,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(SubviewsOfClass(pie, JHPieForeBGView.class).count, 0u);
 }
 
-/// 只赋值时重绘仍应与旧扇区一致，调用 showAnimation 后一起更新。
+/// A property assignment alone leaves redraws consistent with the old slices. Calling showAnimation updates them together.
 - (void)testRingLabelsAndArcsUseTheSameSnapshot {
     JHObservedRing *ring = [[JHObservedRing alloc] initWithFrame:CGRectMake(0,0,300,300)];
     ring.labelTexts = [NSMutableArray array];
@@ -4879,7 +4879,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([ring.labelTexts containsObject:@"16.67%"]);
 }
 
-/// 零尺寸初始化后，布局应从已提交的数据生成有面积的扇区。
+/// After initialization at zero size, layout produces slices with nonzero area from the submitted data.
 - (void)testRingLayoutRebuildsAfterZeroSizedInitialization {
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectZero];
     ring.animationDuration = 0;
@@ -4898,7 +4898,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGPointEqualToPoint(ring.chartOrigin, CGPointMake(100,110)));
 }
 
-/// 宽度变化会使静态缓存失效，即使视口最终回到原来的尺寸。
+/// A width change invalidates the static cache even if the viewport later returns to its original size.
 - (void)testStaticRingReusesOnlySegmentsWithTheCurrentLayout {
     CGRect frame = CGRectMake(0, 0, 300, 250);
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:frame];
@@ -4929,7 +4929,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(ring.layer.sublayers.firstObject != latest);
 }
 
-/// 空间紧张和恢复时分别验证安全宽度和持久配置。
+/// Check safe widths in tight layouts and persistent settings when space returns.
 - (void)testTableKeepsColumnConfigurationAcrossWidthChanges {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0,0,300,220)];
     table.delegate = self;
@@ -4946,7 +4946,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(table.subviews.lastObject.frame.size.width, 118, 0.001);
 }
 
-/// 默认留白必须同时容纳竖向柱图的分类名称和纵轴刻度。
+/// Default padding must fit both vertical bar category names and Y-axis ticks.
 - (void)testColumnDefaultMarginsKeepAxisLabelsVisible {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     chart.animationDuration = 0;
@@ -4965,7 +4965,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([visibleLabels containsObject:@"10"]);
 }
 
-/// 多行分类名应完整显示在滚动视图的底边以内。
+/// Multiline category names fit above the scroll view's bottom edge.
 - (void)testColumnDefaultBottomMarginFitsMultilineCategory {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     chart.animationDuration = 0;
@@ -4985,7 +4985,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(category.bounds.size.height >= 2 * [UIFont systemFontOfSize:16].lineHeight);
 }
 
-/// 柱状图 Y 轴的标签层要能容纳实际字体高度。
+/// The bar chart's Y-axis label layer must fit the actual font height.
 - (void)testColumnYAxisTickRespectsLargeFont {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,300,240)];
     chart.animationDuration = 0;
@@ -5003,7 +5003,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(tick.bounds.size.height >= [UIFont systemFontOfSize:32].lineHeight);
 }
 
-/// 波形经过正负采样点，清图后不保留路径。
+/// The waveform passes through positive and negative samples and clears its path when reset.
 - (void)testSignedWavePlotsOnBothSidesOfZero {
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0,0,200,120) andType:JHWaveChartUpAndDownType];
     wave.animationDuration = 0;
@@ -5021,7 +5021,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(wave.layer.sublayers.count, 0u);
 }
 
-/// 设置波形数据后开始动画复用路径，边距改变后使用新的坐标范围。
+/// Starting the animation after setting waveform data reuses the path. New margins produce new coordinates.
 - (void)testWaveReusesPathUntilLayoutChanges {
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 200, 120)];
     wave.animationDuration = 0;
@@ -5037,7 +5037,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     CGPathRelease(path);
 }
 
-/// 正值模式以底部为基线，负值不会绘制在基线下方。
+/// Positive mode uses a bottom baseline and keeps negative values from drawing below it.
 - (void)testUpWaveKeepsPolylineAboveBaseline {
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0,0,200,120) andType:JHWaveChartUpType];
     wave.xLineDataArr = @[@"A",@"B"];
@@ -5049,7 +5049,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGRectGetMinY(bounds) < wave.chartOrigin.y);
 }
 
-/// 逐点提供时间标签时，只显示能放下的标签，波形仍绘制到最后一个采样点。
+/// With a time label for every point, draw only the labels that fit and render the waveform through the last sample.
 - (void)testDenseWaveAxisKeepsTheFirstAndLastLabel {
     JHObservedWave *wave = [[JHObservedWave alloc] initWithFrame:CGRectMake(0, 0, 340, 230)];
     wave.labels = [NSMutableArray array];
@@ -5080,7 +5080,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertLessThan(elements.lines + elements.curves, 3000u);
 }
 
-/// 窄而陡的波段与原曲线相差不到半个像素，并在空间充足时恢复曲线。
+/// Narrow, steep segments stay within half a pixel of the original curve and return to cubic rendering when space permits.
 - (void)testWaveApproximatesNarrowCurvesWithinHalfAPixel {
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 160, 100) andType:JHWaveChartUpAndDownType];
     wave.contentInsets = UIEdgeInsetsZero;
@@ -5109,7 +5109,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertGreaterThan(elements.curves, 0u);
 }
 
-/// 密集波形的静态画布保留正负峰和缺测，并可切回原描边动画。
+/// The dense waveform's static canvas preserves positive and negative peaks and gaps and can return to stroke animation.
 - (void)testDenseWaveCanvasPaintsPeaksAndKeepsAnimation {
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 340, 230) andType:JHWaveChartUpAndDownType];
     wave.animationDuration = 0;
@@ -5150,7 +5150,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(wave.layer.sublayers.count, 0u);
 }
 
-/// 解档后的雷达图恢复网格尺度和自有图层的清理能力。
+/// Unarchiving restores radar grid scaling and the ability to clean up chart-owned layers.
 - (void)testDecodedRadarUsesDefaultScale {
     JHRadarChart *original = [[JHRadarChart alloc] initWithFrame:CGRectMake(0,0,320,320)];
     JHRadarChart *radar = DecodeChart(original);
@@ -5164,7 +5164,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(radar.layer.sublayers.count, 0u);
 }
 
-/// 更新轴线宽度应立即重绘坐标轴，并与数据线宽度独立配置。
+/// Changing axis line width redraws the axes immediately and works independently of series line width.
 - (void)testLineWidthRedrawsAxesWithoutChangingDataStroke {
     JHLineChart *chart = [self lineChart];
     chart.xAndYLineColor = UIColor.blackColor;
@@ -5182,7 +5182,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(chart.animationPathWidth, 2, 0.001);
 }
 
-/// #38、#42、#51：非零下限、参考线和数据点采用同一条数值轴。
+/// #38, #42, and #51 A nonzero lower bound, reference lines, and data points use the same numeric axis.
 - (void)testLineBaselineGridAndReference {
     JHObservedLine *line = [self lineChart];
     line.gridDashStyles = [NSMutableArray array];
@@ -5220,7 +5220,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(line.referenceY);
 }
 
-/// 负参考线与负半轴的数据点对齐，也参与自动范围计算。
+/// A negative reference line aligns with points on the negative half of the axis and contributes to autoscaling.
 - (void)testNegativeReferenceExtendsSignedScale {
     JHObservedLine *line = [self lineChart];
     line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
@@ -5239,7 +5239,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(line.referenceY.doubleValue, layers[layers.count - 2].position.y, 0.001);
 }
 
-/// #36：横条共用零轴，正负分段分别累加，点击回传原始组、柱与段。
+/// #36 Horizontal bars share a zero axis, accumulate each sign separately, and return original group, bar, and segment indices on tap.
 - (void)testHorizontalBarsShareZeroAndPreserveClickIndex {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
     chart.orientation = JHColumnChartOrientationHorizontal;
@@ -5305,7 +5305,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGRectGetMinX(bars[1].frame) > CGRectGetMinX(bars[0].frame));
 }
 
-/// Auto Layout 先给零宽再改变宽度时，横条和数值标签按当前宽度重新排版。
+/// When Auto Layout starts at zero width and then resizes, horizontal bars and value labels reflow to the current width.
 - (void)testHorizontalBarsRebuildAfterResize {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectZero];
     chart.orientation = JHColumnChartOrientationHorizontal;
@@ -5344,7 +5344,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(SubviewsOfClass(scroll, JHColumnItem.class).count, 0u);
 }
 
-/// 大数据滚到末组时创建可见柱，保持原始索引、分段和颜色。
+/// Scrolling a large dataset to the final group creates visible bars with their original indices, segments, and colors.
 - (void)testDenseColumnsKeepOriginalSelectionWhenTiled {
     for (NSNumber *orientation in @[@(JHColumnChartOrientationVertical), @(JHColumnChartOrientationHorizontal)]) {
         JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
@@ -5399,7 +5399,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 横竖柱图的组合折点随视口移动，滚远后仍按原始颜色和坐标绘制。
+/// Overlaid line points move with the horizontal or vertical bar viewport and retain their original colors and coordinates after scrolling.
 - (void)testDenseColumnOverlayFollowsTheScrollViewport {
     for (NSNumber *orientation in @[@(JHColumnChartOrientationVertical), @(JHColumnChartOrientationHorizontal)]) {
         JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
@@ -5437,24 +5437,24 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 记录表格标题点击。
+/// Record a tap on the table title.
 - (void)tableChartDidSelectTitle:(JHTableChart *)chart {
     self.selectedTableLocation = @[@"title"];
 }
 
-/// 记录列标题的零基索引。
+/// Record the zero-based column header index.
 - (void)tableChart:(JHTableChart *)chart didSelectColumnTitleAtIndex:(NSInteger)column {
     self.selectedTableLocation = @[@"column", @(column)];
 }
 
-/// 记录表格正文的索引及原始值。
+/// Record the table body indices and original value.
 - (void)tableChart:(JHTableChart *)chart didSelectCellAtRow:(NSInteger)row column:(NSInteger)column
              subRow:(NSInteger)subRow value:(id)value {
     self.selectedTableLocation = @[@(row), @(column), @(subRow)];
     self.selectedTableValue = value;
 }
 
-/// #56：调整宽度会改变自动行高，需对照实际绘制的子行测试命中。
+/// #56 Resizing changes automatic row heights. Check hits against the subrows actually drawn.
 - (void)testTableAutomaticHeightAndSelection {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 170, 1000)];
     table.delegate = self;
@@ -5490,7 +5490,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse(table.gestureRecognizers.firstObject.enabled);
 }
 
-/// 清空普通画布和滚动视口后，旧单元格不可选，重新展示时恢复。
+/// Clearing the regular canvas and scroll viewport removes old cell hits until the data is shown again.
 - (void)testTableClearRemovesRenderingAndDisablesSelectionUntilShow {
     for (NSNumber *height in @[@120, @1800]) {
         UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 270, 120)];
@@ -5525,7 +5525,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 小视口只绘制可见行，完整高度和边界处点击仍使用同一套行高。
+/// A small viewport draws only visible rows and uses the same row heights for total height and hits at the boundaries.
 - (void)testTableLimitedViewportPreservesFullHeightAndSelection {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 300, 110)];
     table.minHeightItems = 20;
@@ -5542,7 +5542,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(self.selectedTableValue, @1);
 }
 
-/// 完整高度嵌入滚动视图时验证首末绘制、原始索引和脱离容器后的普通绘制。
+/// With the full height embedded in a scroll view, check first and last rows, original indices, and ordinary rendering after detaching.
 - (void)testEmbeddedTablePaintsAndSelectsLastRow {
     if (@available(iOS 11.0, *)) {
         CGRect viewport = CGRectMake(0, 0, 300, 120);
@@ -5595,7 +5595,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 清空自定义字体后，固定行高和自动行高都能继续测量和绘制正文。
+/// After clearing custom fonts, both fixed and automatic row heights can still measure and draw body text.
 - (void)testTableHeightAfterClearingBodyFont {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 180, 300)];
     table.dataArr = @[@[@"一行表格内容，用于验证默认字体下的自动换行和高度计算。"]];
@@ -5612,7 +5612,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNoThrow(DrawChart(table));
 }
 
-/// 固定行高的单元格应为粗体和等宽文字预留实际占用的宽度。
+/// Fixed-height cells reserve the actual widths of bold and monospaced text.
 - (void)testTableMeasuresTheConfiguredBodyFont {
     JHObservedTable *table = [[JHObservedTable alloc] initWithFrame:CGRectMake(0, 0, 260, 130)];
     table.bodyTextFont = [UIFont fontWithName:@"CourierNewPS-BoldMT" size:20] ?: [UIFont boldSystemFontOfSize:20];
@@ -5627,7 +5627,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMidX(drawn), 130, 0.01);
 }
 
-/// 完整高度查询重复命中缓存时，仍能响应文字、列宽和字体的变动。
+/// Repeated full-height cache hits still give way to changes in text, column widths, and fonts.
 - (void)testTableHeightUsesCurrentTextWidthAndFont {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 180)];
     table.automaticallySizesRows = YES;
@@ -5654,7 +5654,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy([table heightFromThisDataSource], shortHeight, 0.001);
 }
 
-/// 高度命中缓存后替换数据行，仍按新行中的可变文字与子行重新测量。
+/// After a height cache hit, replacing a row still measures the new row's mutable text and subrows.
 - (void)testTableHeightRevalidatesReplacedRowsAfterCaching {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 160, 180)];
     table.automaticallySizesRows = YES;
@@ -5673,7 +5673,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertGreaterThan([table heightFromThisDataSource], height);
 }
 
-/// 原地添加表格行和子行，刷新后的高度和点击索引都能更新。
+/// Add rows and subrows in place, then refresh to update both height and hit indices.
 - (void)testTableRefreshUsesInPlaceRowAndSubrowChanges {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 200)];
     table.beginSpace = 10;
@@ -5697,7 +5697,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(self.selectedTableValue, @"D");
 }
 
-/// 表头未独立配置字体时，正文改用新字体后表头继续跟随。
+/// Without an explicit header font, the header follows the new body font.
 - (void)testTableDefaultColumnHeaderFontFollowsBodyFontChanges {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 180)];
     table.bodyTextFont = [UIFont systemFontOfSize:12];
@@ -5710,7 +5710,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(table.colTitleFont, explicit);
 }
 
-/// 测量和绘制使用相同的列宽，长文本的最后一行也能渲染。
+/// Measurement and rendering use the same column widths so the final line of long text is visible.
 - (void)testTableAutomaticHeightRendersLastWrappedLine {
     size_t width = 180, height = 150;
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, width, height)];
@@ -5746,7 +5746,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(lines, 5u);
 }
 
-/// #55：名称对应原始扇段，切换显示方式后中心文字仍独立绘制。
+/// #55 Labels correspond to the original slices, and center text is drawn independently after switching display modes.
 - (void)testRingLegendModesAndSpacing {
     JHObservedRing *ring = [[JHObservedRing alloc] initWithFrame:CGRectMake(0, 0, 320, 280)];
     ring.labelTexts = [NSMutableArray array];
@@ -5789,7 +5789,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(ring.drawnCenter, @"Total");
 }
 
-/// #43：点击标签时使用已经绘制的系列数据，刷新后移除旧提示。
+/// #43 Tapping a label uses the rendered series, and refreshing clears the old callout.
 - (void)testRadarAxisValuesFollowRenderedSeries {
     JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
     radar.showsAxisValuesOnTap = YES;
@@ -5813,7 +5813,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(radar.subviews.count, 0u);
 }
 
-/// 大字号的维度文字使用自己的行高，且标签仍位于图表内。
+/// Large dimension labels use their own line heights and stay within the chart.
 - (void)testRadarDimensionLabelFitsConfiguredLargeFont {
     JHRadarChart *chart = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
     chart.valueDescArray = @[@"甲", @"乙", @"丙"];
@@ -5829,7 +5829,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 滚动容器后，VoiceOver 已持有的同一个轴元素也返回新的屏幕位置。
+/// After scrolling the container, the same axis element held by VoiceOver reports its new screen position.
 - (void)testDenseRadarAccessibilityFrameFollowsScroll {
     UIWindow *window = UIApplication.sharedApplication.delegate.window;
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 330, 300)];
@@ -5857,7 +5857,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
                                NSStringFromCGRect(after), NSStringFromCGPoint(scroll.contentOffset));
 }
 
-/// 密集雷达图保留每个轴的可访问名称，调整尺寸和启用点击时重建正确布局。
+/// A dense radar chart keeps every accessible axis name and rebuilds its layout when resized or tap handling is enabled.
 - (void)testDenseRadarAxisLabelsKeepAccessibilityAndTapIndexes {
     JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 330, 300)];
     NSMutableArray *titles = [NSMutableArray array], *values = [NSMutableArray array];
@@ -5889,7 +5889,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects([(UILabel *)radar.subviews.lastObject text], @"轴 61  61");
 }
 
-/// 无数据的维度和从旧布局移除的标签都不能保留或恢复旧提示。
+/// Dimensions without data and labels removed from an old layout leave no stale callout.
 - (void)testRadarClearsTooltipForMissingAxisAndRelayout {
     JHRadarChart *radar = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
     radar.showsAxisValuesOnTap = YES;
@@ -5913,7 +5913,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGRectContainsRect(radar.bounds, radar.subviews.lastObject.frame));
 }
 
-/// 刷新前后分别核对饼图提示的名称、数值、颜色以及旋转后的扇区。
+/// Check the pie callout's name, value, and color before and after refresh, as well as the slice after rotation.
 - (void)testPieTooltipUsesCommittedValuesTitlesAndColorsAcrossLayout {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
     pie.animationDuration = 0;
@@ -5942,7 +5942,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 使用超出 float 范围的有限 double 时堆叠分段仍能填满父柱。
+/// Stacked segments still fill their parent bar with finite double values beyond the float range.
 - (void)testStackedColumnKeepsDoublePrecision {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
     chart.animationDuration = 0;
@@ -5955,7 +5955,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMinY(bar.subviews.lastObject.frame), 0, 0.001);
 }
 
-/// 切换地图统计值时沿用投影路径；更换区域或投影时重新建立。
+/// Reuse projected paths when map statistics change. Rebuild them when regions or the projection change.
 - (void)testMapReusesGeometryForValueChangesAndReplacesItForProjection {
     JHMapChart *map = [[JHMapChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
     NSArray *features = @[MapTestFeature(@"A", @"Polygon", @[MapTestRing(10, 20, 30, 55)])];
@@ -5985,7 +5985,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([map regionAtPoint:center]);
 }
 
-/// 布局平移时，默认圆心和坐标轴都应移动相同距离。
+/// When layout shifts, the default center and axes move by the same distance.
 - (void)testChartsFollowTranslatedBounds {
     CGRect frame = CGRectMake(0, 0, 320, 240), translated = CGRectMake(24, 36, 320, 240);
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:frame];
@@ -6009,7 +6009,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 横条同时含正负极值或亚正规数时，各段仍按比例分布在零点两侧。
+/// Horizontal segments on both sides of zero remain proportional for extreme or subnormal values of either sign.
 - (void)testHorizontalBarsScaleExtremeFiniteSpans {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 420, 240)];
     chart.orientation = JHColumnChartOrientationHorizontal;
@@ -6031,7 +6031,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 缺测和无穷值不占空间，极大值的竖向堆叠仍绘出原始索引的色块。
+/// Missing and infinite values occupy no space, and vertical stacks with extreme values still draw colors by original index.
 - (void)testColumnMissingSegmentsAndOverflowingSum {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
     chart.animationDuration = 0;
@@ -6047,7 +6047,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMinY(bar.subviews.lastObject.frame), 0, 0.001);
 }
 
-/// 超大正负段相互抵消时，零高度父柱中的每个子图层也必须有有限坐标。
+/// When extreme segments of opposite signs cancel out, each sublayer in the zero-height bar must still have finite coordinates.
 - (void)testVerticalColumnScalesCancellingExtremeSegments {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
     chart.animationDuration = 0;
@@ -6062,7 +6062,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 固定单值色域仍把域外数据钳制到两端，域内值使用中间色。
+/// A fixed single-value color domain uses endpoint colors for out-of-range data and its midpoint color for the matching value.
 - (void)testDegenerateColorDomainClampsHeatmapAndMap {
     CGRect frame = CGRectMake(0, 0, 300, 100);
     JHHeatmapChart *heat = [[JHHeatmapChart alloc] initWithFrame:frame];
@@ -6096,7 +6096,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 无间隔的圆环在半物理像素处无透底，共享边缘保留配色的透明度。
+/// An unspaced donut covers the background at half-pixel boundaries and preserves the palette's alpha along shared edges.
 - (void)testRingSeamsPreserveOpacityWithoutSpacing {
     for (NSNumber *scale in @[@2, @3]) {
         CGFloat pixel = 1 / scale.doubleValue;
@@ -6130,7 +6130,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 动画结束后移除临时弧段，颜色仍在同一张画布上按像素合成。
+/// After animation, remove temporary arcs and keep pixel compositing on one canvas.
 - (void)testRingAnimationFinishesWithJoinedEdges {
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 120.5, 160)];
     UIWindow *window = UIApplication.sharedApplication.delegate.window;
@@ -6161,7 +6161,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertLessThanOrEqual(boundary.red, 2);
 }
 
-/// 圆环的内缘和外缘均满足可用空间，显式圆心靠近边缘时也保持布局。
+/// The donut's inner and outer edges fit the available space even with an explicit center near an edge.
 - (void)testRingStrokeFitsNearCustomOrigin {
     JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 100.5, 100)];
     ring.bounds = CGRectMake(6.5, 9.25, 100.5, 100);
@@ -6181,7 +6181,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 第一行边框落在第一个物理像素，边框内侧没有多余的半透明像素。
+/// The first row border occupies the first physical pixel and leaves no extra translucent pixel along its inner edge.
 - (void)testTableBorderOccupiesOnePhysicalPixel {
     for (NSNumber *scale in @[@2, @3]) {
         JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
@@ -6200,7 +6200,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 长年月标签和低位时间轴都不使文字超出折线图的局部边界。
+/// Long year and month labels and a low time axis keep text inside local line chart bounds.
 - (void)testLineAxisLabelsFitNarrowTranslatedBounds {
     JHObservedLine *chart = [self lineChart];
     chart.axisLabelFrames = [NSMutableArray array];
@@ -6216,7 +6216,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     for (NSValue *value in chart.axisLabelFrames) XCTAssertTrue(CGRectContainsRect(chart.bounds, value.CGRectValue));
 }
 
-/// 边距大过画布时 CGRect 的负尺寸不会产生反向绘图区或可点击数据。
+/// Margins larger than the canvas leave no reversed plot area or hittable data from negative CGRect dimensions.
 - (void)testExhaustedInsetsDoNotPaintOrHitReversedPlots {
     CGRect frame = CGRectMake(0, 0, 61.5, 60.5);
     JHBulletChart *bullet = [[JHBulletChart alloc] initWithFrame:frame];
@@ -6253,7 +6253,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(border.green, 255);
 }
 
-/// 平移表格后，正文自定义视图和点击命中使用相同的局部坐标。
+/// After shifting the table, custom body views and hit testing use the same local coordinates.
 - (void)testTranslatedTableSelectsRenderedSubview {
     JHTableChart *table = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 280, 240)];
     table.delegate = self;
@@ -6273,7 +6273,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(self.selectedTableValue, @4);
 }
 
-/// 重复刻度截断后仍按有效前缀插值，不能跨越重复位置外推。
+/// After truncating at a repeated tick, interpolate within the valid prefix and stop extrapolation at the repeat.
 - (void)testLineInterpolatesOnlyThroughValidTickPrefix {
     JHObservedLine *line = [self lineChart];
     line.yLineDataArr = @[@0, @10, @30, @30, @50];
@@ -6286,7 +6286,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(layers[3].position.y, line.chartOrigin.y, 0.001);
 }
 
-/// 各项都是有限数时，即使其和超过 double 上限，饼图和圆环仍按比例绘制。
+/// Pie and donut charts preserve proportions when each value is finite and their sum exceeds the double limit.
 - (void)testPieAndRingKeepProportionsWhenSumOverflows {
     NSArray *values = @[@(DBL_MAX), @(DBL_MAX)];
     CGRect frame = CGRectMake(0, 0, 320, 240);
@@ -6316,7 +6316,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(LayerDrawsBlueAtPoint(ring.layer, CGPointMake(ring.chartOrigin.x - radius, ring.chartOrigin.y)));
 }
 
-/// 自动 Y 轴取到最大有限数时仍能把散点放到最高刻度。
+/// An automatic Y axis can place a scatter point on the top tick at the maximum finite value.
 - (void)testScatterDrawsMaximumFiniteY {
     JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     chart.xLineDataArray = @[@0, @2];
@@ -6329,7 +6329,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(CGRectGetMidY(circle), chart.contentInsets.top + 10, 0.001);
 }
 
-/// 用实际农历闰月的月名和各日期的星期交叉验证稀疏日历。
+/// Cross-check a sparse calendar against actual lunisolar leap-month names and weekdays.
 - (void)testCalendarHeatmapPlacesAndLabelsChineseLeapMonth {
     NSCalendar *gregorian = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
     gregorian.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
@@ -6352,7 +6352,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(chart.xLabels[column], [formatter stringFromDate:leap]);
 }
 
-/// 刻度字符串在提交后可被调用方修改；清空后的重绘也不能留下轴标签。
+/// Callers can mutate tick strings after submission, and a redraw after clearing leaves no axis labels.
 - (void)testScatterKeepsSubmittedTickTextAndClearsAxes {
     JHObservedScatter *chart = [[JHObservedScatter alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
     chart.xLabels = [NSMutableArray array];
@@ -6372,7 +6372,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart.xLabels containsObject:@"3"]);
 }
 
-/// 平移 bounds 后，逐点图层和密集画布都应在父视图的同一像素显示。
+/// After shifting bounds, individual layers and the dense canvas render at the same pixel in the parent view.
 - (void)testTranslatedScatterPaintsSamePixelInSparseAndDenseModes {
     CGRect frame = CGRectMake(0, 0, 300, 220);
     UIView *parent = [[UIView alloc] initWithFrame:frame];
@@ -6397,7 +6397,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 雷达只连接已定义维度的有限值，提示沿用提交时的文字。
+/// The radar connects finite values only for defined dimensions and uses the submitted callout text.
 - (void)testRadarUsesFiniteValuesOfDeclaredAxesOnly {
     JHRadarChart *chart = [[JHRadarChart alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
     chart.showsAxisValuesOnTap = YES;
@@ -6421,7 +6421,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
 }
 
 
-/// 非等距时间轴保留真实比例，缩放后选中仍返回原始下标。
+/// An irregular time axis preserves actual proportions, and selection after zoom returns the original index.
 - (void)testContinuousLineViewportAndSelection {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
     chart.animationDuration = 0;
@@ -6456,7 +6456,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse([chart selectSampleNearPoint:CGPointMake(40, 50)]);
 }
 
-/// 柱图滚动时固定轴位置，折线命中索引跳过空值且保留原始组号。
+/// Keep the axes fixed while scrolling bars. Line hits skip missing values and preserve the original group index.
 - (void)testPinnedColumnAxisAndOverlaySelection {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 180, 180)];
     chart.animationDuration = 0;
@@ -6482,7 +6482,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertGreaterThan(scroll.contentOffset.x, 80);
 }
 
-/// 合并覆盖矩形，重叠和越界区域按文档处理。
+/// Check merged rectangles, including the documented handling of overlaps and out-of-bounds regions.
 - (void)testMergedTableBoundsAndOverlaps {
     JHTableChart *chart = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 320, 200)];
     chart.dataArr = @[@[@"Anchor", @"A", @"Independent"], @[@"B", @"C", @"Separate"]];
@@ -6502,7 +6502,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([chart cellSpanAtRow:1 column:1]);
 }
 
-/// 成交量比较按价位聚合，最后一个价位端点归入最后一箱。
+/// Aggregate volume by price and include the final price endpoint in the last bin.
 - (void)testVolumeProfileBinsValueAreaAndUpperEndpoint {
     JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
     chart.minimumPrice = @0;
@@ -6524,7 +6524,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawChart(chart);
 }
 
-/// 统计图在密度网格之外保留精确分位数，并处理单样本与空分组。
+/// Keep exact quantiles independently of the density grid and handle single-sample and empty groups.
 - (void)testViolinQuartilesAndDegenerateGroups {
     JHViolinChart *chart = [[JHViolinChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
     chart.sampleGroups = @[@[@9, @1, @5, @3, @7], @[@2], @[]];
@@ -6534,7 +6534,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawChart(chart);
 }
 
-/// 子弹图和带环网络能绘制、命中并在清除后释放快照。
+/// Bullet charts and cyclic networks render, support hit testing, and release their snapshots when cleared.
 - (void)testBulletAndCyclicNetworkHitTesting {
     JHBulletChart *bullet = [[JHBulletChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
     bullet.items = @[[[JHBulletItem alloc] initWithTitle:@"A" value:-5 target:2 rangeLimits:@[@-10, @0, @5]],
@@ -6565,7 +6565,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawChart(network);
 }
 
-/// 密集窗口缩减路径点，命中极值时仍返回完整数据集中的索引。
+/// Dense windows reduce path points while hits on extrema still return indices in the full dataset.
 - (void)testDenseLineSamplingRetainsOriginalPeak {
     NSUInteger count = 18000, peak = 8193;
     NSMutableArray *labels = [NSMutableArray arrayWithCapacity:count];
@@ -6601,7 +6601,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(picked, peak);
 }
 
-/// 缩放改变可见分块的坐标，同时复用预先生成的分块计划。
+/// Zooming reprojects visible tiles and reuses the precomputed tiling plan.
 - (void)testDenseColumnZoomReusesTileLayout {
     NSMutableArray *values = [NSMutableArray arrayWithCapacity:600];
     for (NSUInteger i = 0; i < 600; i++) [values addObject:@[@(i % 20 + 1)]];
@@ -6623,7 +6623,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 在下一批数据提交前，缩放和点击仍返回已显示的原始折线读数。
+/// Before the next batch is submitted, zoom and taps still resolve to the displayed line chart's original values.
 - (void)testColumnOverlaySelectionUsesSubmittedValues {
     JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
     chart.animationDuration = 0;
@@ -6663,7 +6663,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([[chart valueForKey:@"drawLineValue"] count], 1u);
 }
 
-/// 已提交的标签、曲线和堆叠量在缩放和尺寸变化后仍属于同一批数据。
+/// Submitted labels, curves, and stack totals stay in the same snapshot through zooming and resizing.
 - (void)testLineLayoutKeepsSubmittedAxisAndSeriesTogether {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
     chart.animationDuration = 0;
@@ -6696,7 +6696,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy((points[1].x - points[0].x) / (points[4].x - points[0].x), 0.05, 1e-8);
 }
 
-/// 分箱下端点属于本档，相邻浮点数分别位于边界两侧，最高价属于末档。
+/// Each lower edge belongs to its own price bin. Adjacent floating-point values straddle the boundary, and the highest price belongs to the last bin.
 - (void)testVolumeProfileUsesPublishedBinEdges {
     JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
     chart.minimumPrice = @100;
@@ -6718,7 +6718,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 跨数量级的数据保留每档的原始成交量，百分之百价值区覆盖两端的成交。
+/// Keep original volume in each bin across orders of magnitude. A 100% value area includes trades at both ends.
 - (void)testVolumeProfilePreservesSmallVolumesAndFullValueArea {
     JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectZero];
     chart.minimumPrice = @(-DBL_MAX);
@@ -6734,7 +6734,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(NSEqualRanges(chart.valueArea, NSMakeRange(0, 4)));
 }
 
-/// 整表高度在合并和拆分后均按即时列宽重新测量。
+/// Remeasure the full table height using current column widths after merging and splitting cells.
 - (void)testTableHeightFollowsMergingAndUnmerging {
     JHTableChart *chart = [[JHTableChart alloc] initWithFrame:CGRectMake(0, 0, 240, 200)];
     chart.automaticallySizesRows = YES;
@@ -6749,7 +6749,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([chart heightFromThisDataSource], original);
 }
 
-/// 八个日期使用日期格式，只有调用方提供的非空标签才覆盖日期。
+/// Format all eight dates and override them only where callers supply a nonempty label.
 - (void)testEightDatesUseFormattedLabelsUnlessOverridden {
     JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
     chart.animationDuration = 0;
@@ -6774,7 +6774,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart.accessibilityValue hasPrefix:@"1970-01-02,"]);
 }
 
-/// 两侧的邻点只参与描边，在窗口内没有样本时不能产生选择事件。
+/// Neighbor points on either side contribute only to the stroke. A window with no samples cannot produce a selection event.
 - (void)testViewportSelectionExcludesBothDrawingNeighbors {
     JHLineChart *chart = [self lineChart];
     chart.xValues = @[@0, @49, @50, @51, @100];
@@ -6794,7 +6794,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse([chart selectSampleNearPoint:CGPointMake(160, 100)]);
 }
 
-/// 正负跨越时分别验证前跳、后跳和居中阶梯的正负填充边界。
+/// Check positive and negative fill boundaries across zero for each step alignment.
 - (void)testStackedStepSignChangesAtConfiguredX {
     JHLineChart *chart = [self lineChart];
     chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndFouthQuardrant;
@@ -6822,7 +6822,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 音频下采样在桶内和跨桶缺测时都保留断点，且断点两侧存在有限值。
+/// Audio downsampling preserves gaps within and across buckets, with finite values on both sides.
 - (void)testAudioGraphKeepsGapsAcrossSamplingThreshold {
     if (@available(iOS 15.0, *)) {
         for (NSNumber *size in @[@256, @257, @1024]) {
@@ -6850,7 +6850,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 内容未重载时，标题和视图几何的变化仍反映在无障碍描述上。
+/// Title and geometry changes are reflected in accessibility descriptions even before a data reload.
 - (void)testAudioGraphMetadataAndFrameRefreshIndependently {
     if (@available(iOS 15.0, *)) {
         UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 500, 500)];
@@ -6877,7 +6877,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 稠密有向图的概览在节点选中时显示关联箭头，取消选择后恢复原图。
+/// A dense directed graph overview shows the selected node's incident arrows and restores the overview on deselection.
 - (void)testDenseNetworkOverviewReflectsNodeSelection {
     JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
     chart.directed = YES;
@@ -6909,7 +6909,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(UIImagePNGRepresentation([chart valueForKey:@"overviewImage"]), plain);
 }
 
-/// 等价边可复用概览，连接、位置、面积和颜色变化必须刷新相应像素。
+/// Equivalent edges reuse the overview. Changes to topology, position, area, or color refresh the affected pixels.
 - (void)testDenseNetworkOverviewTracksItsDrawingInputs {
     JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
     chart.nodeTitles = @[@"A", @"B"];
@@ -6960,7 +6960,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNotEqualObjects([chart valueForKey:@"positions"], circular);
 }
 
-/// 同一批重叠半透明节点只混合一次；不透明节点完全覆盖底图。
+/// Blend each overlapping translucent node in the batch once. Opaque nodes fully cover the base image.
 - (void)testDenseNetworkPreservesOverlappingNodeOpacity {
     JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
     chart.contentInsets = UIEdgeInsetsZero;
@@ -6983,7 +6983,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 交叉盘口在每个价格分别统计价格不低于它的买单和不高于它的卖单。
+/// In a crossed book, count bids at or above each price and asks at or below it.
 - (void)testCrossedDepthBookUsesExecutableQuantitiesBetweenPrices {
     JHOrderBookDepthChart *chart = [[JHOrderBookDepthChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
     chart.bids = @[[[JHOrderBookLevel alloc] initWithPrice:98 quantity:2],
@@ -7001,7 +7001,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGPathContainsPoint(fill.path, NULL, CGPointMake(x, (bid[2].y + chart.chartOrigin.y) / 2), NO));
 }
 
-/// 同长度的刻度也可能换成另一组日期；再次点选应返回当前名称。
+/// Ticks can change to a different set of dates of the same length. The next selection returns the current name.
 - (void)testWaveSelectionFollowsReplacementLabels {
     JHWaveChart *chart = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
     chart.contentInsets = UIEdgeInsetsZero;
@@ -7016,7 +7016,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(chart.selectedData.title, @"Wed");
 }
 
-/// 分别覆盖独立图层与密集画布，已提交点的命中位置和原始索引必须一致。
+/// Check both individual layers and the dense canvas for matching submitted hit positions and original indices.
 - (void)testScatterHitUsesSubmittedVisibleGlyphs {
     for (NSNumber *count in @[@4, @130]) {
         JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
@@ -7040,7 +7040,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 跨象限折线允许读数手势，只有自身的视口缩放和平移受限。
+/// A multi-quadrant line chart allows readout gestures while restricting its own viewport zoom and pan.
 - (void)testNegativeXAxisAllowsInspectionGestures {
     JHLineChart *chart = [self lineChart];
     chart.lineChartQuadrantType = JHLineChartQuadrantTypeFirstAndSecondQuardrant;
@@ -7055,7 +7055,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart gestureRecognizerShouldBegin:scroll.panGestureRecognizer]);
 }
 
-/// 缩放或平移后允许命中部分可见的圆点，完全裁掉的邻近点不能被选中。
+/// After zooming or panning, partially visible markers remain hittable and fully clipped neighbors cannot be selected.
 - (void)testNetworkHitRespectsVisibleNodeDisc {
     JHNetworkChart *chart = [[JHNetworkChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
     chart.nodeTitles = @[@"A"];
@@ -7069,7 +7069,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual([chart nodeIndexAtPoint:tap], 0u);
 }
 
-/// 日历热力图的读数使用与网格相同的历法、语言和时区。
+/// Calendar heatmap readouts use the same calendar, locale, and time zone as the grid.
 - (void)testCalendarHeatmapReadoutUsesSubmittedCalendar {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 140, 140)];
     chart.contentInsets = UIEdgeInsetsZero;
@@ -7091,7 +7091,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 一档的十笔成交与另一档的一笔等量成交平局时，应选较低的价位。
+/// When ten trades in one bin tie the total volume of a single trade in another, choose the lower-priced bin.
 - (void)testEqualVolumeTotalsPreferTheLowerBin {
     JHVolumeProfileChart *chart = [[JHVolumeProfileChart alloc] initWithFrame:CGRectZero];
     chart.minimumPrice = @0;
@@ -7106,7 +7106,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.pointOfControlIndex, 0u);
 }
 
-/// 两端异号且跨度超过 double 上限时，有限横坐标仍保留真实比例。
+/// Finite X values keep their proportions even when opposite-sign endpoints span more than the double limit.
 - (void)testContinuousAxisWithExtremeFiniteEndpoints {
     JHLineChart *chart = [self lineChart];
     chart.xValues = @[@(-DBL_MAX), @(DBL_MAX * 0.5), @(DBL_MAX)];
@@ -7117,7 +7117,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy((points[1].x - points[0].x) / (points[2].x - points[0].x), 0.75, 1e-8);
 }
 
-/// 密集折线选点同时经过抽样和普通绘制，切换视口不会混入待提交的新系列。
+/// Dense line selection covers sampled and regular rendering. Switching viewports leaves pending series out of the displayed data.
 - (void)testDenseViewportKeepsSubmittedValuesWhenSwitchingSamplingModes {
     JHLineChart *chart = [self lineChart];
     chart.hasPoint = NO;
@@ -7150,7 +7150,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertFalse([chart selectSampleNearPoint:CGPointMake(145, 90)]);
 }
 
-/// 修改手动纵轴刻度后，已提交的点随新刻度投影，恢复自动刻度亦如此。
+/// Committed points reproject when manual Y ticks change and again when automatic ticks resume.
 - (void)testRenderedLineRespondsToExplicitYTicks {
     JHLineChart *chart = [self lineChart];
     chart.valueArr = @[@[@5, @5, @5]];
@@ -7169,7 +7169,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertGreaterThan(chart.chartOrigin.y - ((const CGPoint *)geometry[0].bytes)[0].y, height);
 }
 
-/// 点击图例保留原索引，读取同一个 X 上所有可见系列，联动调用不回传。
+/// Legend taps preserve the original index. Readouts include every visible series at the same X value, and linked calls suppress callbacks.
 - (void)testTrendLegendAndDomainSelection {
     JHLineChart *chart = [self lineChart];
     chart.xValues = @[@0, @10, @20];
@@ -7202,7 +7202,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 不同采样频率的配对图按原始日期高亮，并正确拒绝无交集的范围。
+/// Linked charts with different sample rates highlight by original date and reject ranges without an intersection.
 - (void)testTrendRangeUsesOriginalDates {
     JHLineChart *chart = [self lineChart];
     NSDate *base = [NSDate dateWithTimeIntervalSince1970:1700000000];
@@ -7216,7 +7216,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([chart valueForKey:@"rangeLayer"]);
 }
 
-/// 追加和修订保持系列对齐。坏批次、日期混用以及过期数据均按约定处理。
+/// Appends and revisions preserve series alignment. Invalid batches, mixed date input, and stale data follow the documented behavior.
 - (void)testStreamingKeepsAlignedSamplesAndHistoricalWindow {
     JHLineChart *chart = [self lineChart];
     chart.enablesViewportInteraction = YES;
@@ -7239,7 +7239,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualWithAccuracy(chart.viewportEnd, 1, 0.00001);
 }
 
-/// Pareto 按频次稳定排序，0 值保留且累计比例有独立定义。
+/// Pareto sorting is stable by frequency, retains zeros, and defines its own cumulative percentage.
 - (void)testParetoUsesStableOriginalIndexesAndCumulativePercent {
     JHParetoChart *chart = [[JHParetoChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     chart.categoryTitles = @[@"A", @"B", @"C", @"D"];
@@ -7252,7 +7252,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawChart(chart);
 }
 
-/// 两侧按最优价向外累计，同价合并且忽略无效挂单。
+/// Accumulate both sides outward from the best price, combine equal prices, and skip invalid orders.
 - (void)testDepthBookAggregatesAndKeepsTheSpread {
     JHOrderBookDepthChart *chart = [[JHOrderBookDepthChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     chart.animationDuration = 0;
@@ -7294,7 +7294,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawChart(chart);
 }
 
-/// 过滤无效端点后，仍可命中原始索引以及端点交叉或重合的行。
+/// After filtering invalid endpoints, hits still resolve to original indices and to rows with crossed or coincident endpoints.
 - (void)testDumbbellKeepsOriginalRows {
     JHDumbbellChart *chart = [[JHDumbbellChart alloc] initWithFrame:CGRectMake(0, 0, 300, 240)];
     chart.items = @[[[JHDumbbellItem alloc] initWithTitle:@"Invalid" firstValue:NAN secondValue:3],
@@ -7306,7 +7306,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawChart(chart);
 }
 
-/// 折叠父节点隐藏后代，再展开时恢复原有子分支。
+/// Collapsing a parent hides its descendants and re-expanding it restores the original branch state.
 - (void)testCollapsibleTreePreservesDescendantExpansion {
     JHTreeChart *chart = [[JHTreeChart alloc] initWithFrame:CGRectMake(0, 0, 300, 240)];
     JHHierarchyNode *leaf = [[JHHierarchyNode alloc] initWithTitle:@"Leaf" weight:1];
@@ -7326,7 +7326,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.visibleNodes.count, 0u);
 }
 
-/// 在 VoiceOver 逐项浏览饼图和蜡烛，数据刷新后音频图表读到新快照。
+/// Explore pie slices and candles with VoiceOver, and confirm that audio graphs use the new snapshot after refresh.
 - (void)testPieAndFinancialAccessibleReadings {
     JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0, 0, 300, 220)];
     pie.animationDuration = 0;
@@ -7352,7 +7352,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
-/// 图表公开返回的数据可以继续作为批次输入，且被拒绝的新增不改变 X 或 Y。
+/// Data returned by the public chart API can be reused as batch input. A rejected append leaves X and Y intact.
 - (void)testStreamingBatchCanReusePreviouslySubmittedSeries {
     JHLineChart *chart = [self lineChart];
     chart.xValues = @[@0, @1];
@@ -7370,7 +7370,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(chart.valueArr, before);
 }
 
-/// 从缩放视口裁到一条样本后，唯一可见样本仍可选中。
+/// When zooming in to one sample, that sample remains selectable.
 - (void)testStreamingSingleRetainedPointStaysVisibleAfterZoom {
     JHLineChart *chart = [self lineChart];
     chart.enablesViewportInteraction = YES;
@@ -7388,7 +7388,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(tooltip.string, @"3  4");
 }
 
-/// 修订不改变日期坐标或自定义标签，滚动淘汰时标签和原始点一起移动。
+/// Revisions preserve date coordinates and custom labels. When the rolling window drops old points, labels move with the remaining originals.
 - (void)testStreamingPreservesExplicitLabelsForRetainedSamples {
     JHLineChart *chart = [self lineChart];
     chart.xValues = @[@0, @1, @2];
@@ -7408,7 +7408,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(tooltip.string, @"3  10");
 }
 
-/// 跨图联动接收不到对应点或区间时，旧提示和色带不应留在画面上。
+/// Clear the old callout and range band when linked charts cannot resolve the corresponding point or range.
 - (void)testLinkedSelectionsClearOnMissingMatch {
     JHLineChart *chart = [self lineChart];
     chart.xValues = @[@0, @10, @20];
@@ -7431,7 +7431,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil(highlight.superlayer);
 }
 
-/// 共享读数接口支持点击和长按两种识别器，回调只报告新的已提交元素。
+/// The shared readout handles taps and long presses and reports only new selections from submitted data.
 - (void)testSharedInspectionRespectsSnapshotsAndLifecycle {
     JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:CGRectMake(0, 0, 280, 180)];
     chart.animationDuration = 0;
@@ -7462,7 +7462,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqual(chart.gestureRecognizers.count, 0u);
 }
 
-/// 不规则分箱、区间缺测与按行列读数复用各自的几何。
+/// Irregular bins, range gaps, and row-column readouts use their chart's own geometry.
 - (void)testStatisticalChartsInspectSubmittedBinsAndCells {
     CGRect frame = CGRectMake(0, 0, 320, 240);
     JHHistogramChart *histogram = [[JHHistogramChart alloc] initWithFrame:frame];
@@ -7496,7 +7496,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([interval dataSelectionAtPoint:CGPointMake(280, 80)]);
 }
 
-/// 波形与散点读回真实点位，密集或缺测数据不会改变原始索引。
+/// Waveform and scatter readouts return actual points and preserve original indices across dense data and gaps.
 - (void)testPointReadoutsUseActualWaveAndScatterGeometry {
     CGRect frame = CGRectMake(0, 0, 320, 240);
     JHWaveChart *wave = [[JHWaveChart alloc] initWithFrame:frame];
@@ -7519,7 +7519,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(point.readings[@"Y"], @5);
 }
 
-/// 漏斗、瀑布、分布和仪表读数来自与当前图形一致的模型。
+/// Funnel, waterfall, distribution, and gauge readouts use the model currently displayed.
 - (void)testSpecializedChartsExposeCurrentReadings {
     CGRect frame = CGRectMake(0, 0, 320, 240);
     JHFunnelChart *funnel = [[JHFunnelChart alloc] initWithFrame:frame];
@@ -7560,7 +7560,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([gauge dataSelectionAtPoint:CGPointMake(164, 83)]);
 }
 
-/// 环形读数排除圆心与角度间隙，并返回未经比例换算的原始值。
+/// Donut readouts exclude the center and angular gaps and return the original unscaled values.
 - (void)testRingInspectionSkipsHoleAndSegmentSpacing {
     JHRingChart *chart = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 280)];
     chart.animationDuration = 0;
@@ -7577,7 +7577,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
                                                         center.y - cos(175 * M_PI / 180) * radius)]);
 }
 
-/// 以前静态显示的图表共用相同入场生命周期。只移除框架自己的动画。
+/// Previously static charts share the same entrance animation lifecycle. Remove only framework-owned animations.
 - (void)testChartPresentationHonorsDurationClearAndDeferredLayout {
     JHBulletChart *chart = [[JHBulletChart alloc] initWithFrame:CGRectZero];
     chart.items = @[[[JHBulletItem alloc] initWithTitle:@"A" value:7 target:10 rangeLimits:@[]]];
@@ -7602,7 +7602,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNotNil([chart.layer animationForKey:@"Caller"]);
 }
 
-/// 滚动和缩放后，可用 UIKit 坐标转换读取同一个原始单元格。
+/// After scrolling and zooming, use UIKit coordinate conversion to read the same original cell.
 - (void)testZoomableViewportKeepsChartHitCoordinates {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
     chart.animationDuration = 0;
@@ -7630,7 +7630,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGPointEqualToPoint(viewport.contentOffset, CGPointZero));
 }
 
-/// 首次布局和调整画布尺寸前定位时，滚动范围应使用新的画布。
+/// Positioning before initial layout and after canvas resizing uses the new canvas limits for scrolling.
 - (void)testViewportAppliesOffsetBeforePendingLayout {
     JHChart *chart = [[JHChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
     JHChartViewportView *viewport = [[JHChartViewportView alloc] initWithChart:chart];
@@ -7652,7 +7652,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGPointEqualToPoint(viewport.contentOffset, CGPointZero));
 }
 
-/// 在已缩放和平移的画布上点击视口边缘，读数仍应完整可见。
+/// A tap near the viewport edge on a zoomed and panned canvas still leaves the readout fully visible.
 - (void)testInspectionReadoutStaysInsideZoomedViewport {
     JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
     chart.animationDuration = 0;
@@ -7673,7 +7673,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue(CGRectContainsRect(viewport.bounds, frame), @"%@", NSStringFromCGRect(frame));
 }
 
-/// 圆环命中在提交和重新布局时更新，其余时间沿用屏幕上的几何。
+/// Update donut hit geometry on submission and relayout. At other times, use the geometry shown on screen.
 - (void)testRingInspectionUsesLastRenderedGeometry {
     JHRingChart *chart = [[JHRingChart alloc] initWithFrame:CGRectMake(0, 0, 320, 280)];
     chart.animationDuration = 0;
@@ -7702,7 +7702,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects([chart dataSelectionAtPoint:updated].readings[@"Value"], @2);
 }
 
-/// 正值模式把负数画在零线上，但读数仍应返回原始的负数。
+/// Positive mode draws negative values on the zero line and still returns the original negative values.
 - (void)testPositiveWaveInspectionReturnsUnclampedSample {
     JHWaveChart *chart = [[JHWaveChart alloc] initWithFrame:CGRectMake(0, 0, 240, 160)];
     chart.animationDuration = 0;
@@ -7714,7 +7714,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertEqualObjects(selection.readings[@"Value"], @(-5));
 }
 
-/// 关闭动画并提交新表盘时，旧指针的淡入动画应立即结束。
+/// Disabling animation and submitting a new dial immediately ends the old needle's fade-in.
 - (void)testGaugeImmediateSubmissionCancelsPreviousReadoutAnimation {
     XCTSkipIf(UIAccessibilityIsReduceMotionEnabled() || !UIView.areAnimationsEnabled, @"Animations are disabled");
     JHGaugeChart *chart = [[JHGaugeChart alloc] initWithFrame:CGRectMake(0, 0, 340, 260)];
@@ -7733,7 +7733,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertNil([readout.layer animationForKey:@"JHChart.appearance"]);
 }
 
-/// 每个原来静态呈现的图表都能安装、取消自己的入场动画。
+/// Each previously static chart can install and cancel its own entrance animation.
 - (void)testFormerlyStaticChartTypesShareEntranceAnimation {
     CGRect frame = CGRectMake(0, 0, 320, 220);
     NSDate *date = [NSDate dateWithTimeIntervalSince1970:1700000000];

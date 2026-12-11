@@ -2,8 +2,8 @@
 //  JHColumnItem.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 2017/7/3.
-//  Copyright © 2017年 JH. All rights reserved.
+//  Created by Jian Hao on 2017/7/3.
+//  Copyright © 2017 JH. All rights reserved.
 //
 
 #import "JHColumnItem.h"
@@ -38,7 +38,7 @@
 }
 
 
-/// 横条从同一个零点分别向左和向右堆叠，点击仍返回原始分段索引。
+/// Stack horizontal bars on both sides of the same zero point and report the original segment index on tap.
 - (instancetype)initWithHorizontalFrame:(CGRect)frame originX:(CGFloat)originX scale:(CGFloat)scale
                                   values:(id)values colors:(id)colors {
     if (![values isKindOfClass:NSArray.class]) {
@@ -69,7 +69,7 @@
     return self;
 }
 
-/// 从柱底累计各段高度，确保相邻色块共享同一条边。
+/// Accumulate segment heights from the column base so adjacent fills share an edge.
 - (void)configBaseView{
     CGFloat bottom = CGRectGetHeight(self.bounds);
     for (NSUInteger i = 0; i < _valueArray.count; i++) {

@@ -2,7 +2,7 @@
 #import "JHChartRenderingInternal.h"
 
 @implementation JHDumbbellItem
-/// 保存两个端点原始身份，不根据它们的大小重排。
+/// Store both original endpoints without sorting them by value.
 - (instancetype)initWithTitle:(NSString *)title firstValue:(double)first secondValue:(double)second {
     if ((self = [super init])) {
         _title = [title copy];
@@ -23,7 +23,7 @@
 
 @implementation JHDumbbellChart
 
-/// 缓存有限值和输入索引，显示比例独立于当前窗口尺寸。
+/// Cache finite values and source indexes independently of the current viewport size.
 - (void)showAnimation {
     self.contentMode = UIViewContentModeRedraw;
     if (!_rowTap) {
@@ -52,7 +52,7 @@
     [self presentChartContent:_displayItems.count > 0];
 }
 
-/// 清除数据与上次点击的差值提示。
+/// Clear the data and the last selected difference readout.
 - (void)clear {
     [super clear];
     _displayItems = nil;
@@ -61,7 +61,7 @@
     [self setNeedsDisplay];
 }
 
-/// 顶部给系列名和读数留出空间，底部绘制共同数轴。
+/// Reserve the top for series names and the readout, and the bottom for the shared value axis.
 - (CGRect)bodyRect {
     UIEdgeInsets insets = self.contentInsets;
     insets.top += 52;
@@ -69,20 +69,20 @@
     return JHChartInsetPlot(self.bounds, insets);
 }
 
-/// 行点击同时覆盖类别和哑铃两端。
+/// Each row's hit area includes its category label and both endpoints.
 - (NSUInteger)displayRowAtPoint:(CGPoint)point {
     CGRect body = [self bodyRect];
     if (!_displayItems.count || CGRectIsEmpty(body) || !CGRectContainsPoint(body, point)) return NSNotFound;
     return MIN(_displayItems.count - 1, (NSUInteger)((point.y - body.origin.y) / body.size.height * _displayItems.count));
 }
 
-/// 对外返回提交时的原始行号。
+/// Return the original submitted row index.
 - (NSUInteger)itemIndexAtPoint:(CGPoint)point {
     NSUInteger row = [self displayRowAtPoint:point];
     return row == NSNotFound ? NSNotFound : _displayIndexes[row].unsignedIntegerValue;
 }
 
-/// 选中读数与图例、绘图区使用同一套局部坐标，旋转时保留当前选择。
+/// Position the selected readout in the same local coordinates as the legend and plot, preserving selection on rotation.
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self layoutReadout];
@@ -95,7 +95,7 @@
     _readout.frame = CGRectMake(body.origin.x, body.origin.y - 28, body.size.width, 21);
 }
 
-/// 点击时呈现两个原值及有符号差值。
+/// Show both original values and their signed difference on tap.
 - (void)selectRow:(UITapGestureRecognizer *)tap {
     NSUInteger row = [self displayRowAtPoint:[tap locationInView:self]];
     if (row == NSNotFound) { _readout.hidden = YES; return; }
@@ -121,7 +121,7 @@
     if (_itemSelectionHandler) _itemSelectionHandler(self, _displayIndexes[row].unsignedIntegerValue, item);
 }
 
-/// 全部比较使用共享尺度。重合端点保留双色标记。
+/// Use a shared scale for all comparisons. Keep both colors visible when endpoints coincide.
 - (void)drawRect:(CGRect)rect {
     CGRect body = [self bodyRect];
     if (!_displayItems.count || CGRectIsEmpty(body)) return;

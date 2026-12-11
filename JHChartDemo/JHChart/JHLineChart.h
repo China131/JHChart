@@ -2,8 +2,8 @@
 //  JHLineChart.h
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/4/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import <UIKit/UIKit.h>
@@ -50,7 +50,7 @@ typedef NS_ENUM(NSInteger,JHLineChartQuadrantType){
 
 
 
-/****************************华丽的分割线***********************************/
+/****************************Line chart settings ***********************************/
 
 
 
@@ -174,8 +174,8 @@ typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, 
  */
 @property (nonatomic, assign) BOOL contentFill;
 
-/// 开启 contentFill 后可堆叠面积。正负值分别从零累计，负值需配置包含负 Y 的象限。
-/// 百分比模式按每个 X 的正、负合计分别换算到 100%。堆叠模式使用单 Y 轴。
+/// Enable contentFill to stack areas. Positive and negative values accumulate separately from zero. Negative values require a quadrant with negative Y.
+/// Percent mode normalizes positive and negative totals separately to 100 percent at every X value. Stacked mode uses one Y axis.
 @property (nonatomic, assign) JHLineChartAreaStacking areaStacking;
 
 
@@ -203,21 +203,21 @@ typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, 
  */
 @property (nonatomic,assign) BOOL showYLevelLine;
 
-/// 水平网格是否用虚线绘制，默认 YES。
+/// Draw horizontal grid lines dashed when YES. Defaults to YES.
 @property (nonatomic, assign) BOOL yGridLinesDashed;
 
-/// 自动生成的水平刻度数，0 保留原有自动刻度规则。手动 yLineDataArr 优先。
+/// Number of automatic horizontal ticks. Zero uses the standard automatic rule. Explicit yLineDataArr takes precedence.
 @property (nonatomic, assign) NSUInteger yGridLineCount;
 
-/// 单 Y 轴且不包含负半轴时的自动刻度下限，默认 0。低于下限的点贴在基线上。
+/// Minimum automatic tick for a single nonnegative Y axis, defaulting to zero. Points below it pin to the baseline.
 @property (nonatomic, assign) CGFloat minimumYValue;
 
-/// 左 Y 轴上的水平参考线值，nil 隐藏参考线。
+/// Value of the reference line on the left Y axis. Pass nil to hide it.
 @property (nonatomic, copy) NSNumber *referenceLineValue;
 @property (nonatomic, copy) NSString *referenceLineTitle;
 @property (nonatomic, strong) UIColor *referenceLineColor;
 
-/// 可选的顶部说明，绘制在 contentInsets.top 留出的区域中。
+/// Optional top note drawn in the space provided by contentInsets.top.
 @property (nonatomic, copy) NSString *topDescription;
 
 

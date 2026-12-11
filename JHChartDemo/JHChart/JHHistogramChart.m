@@ -1,14 +1,14 @@
 #import "JHHistogramChart.h"
 #import "JHChartRenderingInternal.h"
 
-/// 将区间值映射到单位区间，两端相减溢出时先缩小再作差。
+/// Map a value to the unit interval, scaling first when the endpoint difference would overflow.
 static CGFloat JHHistogramFraction(double value, double lower, double upper) {
     double width = upper - lower;
     if (isfinite(width)) return (value - lower) / width;
     return (value / 2 - lower / 2) / (upper / 2 - lower / 2);
 }
 
-/// 等于区间分界线时进入右侧区间，最后一格包含最右端点。
+/// Assign samples on internal edges to the right bin and include the far right edge in the last bin.
 static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, double value) {
     NSUInteger left = 0, right = bins;
     while (left + 1 < right) {
@@ -32,19 +32,19 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
 
 @implementation JHHistogramChart
 
-/// 初始化程序创建的直方图。
+/// Initialize a programmatically created histogram.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureHistogram];
     return self;
 }
 
-/// 解档时配置相同的绘制默认值。
+/// Configure the same rendering defaults when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureHistogram];
     return self;
 }
 
-/// 为两个初始化入口提供相同的轴边距、颜色与空数据状态。
+/// Use the same axis insets, colors, and empty state in both initializers.
 - (void)configureHistogram {
     self.contentInsets = UIEdgeInsetsMake(16, 42, 28, 14);
     self.backgroundColor = UIColor.whiteColor;
@@ -53,7 +53,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     _binCounts = @[];
 }
 
-/// 丢弃本次绘制的快照。调用方仍可修改或重新提交原样本。
+/// Discard the rendered snapshot without changing source samples, which may be edited or resubmitted.
 - (void)clear {
     [super clear];
     [_bars removeFromSuperlayer];
@@ -64,7 +64,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     [self setNeedsDisplay];
 }
 
-/// 没有显式边界时以样本极值分箱，常量样本给出包含该值的非零区间。
+/// Derive bins from sample extrema when edges are omitted. Constant data gets a nonzero interval containing the value.
 - (NSArray<NSNumber *> *)automaticEdgesForSampleCount:(NSUInteger)count minimum:(double)lower maximum:(double)upper {
     if (!count) return @[];
     if (lower == upper) {
@@ -83,7 +83,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     return edges;
 }
 
-/// 分箱一次，同时保存可访问的边界、计数和用于显示的高度。
+/// Bin once and retain the edges, counts, and display heights.
 - (void)showAnimation {
     [self clear];
     __attribute__((objc_precise_lifetime)) NSMutableData *samples = [NSMutableData dataWithLength:_samples.count * sizeof(double)];
@@ -127,7 +127,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
         double value = values[i];
         if (value < edgeValues[0] || value > edgeValues[bins]) continue;
         NSUInteger bin = estimateBin ? MIN(bins - 1, (NSUInteger)((value - edgeValues[0]) * binsPerUnit)) : 0;
-        // 四舍五入或相邻边界合并后，用真实区间校正估算值。
+        // Correct an estimated bin using actual edges after rounding or merging neighboring edges.
         if (!estimateBin || value < edgeValues[bin] || (bin + 1 < bins && value >= edgeValues[bin + 1])) {
             bin = JHHistogramBinIndex(edgeValues, bins, value);
         }
@@ -159,7 +159,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     [self renderBarsWithDuration:[self effectiveAnimationDuration]];
 }
 
-/// 计算图表的实际绘制矩形，允许先提交数据再由 Auto Layout 确定尺寸。
+/// Compute the plot rectangle after Auto Layout supplies a size, even if data was submitted first.
 - (CGRect)plotRect {
     UIEdgeInsets insets = self.contentInsets;
     CGRect bounds = self.bounds;
@@ -168,7 +168,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
                       MAX(0, CGRectGetHeight(bounds) - insets.top - insets.bottom));
 }
 
-/// 区间宽度与原始数值跨度成比例，多个柱子共用一个形状图层。
+/// Size each bin by its original numeric span and render the bars in one shape layer.
 - (void)renderBarsWithDuration:(NSTimeInterval)duration {
     CGRect plot = [self plotRect];
     _renderedPlot = plot;
@@ -209,13 +209,13 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     }
 }
 
-/// 旋转或调整布局后复用分箱结果，只更改屏幕几何。
+/// Reuse binning results across rotation and resize, updating only screen geometry.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_binHeights && !CGRectEqualToRect(_renderedPlot, [self plotRect])) [self renderBarsWithDuration:0];
 }
 
-/// 绘制与柱子同尺度的频数或密度，以及真实的数值边界。
+/// Draw frequency or density on the same scale as the bars, with true bin edges.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = _renderedPlot;
     if (!_binHeights.count || CGRectIsEmpty(plot)) return;
@@ -240,7 +240,7 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     } context:context];
 }
 
-/// 用已画出的边界二分查找实际区间，支持宽度不同的分箱。
+/// Binary-search rendered bin edges to find the actual interval, including unequal bin widths.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     CGRect plot = [self plotRect];
     if (!_binCounts.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return nil;

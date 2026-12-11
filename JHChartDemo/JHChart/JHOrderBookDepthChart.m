@@ -2,7 +2,7 @@
 #import <float.h>
 
 @implementation JHOrderBookLevel
-/// 记录调用方提供的一个价位和对应挂单量。
+/// Store the price and resting order quantity supplied by the caller.
 - (instancetype)initWithPrice:(double)price quantity:(double)quantity {
     if ((self = [super init])) {
         _price = price;
@@ -21,7 +21,7 @@
 
 @implementation JHOrderBookDepthChart
 
-/// 合并重复价位，从最优价向外累加。
+/// Combine duplicate prices and accumulate quantity outward from the best price.
 - (NSArray<JHOrderBookLevel *> *)cumulativeLevels:(NSArray<JHOrderBookLevel *> *)levels bids:(BOOL)bids {
     NSMutableDictionary<NSNumber *, NSNumber *> *quantities = [NSMutableDictionary dictionary];
     for (JHOrderBookLevel *level in levels) {
@@ -40,7 +40,7 @@
     return cumulative;
 }
 
-/// 每个价位只提交一组真实累计值，由阶梯模式绘制垂直跳变。
+/// Submit one actual cumulative value per price and use a step path for vertical jumps.
 - (void)showAnimation {
     _cumulativeBids = [self cumulativeLevels:_bids bids:YES];
     _cumulativeAsks = [self cumulativeLevels:_asks bids:NO];
@@ -87,12 +87,12 @@
     [super showAnimation];
 }
 
-/// 买单在超过其限价后移出累计量，卖单在达到其限价时计入。
+/// Drop bids after passing their limit price and include asks at their limit price.
 - (JHLineChartStepMode)stepModeForSeries:(NSUInteger)series {
     return series == 0 ? JHLineChartStepModeBefore : JHLineChartStepModeAfter;
 }
 
-/// 清空累计与最优价快照。
+/// Clear cumulative data and best-price snapshots.
 - (void)clear {
     _cumulativeBids = @[];
     _cumulativeAsks = @[];

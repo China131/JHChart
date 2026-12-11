@@ -23,8 +23,8 @@ typedef NS_ENUM(NSInteger, JHMapChartProjection) {
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
-/// 读取 WGS84 的 Polygon 和 MultiPolygon FeatureCollection。nil 表示使用 feature.id。
-/// 区域标识必须唯一。跨越反子午线的多边形应在 GeoJSON 中拆分。
+/// Read WGS84 Polygon and MultiPolygon FeatureCollections. Pass nil to use feature.id.
+/// Region identifiers must be unique. Split polygons that cross the antimeridian in the GeoJSON.
 + (nullable NSArray<JHMapRegion *> *)regionsFromGeoJSONData:(NSData *)data
                                         identifierProperty:(nullable NSString *)identifierProperty
                                                      error:(NSError **)error;
@@ -44,7 +44,7 @@ typedef NS_ENUM(NSInteger, JHMapChartProjection) {
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, NSNumber *> *valuesByRegion;
 @property (nonatomic, assign) JHMapChartProjection projection;
 
-/// 可选的两个色阶端点。省略时由有效区域数据确定范围。
+/// Optional color-scale endpoints. When omitted, use the range of valid region data.
 @property (nonatomic, copy, nullable) NSArray<NSNumber *> *colorDomain;
 @property (nonatomic, strong) UIColor *minimumColor;
 @property (nonatomic, strong) UIColor *maximumColor;
@@ -54,7 +54,7 @@ typedef NS_ENUM(NSInteger, JHMapChartProjection) {
 @property (nonatomic, assign) BOOL showsLegend;
 @property (nonatomic, weak, nullable) id<JHMapChartDelegate> delegate;
 
-/// 以图表视图坐标查询区域。地图空白、湖泊等多边形孔洞返回 nil。
+/// Find a region in chart view coordinates. Return nil for empty map areas and polygon holes such as lakes.
 - (nullable JHMapRegion *)regionAtPoint:(CGPoint)point;
 
 @end

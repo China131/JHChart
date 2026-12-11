@@ -311,27 +311,27 @@ Mac Catalyst 上 76 项回归用例和 SwiftPM 编译通过。已检查 11 个 D
 ## 复现命令
 
 ```sh
-# 当前代码的所有场景
+# Run all scenarios for the current code.
 benchmarks/run-maccatalyst.sh 11
 
-# 同一测试程序测量已发布版本，按场景筛选
+# Use the same runner to benchmark a released version by scenario.
 benchmarks/run-maccatalyst.sh --ref v1.3.0 11 line
 benchmarks/run-maccatalyst.sh --ref v1.3.0 11 column
 benchmarks/run-maccatalyst.sh --ref v1.3.0 5 wave 400
 
-# 动画提交与独立进程峰值 RSS
+# Measure animation submission and peak RSS in a separate process.
 benchmarks/run-maccatalyst.sh 11 animation
 JHCHART_BENCHMARK_MEMORY=1 benchmarks/run-maccatalyst.sh 7 scatter
 
-# 连续滚动和整表高度，用 --ref v1.3.0 可重复同一基线
+# Benchmark continuous scrolling and total table height. Use --ref v1.3.0 to reproduce the baseline.
 benchmarks/run-maccatalyst.sh 2 scroll-sweep
 benchmarks/run-maccatalyst.sh 15 table-height
 
-# 外层滚动长表格和原样重复刷新
+# Benchmark a long table inside a scroll view and repeated refreshes with unchanged data.
 JHCHART_BENCHMARK_MEMORY=1 benchmarks/run-maccatalyst.sh 1 embedded-table 2000
 benchmarks/run-maccatalyst.sh 60 repeat-refresh
 
-# 实窗显示回调。参数可选任一离屏基准中的样式，并可指定数据量
+# Measure display callbacks in a live window. Choose any offscreen benchmark style and optionally set the data size.
 benchmarks/run-maccatalyst.sh 300 frame-callbacks idle
 benchmarks/run-maccatalyst.sh 300 frame-callbacks line-translucent 1000
 benchmarks/run-maccatalyst.sh 120 frame-callbacks line-four-quadrants 4000

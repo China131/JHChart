@@ -2,8 +2,8 @@
 //  JHPieItemsView.m
 //  JHCALayer
 //
-//  Created by 简豪 on 16/4/28.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/28.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHPieItemsView.h"
@@ -16,7 +16,7 @@
 
 @implementation JHPieItemsView
 
-/// 保存单个扇区的几何范围和填充色。
+/// Store one slice's geometry and fill color.
 - (instancetype)initWithFrame:(CGRect)frame andBeginAngle:(CGFloat)beginAngle
                     andEndAngle:(CGFloat)endAngle andFillColor:(UIColor *)fillColor {
     if ((self = [super initWithFrame:frame])) {
@@ -27,7 +27,7 @@
     return self;
 }
 
-/// 复用已有图层，以免切换选中态时打断原来的描边动画。
+/// Reuse the layer so toggling selection does not interrupt its stroke animation.
 - (void)updateArcWithExpansion:(CGFloat)expansion {
     if (!_shapeLayer) {
         _shapeLayer = [CAShapeLayer layer];
@@ -46,13 +46,13 @@
     [CATransaction commit];
 }
 
-/// 按当前选中状态放大或还原扇区。
+/// Expand or restore the slice according to its selection state.
 - (void)itemDidClickWithRediusChange:(CGFloat)length {
     _hasClick = !_hasClick;
     [self updateArcWithExpansion:_hasClick ? length : 0];
 }
 
-/// 代理可以省略动画完成回调。
+/// The animation completion callback is optional.
 - (void)notifyAnimationFinished:(BOOL)finished {
     id<JHPieChartDelegate> delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(pieChart:animationDidEnd:)]) {
@@ -60,12 +60,12 @@
     }
 }
 
-/// 将 Core Animation 的结果交给同一条代理通知路径。
+/// Forward the Core Animation result through the shared delegate notification path.
 - (void)animationDidStop:(CAAnimation *)animation finished:(BOOL)finished {
     [self notifyAnimationFinished:finished];
 }
 
-/// 从扇区起始角开始描边，静态模式同步完成。
+/// Reveal the stroke from the slice's start angle, finishing synchronously in static mode.
 - (void)showAnimation {
     _hasClick = NO;
     [self updateArcWithExpansion:0];

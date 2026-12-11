@@ -2,12 +2,12 @@
 
 #import <UIKit/UIKit.h>
 
-/// 仅在采样比物理像素更密时压缩描边几何。
+/// Reduce stroke geometry only when samples are denser than device pixels.
 static inline BOOL JHPathShouldSample(NSUInteger count, CGFloat width, CGFloat scale) {
     return count >= 512 && count > fabs(width) * scale;
 }
 
-/// 每两个物理像素保留首、尾、峰、谷。调用方按原始索引读取，保持采样顺序。
+/// Keep the first, last, highest, and lowest samples per two device pixels. Read them by original index to preserve order.
 static inline void JHPathKeepColumnExtrema(const CGPoint *points, NSUInteger first, NSUInteger end,
                                           CGFloat scale, uint8_t *keep) {
     const CGFloat origin = points[first].x;
@@ -24,7 +24,7 @@ static inline void JHPathKeepColumnExtrema(const CGPoint *points, NSUInteger fir
     }
 }
 
-/// 陡而窄的曲线段用折线近似，横向误差小于半个物理像素，保留原始端点。
+/// Approximate steep, narrow curves with polylines within half a device pixel horizontally while preserving endpoints.
 static inline void JHPathAppendSegment(UIBezierPath *path, CGPoint start, CGPoint end, BOOL curved, CGFloat scale) {
     CGFloat dx = end.x - start.x;
     CGFloat width = fabs(dx) * scale;
@@ -35,7 +35,7 @@ static inline void JHPathAppendSegment(UIBezierPath *path, CGPoint start, CGPoin
     CGFloat dy = end.y - start.y;
     if (width <= 5.8 && fabs(dy) > 4 * fabs(dx)) {
         if (width >= 3.4) {
-            // 三次曲线在 t = 1/4、1/2、3/4 时的归一化坐标。
+            // Normalized cubic curve coordinates at t = 1/4, 1/2, and 3/4.
             [path addLineToPoint:CGPointMake(start.x + dx * 0.296875, start.y + dy * 0.15625)];
             [path addLineToPoint:CGPointMake(start.x + dx * 0.5, start.y + dy * 0.5)];
             [path addLineToPoint:CGPointMake(start.x + dx * 0.703125, start.y + dy * 0.84375)];

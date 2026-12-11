@@ -2,8 +2,8 @@
 //  JHLineChart.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/4/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHLineChart.h"
@@ -22,7 +22,7 @@ static const NSUInteger JHLineMarkerPhases = 64;
 static const CGFloat JHMinimumAnnotationSpacing = 6;
 static const CGFloat JHMinimumTickSpacing = 2;
 
-/// 允许数据源用 NSNull 表示缺测，沿用数字和数字字符串的转换。
+/// Accept NSNull for missing data while preserving conversion of numbers and numeric strings.
 static double JHLineSampleValue(id sample) {
     return sample == NSNull.null ? NAN : [sample doubleValue];
 }
@@ -36,7 +36,7 @@ typedef struct {
     double amount;
 } JHLineStackedBase;
 
-/// 在符号变化的区间内按数值比例定位过零点，并用本侧基底收拢面积。
+/// Interpolate the zero crossing on a sign change and close each area against its own baseline.
 static CGPoint JHLineStackedCrossing(const CGPoint *points, const JHLineStackedBase *bases,
                                     NSUInteger left, BOOL negative) {
     NSUInteger right = left + 1;
@@ -48,24 +48,24 @@ static CGPoint JHLineStackedCrossing(const CGPoint *points, const JHLineStackedB
     return CGPointMake(points[left].x + (points[right].x - points[left].x) * t, firstY + (secondY - firstY) * t);
 }
 
-/// 阶梯的跳变位置与路径遍历方向无关，反向闭合填充时也经过相同的 X。
+/// Keep step transitions at the same X coordinate when the fill path is traversed in reverse.
 static CGFloat JHLineStepX(CGFloat start, CGFloat end, JHLineChartStepMode mode) {
     if (mode == JHLineChartStepModeCenter) return start + (end - start) / 2;
     return mode == JHLineChartStepModeAfter ? MAX(start, end) : MIN(start, end);
 }
 
-/// 根据原始点坐标计算标记圆的外接矩形。
+/// Compute a circular marker's bounds from its original point.
 static CGRect JHLineMarkerRect(CGPoint center) {
     return CGRectMake(center.x - JHLineMarkerRadius, center.y - JHLineMarkerRadius,
                       JHLineMarkerRadius * 2, JHLineMarkerRadius * 2);
 }
 
-/// 点列以连续的 CGPoint 存储，描边、标记和说明读取同一份坐标。
+/// Store points as contiguous CGPoints so strokes, markers, and labels share the same coordinates.
 static NSUInteger JHLinePointCount(NSData *points) {
     return points.length / sizeof(CGPoint);
 }
 
-/// 先按缺测和堆叠正负分段，再选取实际参与绘制的点。
+/// Split at gaps and sign changes in stacked data before choosing points to render.
 static void JHLineKeepPathPoints(NSData *points, NSData *bases, CGFloat scale, NSMutableData *selection) {
     const CGPoint *coordinates = points.bytes;
     const JHLineStackedBase *baseline = bases.bytes;
@@ -83,7 +83,7 @@ static void JHLineKeepPathPoints(NSData *points, NSData *bases, CGFloat scale, N
     }
 }
 
-/// 缓存严格递增的刻度前缀，跳过代表基线的首刻度。
+/// Cache the strictly increasing tick prefix and skip the first tick when it represents the baseline.
 static NSData *JHLineTickMagnitudes(NSArray *ticks, double minimum) {
     NSUInteger start = ticks.count && [ticks.firstObject doubleValue] == minimum ? 1 : 0;
     NSMutableData *data = [NSMutableData dataWithLength:(ticks.count - start) * sizeof(double)];
@@ -92,7 +92,7 @@ static NSData *JHLineTickMagnitudes(NSArray *ticks, double minimum) {
     for (NSUInteger i = start; i < ticks.count; i++) {
         double next = fabs([ticks[i] doubleValue]);
         if (!isfinite(next) || next <= previous) {
-            // 合法前缀仍然可以插值，结束标记禁止在错误的刻度上外推。
+            // Interpolate within the valid prefix while a terminator prevents extrapolation across invalid ticks.
             magnitudes[i - start] = NAN;
             data.length = (i - start + 1) * sizeof(double);
             break;
@@ -102,7 +102,7 @@ static NSData *JHLineTickMagnitudes(NSArray *ticks, double minimum) {
     return data;
 }
 
-/// 二分定位刻度区间后插值，超出有效刻度表时沿末段外推。
+/// Binary-search for the tick interval and interpolate. Beyond the valid ticks, extrapolate from the last interval.
 static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacing, NSData *ticks) {
     double magnitude = minimum > 0 ? MAX(minimum, value) : fabs(value);
     const double *magnitudes = ticks.bytes;
@@ -135,7 +135,7 @@ static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacin
 @end
 
 @implementation JHLineMarkerCache
-/// 折线顶点半径固定，按物理像素中的位置复用遮罩，各系列共用同一份几何。
+/// Use a fixed marker radius and reuse masks by device-pixel phase across series.
 - (instancetype)initWithColors:(NSArray *)colors scale:(CGFloat)scale {
     if (!(self = [super init])) return nil;
     _colors = [colors copy];
@@ -156,7 +156,7 @@ static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacin
 }
 @end
 
-/// 空像素无需写入，完全不透明的像素直接覆盖，其余像素按原顺序混合。
+/// Skip clear pixels, overwrite opaque pixels, and blend the remaining pixels in the original order.
 static void JHLineBlendMarkerRow(uint32_t *restrict target, const uint8_t *restrict mask,
                                  const uint32_t *palette, NSUInteger count) {
     for (NSUInteger i = 0; i < count; i++) {
@@ -168,7 +168,7 @@ static void JHLineBlendMarkerRow(uint32_t *restrict target, const uint8_t *restr
     }
 }
 
-/// 将顶点逐个合成到画布，按 1/64 个物理像素复用 Quartz 生成的圆形遮罩。
+/// Composite markers individually using Quartz circle masks cached at 1/64-device-pixel offsets.
 static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cache, NSArray<NSData *> *series, CGRect area) {
     CGFloat scale = cache.scale;
     NSUInteger width = (NSUInteger)(area.size.width * scale), height = (NSUInteger)(area.size.height * scale);
@@ -231,7 +231,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 @end
 
 @implementation JHLineMarkerLayer
-/// 提交合成后的位图，复用与矢量绘制相同的点顺序和图层范围。
+/// Submit the composed bitmap with the same point order and layer bounds used for vector drawing.
 - (void)display {
     if (_markerCache) {
         CGImageRef image = JHLineRenderMarkers(_markerCache, _series, self.bounds);
@@ -247,7 +247,7 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
     [super display];
 }
 
-/// 按系列和点的原有顺序绘制，半透明标记继续逐点叠加。
+/// Draw in original series and point order so translucent markers still blend individually.
 - (void)drawInContext:(CGContextRef)context {
     CGRect clip = CGContextGetClipBoundingBox(context);
     for (NSUInteger i = 0; i < _series.count; i++) {
@@ -335,12 +335,12 @@ typedef struct {
 
 
 
-/// 默认构造入口与 Demo 的构造方法使用相同的绘制设置。
+/// Use the same rendering defaults in the standard initializer and the demo initializer.
 - (instancetype)initWithFrame:(CGRect)frame {
     return [self initWithFrame:frame andLineChartType:JHChartLineEveryValueForEveryX];
 }
 
-/// 设置指定折线类型和初始绘图状态。
+/// Set the requested line chart type and initial drawing state.
 - (instancetype)initWithFrame:(CGRect)frame andLineChartType:(JHLineChartType)lineChartType {
     if ((self = [super initWithFrame:frame])) {
         [self configureLineDefaults];
@@ -349,13 +349,13 @@ typedef struct {
     return self;
 }
 
-/// 从 Storyboard 或归档加载时也初始化颜色、刻度和图层缓存。
+/// Initialize colors, ticks, and the layer cache when loading from a storyboard or archive.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureLineDefaults];
     return self;
 }
 
-/// 为折线图设置默认刻度、颜色和绘制选项。
+/// Configure default ticks, colors, and line rendering options.
 - (void)configureLineDefaults {
     self.backgroundColor = UIColor.whiteColor;
     _lineWidth = 0.5;
@@ -389,19 +389,19 @@ typedef struct {
     [self configChartOrigin];
 }
 
-/// 改变线宽后重绘坐标轴。非正数或非有限值恢复默认宽度。
+/// Redraw axes after a width change. Nonpositive and nonfinite widths restore the default.
 - (void)setLineWidth:(CGFloat)lineWidth {
     _lineWidth = isfinite(lineWidth) && lineWidth > 0 ? lineWidth : 0.5;
     [self setNeedsDisplay];
 }
 
-/// 轴线、刻度和网格使用配置值，参考线与选中引导线保留通用线宽。
+/// Use the configured width for axes, ticks, and grid lines. Reference and selection guides keep their shared default width.
 - (CGFloat)chartStrokeWidth {
     return _drawingAxes ? _lineWidth : 0.3;
 }
 
 /**
- *  清除图标内容
+ *  Clear chart content.
  */
 - (void)clear {
     [super clear];
@@ -428,13 +428,13 @@ typedef struct {
     [self updateSeriesLegend];
 }
 
-/// 保留显式指定分类标签的意图，连续轴默认从日期或数值生成标签。
+/// Honor explicit category labels. Continuous axes generate date or numeric labels by default.
 - (void)setXLineDataArr:(NSArray *)labels {
     _xLineDataArr = labels;
     _hasExplicitXLabels = YES;
 }
 
-/// 使旧动画完成回调失效，仅移除本组件创建的图层。
+/// Invalidate stale animation callbacks and remove only layers created by this component.
 - (void)removePlottedSeries {
     _renderGeneration++;
     [_plotLayer removeFromSuperlayer];
@@ -451,30 +451,30 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
-/// 判断 X 轴是否横跨原点。
+/// Check whether the X axis crosses zero.
 - (BOOL)hasNegativeX {
     return _lineChartQuadrantType == JHLineChartQuadrantTypeFirstAndSecondQuardrant ||
            _lineChartQuadrantType == JHLineChartQuadrantTypeAllQuardrant;
 }
 
-/// 判断 Y 轴是否包含负刻度。
+/// Check whether the Y axis includes negative ticks.
 - (BOOL)hasNegativeY {
     return _lineChartQuadrantType == JHLineChartQuadrantTypeFirstAndFouthQuardrant ||
            _lineChartQuadrantType == JHLineChartQuadrantTypeAllQuardrant;
 }
 
-/// 双 Y 轴目前仅用于第一象限。
+/// Dual Y axes are currently limited to the first quadrant.
 - (BOOL)hasRightAxis {
     return _showDoubleYLevelLine && _lineChartQuadrantType == JHLineChartQuadrantTypeFirstQuardrant &&
            ![self usesStackedAreas];
 }
 
-/// 堆叠选项仅作用于开启填充的折线。
+/// Stacking applies only to lines with area fill enabled.
 - (BOOL)usesStackedAreas {
     return _contentFill && _areaStacking != JHLineChartAreaStackingNone;
 }
 
-/// 单点落在原点，跨原点时左右分别按对应刻度数均分。
+/// Place a single point at the origin and space ticks evenly on each side when the axis crosses zero.
 - (CGFloat)xForIndex:(NSUInteger)index {
     if (![self hasNegativeX]) {
         if (_continuousCoordinates || _enablesViewportInteraction) {
@@ -493,7 +493,7 @@ typedef struct {
     return self.chartOrigin.x + (rightCount > 1 ? span * (index - _leftXCount) / (rightCount - 1) : 0);
 }
 
-/// 切换象限后重算原点和自动刻度。
+/// Recalculate the origin and automatic ticks when the quadrant changes.
 -(void)setLineChartQuadrantType:(JHLineChartQuadrantType)lineChartQuadrantType{
     
     _lineChartQuadrantType = lineChartQuadrantType;
@@ -505,7 +505,7 @@ typedef struct {
 
 
 /**
- *  获取X与Y轴的长度
+ *  Get the X- and Y-axis lengths.
  */
 - (void)configChartXAndYLength{
     _xLength = MAX(0, CGRectGetWidth(self.bounds) - self.contentInsets.left - self.contentInsets.right);
@@ -514,7 +514,7 @@ typedef struct {
 
 
 /**
- *  重写ValueArr的setter方法 赋值时改变Y轴刻度大小
+ *  Update the Y-axis scale when valueArr is assigned.
  *
  */
 -(void)setValueArr:(NSArray *)valueArr{
@@ -529,21 +529,21 @@ typedef struct {
 }
 
 
-/// 自动刻度单正向轴可以使用非零起点，手动刻度与双轴沿用既有规则。
+/// Allow a nonzero automatic start on a single positive Y axis. Keep the existing rules for manual ticks and dual axes.
 - (double)scaleMinimum {
     return !_customYScale && ![self usesStackedAreas] && ![self hasNegativeY] &&
         ![self hasRightAxis] && isfinite(_minimumYValue)
         ? MAX(0, _minimumYValue) : 0;
 }
 
-/// 更新自动刻度，沿用显式刻度优先的规则。
+/// Refresh automatic ticks while honoring explicit ticks first.
 - (void)updateYScale {
     if (_customYScale) return;
     NSArray<NSData *> *stack = [self stackedAreaValuesForSeries:_valueArr labelCount:[self currentXLabels].count];
     [self updateYScaleForLeftSeries:_valueArr rightSeries:_valueBaseRightYLineArray stack:stack];
 }
 
-/// 堆叠使用累计值的范围，百分比轴使用等距的百分比刻度。
+/// Derive stacked domains from totals and space percentage ticks evenly in percent mode.
 - (void)updateYScaleForLeftSeries:(NSArray *)leftSeries rightSeries:(NSArray *)rightSeries
                            stack:(NSArray<NSData *> *)stackedValues {
     BOOL signedAxis = [self hasNegativeY];
@@ -593,7 +593,7 @@ typedef struct {
     NSMutableArray *upper = [NSMutableArray array];
     if (minimum > 0) [upper addObject:[@(minimum) stringValue]];
     NSMutableArray *lower = [NSMutableArray array];
-    // 舍入后的步长可能把末刻度推到浮点上限之外，此时改按实际最大值等分。
+    // If rounding the step would overflow the last tick, divide the actual maximum evenly.
     BOOL useDataLimit = !percent && !isfinite(minimum + step * count);
     for (NSUInteger i = 1; i <= count; i++) {
         double tick = minimum + step * i;
@@ -627,7 +627,7 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
-/// 显式刻度在数据刷新后仍然有效；传空恢复自动计算。
+/// Keep explicit ticks on refresh. Clear them to restore automatic ticks.
 - (void)setYLineDataArr:(NSArray *)ticks {
     _yLineDataArr = [ticks copy];
     _customYScale = ticks.count > 0;
@@ -646,7 +646,7 @@ typedef struct {
 }
 
 /**
- *  构建折线图原点
+ *  Calculate the line chart origin.
  */
 - (void)configChartOrigin{
     
@@ -660,7 +660,7 @@ typedef struct {
 
 
 
-/// 显式零刻度放在原点，正负侧和右轴各自均分可用空间。
+/// Place the explicit zero tick at the origin and divide the available space separately for both signs and the right axis.
 - (CGFloat)spacingForTicks:(NSArray *)ticks {
     if (!ticks.count) return 0;
     NSUInteger intervals = ticks.count - ([ticks.firstObject doubleValue] == [self scaleMinimum] ? 1 : 0);
@@ -668,7 +668,7 @@ typedef struct {
     return intervals ? MAX(0, length - kXandYSpaceForSuperView) / intervals : 0;
 }
 
-/// 绘制一侧的纵轴刻度。双轴即使没有网格也保留右侧短刻线。
+/// Draw Y ticks on one side. Dual axes retain short ticks on the right even without grid lines.
 - (void)drawYTicks:(NSArray *)ticks right:(BOOL)right descending:(BOOL)descending context:(CGContextRef)context {
     if (!ticks.count) return;
     CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left;
@@ -700,7 +700,7 @@ typedef struct {
             [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(x + (right ? -3 : 3), y)
                      andIsDottedLine:NO andColor:self.xAndYLineColor];
         }
-        // 密集刻度保留网格位置，稀疏显示数字并给末端读数留出空间。
+        // Keep dense grid lines but thin numeric labels to leave space for endpoint readings.
         if (originTick ? sharedOriginLabel : (distance < minimumLabelDistance ||
             (i + 1 < ticks.count && lastDistance - distance < labelSpacing))) continue;
         NSString *text = [self usesStackedAreas] && _areaStacking == JHLineChartAreaStackingPercent
@@ -712,7 +712,7 @@ typedef struct {
     }
 }
 
-/// 获取一侧的刻度；不完整的双轴配置留空，等待调用方补齐。
+/// Read ticks for one side. Leave an incomplete dual axis empty until the caller supplies its ticks.
 - (NSArray *)ticksForSide:(NSUInteger)side {
     NSArray *ticks = _displayYTicks ?: _yLineDataArr;
     if (![self hasRightAxis] && ![self hasNegativeY]) {
@@ -722,7 +722,7 @@ typedef struct {
     return ticks[side];
 }
 
-/// 只有可用宽度时才格式化和测量文字，旋转标签直接写入绘图上下文。
+/// Format and measure only when width is available. Draw rotated labels directly into the graphics context.
 - (CGFloat)drawXLabel:(id)label atPoint:(CGPoint)point afterX:(CGFloat)previousEnd context:(CGContextRef)context {
     if (point.x <= previousEnd) return previousEnd;
     NSString *text = [label description];
@@ -755,7 +755,7 @@ typedef struct {
     }
 }
 
-/// 稀疏绘制密集的水平刻线，始终保留标签对应的刻线及原始数据坐标。
+/// Thin dense X ticks, preserving label ticks and original data coordinates.
 - (void)drawXTicksInContext:(CGContextRef)context {
     CGFloat labelEnd = -CGFLOAT_MAX, lastTickX = -CGFLOAT_MAX;
     NSRange range = [self viewportIndexesIncludingNeighbors:NO];
@@ -773,7 +773,7 @@ typedef struct {
     }
 }
 
-/// 绘制坐标轴、刻度及当前绘制轮次的点说明。
+/// Draw the axes, ticks, and point labels for the current snapshot.
 - (void)drawRect:(CGRect)rect {
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left, right = left + _xLength;
@@ -808,7 +808,7 @@ typedef struct {
     }
 }
 
-/// 参考线与数据点使用同一个坐标变换，超出显式刻度范围时不绘制。
+/// Use the data point transform for the reference line and omit it outside explicit tick bounds.
 - (void)drawReferenceLineInContext:(CGContextRef)context {
     double value = _referenceLineValue.doubleValue;
     double minimum = [self scaleMinimum];
@@ -831,7 +831,7 @@ typedef struct {
     }
 }
 
-/// 数据索引按水平刻度排列，跨轴时将左右刻度拼到同一序列。
+/// Order data indexes by X tick, concatenating both sides into one sequence when the axis crosses zero.
 - (NSArray *)currentXLabels {
     if (![self hasNegativeX]) return [(_continuousCoordinates ? _xValues : _xLineDataArr) copy];
     if (_xLineDataArr.count != 2 || ![_xLineDataArr[0] isKindOfClass:NSArray.class] ||
@@ -839,7 +839,7 @@ typedef struct {
     return [_xLineDataArr[0] arrayByAddingObjectsFromArray:_xLineDataArr[1]];
 }
 
-/// 逐列累计正负数值。未填报的单元格保留断点，其余系列继续累计。
+/// Accumulate positive and negative values by column. Missing cells remain gaps while other series continue to accumulate.
 - (NSArray<NSData *> *)stackedAreaValuesForSeries:(NSArray *)samples labelCount:(NSUInteger)count {
     if (![self usesStackedAreas]) return nil;
     NSMutableArray<NSMutableData *> *series = [NSMutableArray arrayWithCapacity:samples.count];
@@ -883,7 +883,7 @@ typedef struct {
     return series;
 }
 
-/// 用本次数据生成与标签一一对应的点，堆叠时同时保存带状填充的两侧基底。
+/// Build points matching the labels and retain both baselines for stacked band fills.
 - (void)configValueDataArrayWithStack:(NSArray<NSData *> *)stackedValues {
     _perXLen = _xLabels.count > 1 ? MAX(0, _xLength - kXandYSpaceForSuperView) / (_xLabels.count - 1) : 0;
     BOOL hasNegativeY = [self hasNegativeY];
@@ -942,13 +942,13 @@ typedef struct {
     _stackedBases = stackedBases;
 }
 
-/// 启动本轮绘制，静态模式立即展示最终结果。
+/// Start rendering the submitted data, showing the final state immediately in static mode.
 - (void)showAnimation {
     [self clearXRangeSelection];
     [self submitLineDataWithDuration:[self effectiveAnimationDuration]];
 }
 
-/// 为刷新或流式数据提交生成同一批坐标、数据和刻度。
+/// Generate one consistent snapshot of positions, data, and ticks for updates and streaming batches.
 - (void)submitLineDataWithDuration:(NSTimeInterval)duration {
     [self prepareContinuousAxis];
     _xLabels = _streamX && _continuousCoordinates ? _streamX : [[NSArray alloc] initWithArray:[self currentXLabels] ?: @[] copyItems:YES];
@@ -960,14 +960,14 @@ typedef struct {
     [self refreshSubmittedSeriesWithDuration:duration];
 }
 
-/// 冻结尚可被调用方编辑的嵌套数组和字符串。
+/// Freeze nested arrays and strings that the caller may still edit.
 - (NSArray *)snapshotSeries:(NSArray *)input {
     NSMutableArray *series = [NSMutableArray arrayWithCapacity:input.count];
     for (NSArray *samples in input) [series addObject:[[NSArray alloc] initWithArray:samples copyItems:YES]];
     return series;
 }
 
-/// 图例重新投影时只使用已经提交的系列，不读取待提交的数据。
+/// Reproject the legend using submitted series without reading pending data.
 - (void)refreshSubmittedSeriesWithDuration:(NSTimeInterval)duration {
     _leftSeriesCount = _submittedLeftSeries.count;
     NSArray *right = [self hasRightAxis] ? _submittedRightSeries : @[];
@@ -986,7 +986,7 @@ typedef struct {
     [self renderLineWithDuration:duration];
 }
 
-/// 首次布局和尺寸变化时重新投影已有数据，避免重复启动动画。
+/// Reproject submitted data on first layout and resize without restarting animations.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_pointSeries && (_viewportDirty || !CGRectEqualToRect(_renderedBounds, self.bounds) ||
@@ -995,7 +995,7 @@ typedef struct {
     }
 }
 
-/// 让坐标轴、数据路径和说明使用同一轮布局。
+/// Use the same layout pass for axes, data paths, and labels.
 - (void)renderLineWithDuration:(NSTimeInterval)duration {
     _viewportDirty = NO;
     [self removePlottedSeries];
@@ -1031,7 +1031,7 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
-/// 相邻堆叠色带使用同一组 X 坐标，避免独立简化后出现缝隙。
+/// Share X coordinates between adjacent stacked bands so independent simplification cannot leave seams.
 - (NSData *)sharedStackedPathSelection {
     CGFloat scale = MAX(1, _renderedScale);
     NSUInteger count = 0;
@@ -1044,12 +1044,12 @@ typedef struct {
     return selection;
 }
 
-/// 普通折线共用配置的阶梯方向，深度图按买卖方向分别指定。
+/// Use the configured step direction for ordinary lines and separate bid and ask directions for depth charts.
 - (JHLineChartStepMode)stepModeForSeries:(NSUInteger)series {
     return _stepMode;
 }
 
-/// 连续有效值形成一段描边和填充，缺测处不会连线或补零。
+/// Draw a stroke and fill for each continuous run of valid values, leaving missing values as gaps.
 - (void)drawPathWithPoints:(NSData *)points index:(NSUInteger)index duration:(NSTimeInterval)duration
            stackSelection:(NSData *)stackSelection {
     UIBezierPath *path = [UIBezierPath bezierPath];
@@ -1072,7 +1072,7 @@ typedef struct {
     [self addStroke:path area:area series:index duration:duration];
 }
 
-/// 普通折线与面积从原有基线绘制，缺测值分隔各段。
+/// Draw ordinary lines and areas from the existing baseline, splitting segments at missing values.
 - (void)buildLinePath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points
             selection:(const uint8_t *)keep stepMode:(JHLineChartStepMode)stepMode {
     CGFloat baseline = self.chartOrigin.y;
@@ -1103,7 +1103,7 @@ typedef struct {
     }
 }
 
-/// 将同侧连续点闭合到各自的累计基底，避免正负色带跨过别的系列。
+/// Close continuous runs against their own cumulative baseline to keep positive and negative bands within their series.
 - (void)buildStackedPath:(UIBezierPath *)path area:(UIBezierPath *)area points:(NSData *)points
                    bases:(NSData *)bases selection:(const uint8_t *)keep stepMode:(JHLineChartStepMode)stepMode {
     const CGPoint *coordinates = points.bytes;
@@ -1163,7 +1163,7 @@ typedef struct {
     }
 }
 
-/// 给生成的轮廓配置颜色和既有动画，切换绘制模式时仍沿用同一图层生命周期。
+/// Apply colors and existing animations to the path and preserve the layer lifecycle across render modes.
 - (void)addStroke:(UIBezierPath *)path area:(UIBezierPath *)area series:(NSUInteger)index duration:(NSTimeInterval)duration {
     if (path.empty) return;
     if (area) {
@@ -1198,7 +1198,7 @@ typedef struct {
     [_layerArr addObject:stroke];
 }
 
-/// 本轮动画完成时一次性放置全部顶点。
+/// Place all point markers together when the current animation finishes.
 - (void)drawPoint {
     _isEndAnimation = YES;
     if (!_hasPoint || ![self drawDenseMarkerLayer]) {
@@ -1208,7 +1208,7 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
-/// 创建独立画布，图层坐标和点数据共用图表的坐标系。
+/// Create a separate canvas whose layer coordinates match the chart's point coordinates.
 - (void)addMarkerLayerInArea:(CGRect)area colors:(NSArray *)colors scale:(CGFloat)scale {
     JHLineMarkerLayer *layer = [JHLineMarkerLayer layer];
     layer.series = _pointSeries;
@@ -1222,7 +1222,7 @@ typedef struct {
     [layer setNeedsDisplay];
 }
 
-/// 沿长边切分大画布。每块绘制与其相交的圆点，跨边界的圆点保持完整。
+/// Split large canvases along their longest edge and draw all intersecting dots in each tile so edge dots stay intact.
 - (BOOL)addMarkerLayersInArea:(CGRect)area colors:(NSArray *)colors scale:(CGFloat)scale {
     if (area.size.width * area.size.height * scale * scale <= JHLineMarkerMaxTilePixels) {
         [self addMarkerLayerInArea:area colors:colors scale:scale];
@@ -1242,7 +1242,7 @@ typedef struct {
     return YES;
 }
 
-/// 按标记实际范围选择画布，限制单块和整张图表的像素数。
+/// Size the canvas to marker bounds and cap pixel counts for individual tiles and the whole chart.
 - (BOOL)drawDenseMarkerLayer {
     NSUInteger count = 0;
     for (NSData *points in _pointSeries) count += JHLinePointCount(points);
@@ -1286,7 +1286,7 @@ typedef struct {
     return [self addMarkerLayersInArea:area colors:colors scale:scale];
 }
 
-/// 少量标记或超大绘制范围保留矢量图层。
+/// Keep vector layers for sparse markers or very large ranges.
 - (void)drawVectorMarkers {
     for (NSUInteger i = 0; i < _pointSeries.count; i++) {
         UIColor *color = i < _pointColorArr.count ? _pointColorArr[i] : UIColor.orangeColor;
@@ -1311,7 +1311,7 @@ typedef struct {
     }
 }
 
-/// 同一组不透明标记共用一条路径，保留每个采样点及其原始坐标。
+/// Combine opaque markers in one path while preserving every sample's original coordinate.
 - (void)drawCombinedMarkers:(NSData *)points color:(UIColor *)color {
     CGMutablePathRef path = CGPathCreateMutable();
     const CGPoint *coordinates = points.bytes;
@@ -1333,7 +1333,7 @@ typedef struct {
     [_layerArr addObject:markers];
 }
 
-/// 尝试在点的上下两侧放置说明。已经占用的位置留给先绘制的数据系列。
+/// Try placing labels above and below points, giving earlier series priority for occupied space.
 - (CGRect)labelRectForPoint:(CGPoint)point size:(CGSize)size occupied:(NSArray<NSValue *> *)occupied {
     CGRect rect = CGRectMake(point.x - size.width / 2, point.y - size.height - 3, size.width, size.height);
     for (NSUInteger attempt = 0; attempt < 2; attempt++) {
@@ -1350,7 +1350,7 @@ typedef struct {
     return CGRectNull;
 }
 
-/// 按原始下标绘制引导线及数据说明；后续重绘沿用同一轮数据。
+/// Draw guide lines and data labels by source index and reuse the same snapshot on redraw.
 - (void)drawPositionLineWithContext:(CGContextRef)context {
     if (!_showValueLeadingLine && !_showPointDescription) return;
     NSMutableArray *occupied = [NSMutableArray array];
@@ -1364,7 +1364,7 @@ typedef struct {
         for (NSUInteger i = 0; i < count; i++) {
             CGPoint p = coordinates[i];
             if (!isfinite(p.y)) continue;
-            // 点的间距小于文字和虚线需要的空间时，保留点和曲线，稀疏绘制说明。
+            // Thin labels when adjacent points are too close for text and dashed guides, while keeping points and curves.
             if (dense && p.x < nextAnnotationX) continue;
             nextAnnotationX = p.x + JHMinimumAnnotationSpacing;
             if (_showValueLeadingLine) {
@@ -1387,7 +1387,7 @@ typedef struct {
     }
 }
 
-/// 将业务坐标归一化一次，平移缩放不再逐点转换 NSDate。
+/// Normalize domain coordinates once and reuse them during panning and zooming.
 - (void)prepareContinuousAxis {
     _continuousCoordinates = nil;
     if ([self hasNegativeX] || !_xValues.count) return;
@@ -1411,7 +1411,7 @@ typedef struct {
     _continuousCoordinates = data;
 }
 
-/// 保留分类轴文字，日期只在生成可见刻度或选择提示时格式化。
+/// Keep category text and format dates only for visible ticks or selection readouts.
 - (id)displayLabelAtIndex:(NSUInteger)index {
     id label = _xLabels[index];
     if (!_continuousCoordinates) return label;
@@ -1421,13 +1421,13 @@ typedef struct {
         [NSDateFormatter localizedStringFromDate:label dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
 }
 
-/// 读取连续坐标或兼容分类下标。
+/// Read continuous coordinates or legacy category indexes.
 - (double)axisFractionAtIndex:(NSUInteger)index {
     if (_continuousCoordinates) return ((const double *)_continuousCoordinates.bytes)[index];
     return _xLabels.count > 1 ? index / (double)(_xLabels.count - 1) : 0;
 }
 
-/// 搜索范围端点，重复 X 值保留明确的左右边界。
+/// Find viewport endpoints with distinct left and right bounds for duplicate X values.
 - (NSUInteger)axisIndexForFraction:(double)value upper:(BOOL)upper {
     NSUInteger first = 0, last = _xLabels.count;
     while (first < last) {
@@ -1439,7 +1439,7 @@ typedef struct {
     return first;
 }
 
-/// 绘制多保留两端相邻样本，让跨视口边缘的线段连续。
+/// Include a neighboring sample at each end so lines remain continuous across viewport edges.
 - (NSRange)viewportIndexesIncludingNeighbors:(BOOL)neighbors {
     if (!_enablesViewportInteraction || [self hasNegativeX]) return NSMakeRange(0, _xLabels.count);
     NSUInteger first = [self axisIndexForFraction:_viewportStart upper:NO];
@@ -1449,7 +1449,7 @@ typedef struct {
     return NSMakeRange(first, last - first);
 }
 
-/// 合并同一帧到达的手势事件，保留全局 Y 轴刻度。
+/// Coalesce gesture events within a frame and preserve the global Y-axis scale.
 - (BOOL)setViewportFromFraction:(double)start toFraction:(double)end {
     if (!isfinite(start) || !isfinite(end) || start < 0 || end > 1 || end - start < 0.000001) return NO;
     if (_viewportStart != start || _viewportEnd != end) {
@@ -1461,7 +1461,7 @@ typedef struct {
     return YES;
 }
 
-/// 只为选择了交互的调用方安装识别器。
+/// Install recognizers only when the caller opts into interaction.
 - (void)setEnablesViewportInteraction:(BOOL)enabled {
     if (_enablesViewportInteraction == enabled) return;
     _enablesViewportInteraction = enabled;
@@ -1484,7 +1484,7 @@ typedef struct {
     [self setNeedsLayout];
 }
 
-/// 横向浏览不截获父滚动视图的纵向滑动。
+/// Allow horizontal browsing without taking vertical gestures from the parent scroll view.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     BOOL pan = [gesture isKindOfClass:UIPanGestureRecognizer.class];
     if (![_lineGestures containsObject:gesture] || (!pan && ![gesture isKindOfClass:UIPinchGestureRecognizer.class])) {
@@ -1498,7 +1498,7 @@ typedef struct {
     return YES;
 }
 
-/// 手势位移映射到当前窗口覆盖的业务范围。
+/// Map gesture movement to the current viewport's data domain.
 - (void)handleLinePan:(UIPanGestureRecognizer *)gesture {
     if ([self hasNegativeX]) return;
     if (_enablesRangeSelection) {
@@ -1516,7 +1516,7 @@ typedef struct {
     }
 }
 
-/// 双指缩放保持手指中心处的数据值稳定。
+/// Keep the value at the center of the pinch stable while zooming.
 - (void)handleLinePinch:(UIPinchGestureRecognizer *)gesture {
     if ([self hasNegativeX]) return;
     double anchor = ([gesture locationInView:self].x - self.chartOrigin.x) / MAX(1, _xLength - kXandYSpaceForSuperView);
@@ -1532,13 +1532,13 @@ typedef struct {
     }
 }
 
-/// 保持窗口宽度并在两端停止。
+/// Preserve the window width and clamp at either end.
 - (void)shiftViewportTo:(double)start span:(double)span {
     start = MAX(0, MIN(1 - span, start));
     [self setViewportFromFraction:start toFraction:MIN(1, start + span)];
 }
 
-/// 单击或长按拖动时检查原始数据。
+/// Inspect source data on a tap or while dragging after a long press.
 - (void)inspectLine:(UIGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged ||
         ([gesture isKindOfClass:UITapGestureRecognizer.class] && gesture.state == UIGestureRecognizerStateEnded)) {
@@ -1546,7 +1546,7 @@ typedef struct {
     }
 }
 
-/// 在每个已投影系列里二分定位附近的样本，按屏幕距离选择系列。
+/// Binary-search nearby samples in each projected series and choose by screen distance.
 - (BOOL)selectSampleNearPoint:(CGPoint)point {
     CGRect plot = CGRectMake(CGRectGetMinX(self.bounds) + self.contentInsets.left,
                              CGRectGetMinY(self.bounds) + self.contentInsets.top, _xLength, _yLength);
@@ -1591,7 +1591,7 @@ typedef struct {
     return YES;
 }
 
-/// 选择提示复用两个图层，避免拖动时重新绘制数据系列。
+/// Reuse two layers for the selection readout so dragging does not redraw the data series.
 - (void)showSelectionAtPoint:(CGPoint)point plot:(CGRect)plot text:(id)text {
     if (!_selectionGuide) {
         _selectionGuide = [CAShapeLayer layer];
@@ -1633,7 +1633,7 @@ typedef struct {
     [CATransaction commit];
 }
 
-/// 阶梯折线在左端、中点或右端发生变化。
+/// Place the step transition at the left edge, midpoint, or right edge.
 - (void)appendSegment:(UIBezierPath *)path from:(CGPoint)start to:(CGPoint)end
                 scale:(CGFloat)scale stepMode:(JHLineChartStepMode)stepMode {
     if (stepMode == JHLineChartStepModeNone) {
@@ -1646,7 +1646,7 @@ typedef struct {
     [path addLineToPoint:end];
 }
 
-/// 为 VoiceOver 提供原始值和真实时间或数值坐标。
+/// Expose original values and actual date or numeric coordinates to VoiceOver.
 - (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
     NSArray *axis = _xLabels;
     if (!_continuousCoordinates && [axis.firstObject isKindOfClass:NSNumber.class]) {
@@ -1663,7 +1663,7 @@ typedef struct {
     }];
 }
 
-/// 缓存每块的极值和断点。连续缩放过程中只重新投影可见块。
+/// Cache extrema and gaps per block, reprojecting only visible blocks during zooming.
 - (void)prepareViewportExtrema {
     NSMutableArray *allValues = [NSMutableArray arrayWithCapacity:_displaySeries.count];
     NSMutableArray *allBlocks = [NSMutableArray arrayWithCapacity:_displaySeries.count];
@@ -1694,7 +1694,7 @@ typedef struct {
     _viewportBlocks = allBlocks;
 }
 
-/// 使用正常折线的轴刻度投影原始样本。
+/// Project original samples with the standard line chart axes.
 - (CGPoint)viewportPointForSeries:(NSUInteger)series index:(NSUInteger)index {
     const double *values = _viewportRawValues[series].bytes;
     double value = values[index];
@@ -1704,7 +1704,7 @@ typedef struct {
     return CGPointMake([self xForIndex:index], y);
 }
 
-/// 完全落在一个物理像素列内的块只保留首尾与极值。有断点或跨列的块逐点处理。
+/// For blocks within one device-pixel column, keep endpoints and extrema. Process each point in blocks that cross columns or include gaps.
 - (NSData *)sampledViewportPointsForSeries:(NSUInteger)series start:(NSUInteger)start end:(NSUInteger)end {
     const JHLineViewportBlock *blocks = _viewportBlocks[series].bytes;
     CGFloat scale = MAX(1, _renderedScale);
@@ -1729,7 +1729,7 @@ typedef struct {
     return data;
 }
 
-/// 路径抽样时以源数据二分命中，各个系列仍可选到真实点。
+/// When paths are sampled, binary-search source data so each series still selects the original point.
 - (BOOL)selectOriginalViewportPoint:(CGPoint)point plot:(CGRect)plot {
     double fraction = _viewportStart + (point.x - self.chartOrigin.x) /
         MAX(1, _xLength - kXandYSpaceForSuperView) * (_viewportEnd - _viewportStart);
@@ -1770,17 +1770,17 @@ typedef struct {
     return YES;
 }
 
-/// VoiceOver 可逐个读取原始样本，即使音频图表使用抽样。
+/// Let VoiceOver read every original sample even when the audio graph is downsampled.
 - (void)accessibilityIncrement {
     [self moveAccessibilitySampleBy:1];
 }
 
-/// 反向浏览同一个原始序列。
+/// Browse the same original series in reverse.
 - (void)accessibilityDecrement {
     [self moveAccessibilitySampleBy:-1];
 }
 
-/// 按原始索引报告每个有效系列的数值。
+/// Report valid series values by original index.
 - (void)moveAccessibilitySampleBy:(NSInteger)delta {
     if (!_displaySeries.count || !_xLabels.count) return;
     NSInteger position = MAX(0, MIN((NSInteger)_xLabels.count - 1, _accessibilitySampleIndex + delta));
@@ -1797,13 +1797,13 @@ typedef struct {
     self.accessibilityValue = [parts componentsJoinedByString:@", "];
 }
 
-/// 长度和类型统一校验，日期与数值坐标不能混用。
+/// Validate coordinate count and type, rejecting mixed dates and numbers.
 static double JHLineDomainValue(id value, BOOL dates) {
     if (dates) return [value isKindOfClass:NSDate.class] ? [value timeIntervalSinceReferenceDate] : NAN;
     return [value isKindOfClass:NSNumber.class] ? [value doubleValue] : NAN;
 }
 
-/// 把业务坐标映射到当前提交的数据域。
+/// Map a domain coordinate into the submitted data range.
 - (double)fractionForDomainValue:(id)value {
     if (!_continuousCoordinates) return NAN;
     BOOL dates = [_xLabels.firstObject isKindOfClass:NSDate.class];
@@ -1818,7 +1818,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     return (x - first) / (last - first);
 }
 
-/// 获取屏幕 X 对应的最近样本，可将搜索范围限制在视口内。
+/// Find the sample nearest a screen X coordinate, optionally restricting the search to the viewport.
 - (NSUInteger)nearestIndexForFraction:(double)fraction range:(NSRange)range {
     if (!range.length || !isfinite(fraction)) return NSNotFound;
     NSUInteger next = [self axisIndexForFraction:fraction upper:NO];
@@ -1827,7 +1827,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     return [self axisFractionAtIndex:next] - fraction < fraction - [self axisFractionAtIndex:next - 1] ? next : next - 1;
 }
 
-/// 已显示的系列范围保留原索引，缺测和隐藏项跳过。
+/// Keep original indexes for displayed series and skip missing or hidden entries.
 - (NSDictionary<NSNumber *, NSNumber *> *)visibleValuesAtIndex:(NSUInteger)index {
     NSMutableDictionary *values = [NSMutableDictionary dictionary];
     for (NSUInteger series = 0; series < _displaySeries.count; series++) {
@@ -1839,25 +1839,25 @@ static double JHLineDomainValue(id value, BOOL dates) {
     return values;
 }
 
-/// 公开名称优先，语音名称和默认名称用作回退。
+/// Prefer public series names, falling back to spoken and default names.
 - (NSString *)nameForSeries:(NSUInteger)series {
     if (series < _seriesNames.count) return _seriesNames[series];
     if (series < self.chartAccessibilitySeriesNames.count) return self.chartAccessibilitySeriesNames[series];
     return [NSString stringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)series + 1];
 }
 
-/// 朗读可以单独指定名称，其他情况下与图例一致。
+/// Allow a separate spoken name. Otherwise, use the legend name.
 - (NSString *)accessibilityNameForSeries:(NSUInteger)series {
     if (series < self.chartAccessibilitySeriesNames.count) return self.chartAccessibilitySeriesNames[series];
     return [self nameForSeries:series];
 }
 
-/// 复用描边颜色，使图例和读取提示保持一致。
+/// Reuse stroke colors in the legend and selection readout.
 - (UIColor *)colorForLineSeries:(NSUInteger)series {
     return series < _valueLineColorArr.count ? _valueLineColorArr[series] : UIColor.orangeColor;
 }
 
-/// 用户选点同时通知旧接口和按业务坐标对齐的新接口。
+/// Notify both the legacy tap callback and the domain-aligned callback on user selection.
 - (void)presentSelection:(NSUInteger)index series:(NSUInteger)series value:(double)value
                    point:(CGPoint)point plot:(CGRect)plot notify:(BOOL)notify {
     NSDictionary *values = (_showsAllSeriesInSelection || _domainSelectionHandler) ? [self visibleValuesAtIndex:index] : nil;
@@ -1883,13 +1883,13 @@ static double JHLineDomainValue(id value, BOOL dates) {
     if (_domainSelectionHandler) _domainSelectionHandler(self, domain, values);
 }
 
-/// 清除点读数，使目标图没有对应样本时不会显示旧选择。
+/// Clear the readout so a linked chart without a corresponding sample does not show a stale selection.
 - (void)clearPointSelection {
     _selectionGuide.hidden = YES;
     _selectionText.hidden = YES;
 }
 
-/// 按实际坐标联动，避免转发程序选择形成循环。
+/// Synchronize by domain coordinate without re-emitting programmatic selections.
 - (BOOL)selectXValue:(id)xValue {
     [self layoutIfNeeded];
     [self clearPointSelection];
@@ -1917,13 +1917,13 @@ static double JHLineDomainValue(id value, BOOL dates) {
     return YES;
 }
 
-/// 选择图层与视口使用相同的绘图区。
+/// Use the viewport's plot rectangle for the selection layer.
 - (CGRect)selectionPlot {
     return CGRectMake(CGRectGetMinX(self.bounds) + self.contentInsets.left,
                       CGRectGetMinY(self.bounds) + self.contentInsets.top, _xLength, _yLength);
 }
 
-/// 同步选区用原始 X 端点，兼容不同采样频率。
+/// Synchronize selected ranges using original X endpoints across differing sample rates.
 - (BOOL)selectXRangeFrom:(id)lower to:(id)upper {
     [self layoutIfNeeded];
     double first = [self fractionForDomainValue:lower], last = [self fractionForDomainValue:upper];
@@ -1940,7 +1940,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     return YES;
 }
 
-/// 移除显式选区。
+/// Clear the explicit range selection.
 - (void)clearXRangeSelection {
     _highlightedRange = NSMakeRange(0, 0);
     _highlightStart = NAN;
@@ -1950,7 +1950,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     _rangeAnchor = NSNotFound;
 }
 
-/// 选区随缩放投影并裁剪到实际数据窗口。
+/// Reproject the selected range on zoom and clip it to the active data window.
 - (void)drawSelectedRange {
     if (!isfinite(_highlightStart) || !_xLabels.count || [self hasNegativeX]) {
         _rangeLayer.hidden = YES;
@@ -1975,7 +1975,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     [CATransaction commit];
 }
 
-/// 单指在选区模式下拖动，结束后报告闭区间的两端。
+/// In range mode, drag with one finger and report both ends of the closed interval when the gesture ends.
 - (void)handleRangePan:(UIPanGestureRecognizer *)gesture {
     CGPoint point = [gesture locationInView:self];
     CGRect plot = [self selectionPlot];
@@ -2000,7 +2000,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     }
 }
 
-/// 以独立视图提供触摸和 VoiceOver 都能操作的图例按钮。
+/// Provide separate legend buttons that support both touch and VoiceOver.
 - (UIScrollView *)seriesLegendView {
     if (!_legendScroll) {
         _legendScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
@@ -2010,7 +2010,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     return _legendScroll;
 }
 
-/// 当前显示状态与系列名同步到图例。
+/// Update the legend with current visibility and series names.
 - (void)updateSeriesLegend {
     if (!_legendScroll) return;
     NSMutableArray *style = [NSMutableArray arrayWithCapacity:_displaySeries.count];
@@ -2045,7 +2045,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     _legendScroll.contentSize = CGSizeMake(x, 44);
 }
 
-/// 开关通过同一个公开属性生效。
+/// Apply toggles through the same public visibility property.
 - (void)toggleLegendSeries:(UIButton *)button {
     NSMutableIndexSet *hidden = [_hiddenSeriesIndexes mutableCopy] ?: [NSMutableIndexSet indexSet];
     if ([hidden containsIndex:button.tag]) [hidden removeIndex:button.tag];
@@ -2053,34 +2053,34 @@ static double JHLineDomainValue(id value, BOOL dates) {
     self.hiddenSeriesIndexes = hidden;
 }
 
-/// 重新投影可见系列，自动轴与堆叠总量也跟随图例。
+/// Reproject visible series and update automatic axes and stack totals when the legend changes.
 - (void)setHiddenSeriesIndexes:(NSIndexSet *)indexes {
     if (_hiddenSeriesIndexes == indexes || [_hiddenSeriesIndexes isEqual:indexes]) return;
     _hiddenSeriesIndexes = [indexes copy];
     if (_displaySeries) [self refreshSubmittedSeriesWithDuration:0];
 }
 
-/// 将系列名称即时同步到图例和 VoiceOver。
+/// Synchronize series names with the legend and VoiceOver immediately.
 - (void)setSeriesNames:(NSArray<NSString *> *)names {
     _seriesNames = [names copy];
     [self updateSeriesLegend];
     [self invalidateChartAccessibility];
 }
 
-/// 外部替换 X 后结束当前流，下一次追加重新使用新的数据源。
+/// End the current stream when the caller replaces X values. Use the new data source for subsequent appends.
 - (void)setXValues:(NSArray *)xValues {
     _streamX = nil;
     _streamSeries = nil;
     _xValues = [xValues copy];
 }
 
-/// 公开数组保留值语义，调用方不会观察到途中的流式写入。
+/// Give public arrays value semantics so callers never observe a partial streaming write.
 - (NSArray *)xValues { return [_xValues copy]; }
 
-/// 流式数据由图表维护，读取时返回稳定快照以保护内部数组。
+/// Keep streaming data internal and return stable snapshots on read.
 - (NSArray *)valueArr { return _streamSeries ? [self snapshotSeries:_streamSeries] : _valueArr; }
 
-/// 在修改图表数据前，将本批原值转换成有限数字或缺测值。
+/// Convert batch values to finite numbers or missing entries before mutating chart data.
 static NSArray *JHLineStreamBatch(NSArray *batch) {
     NSMutableArray *samples = [NSMutableArray arrayWithCapacity:batch.count];
     for (id value in batch) {
@@ -2096,7 +2096,7 @@ static NSArray *JHLineStreamBatch(NSArray *batch) {
     return samples;
 }
 
-/// 追加时让标签随原始样本移动，新样本默认显示其业务坐标。
+/// Keep labels attached to their samples when appending. New labels default to their domain coordinates.
 - (void)appendStreamLabels:(NSUInteger)count afterSamples:(NSUInteger)previousCount dropping:(NSUInteger)expiredCount {
     if (!_hasExplicitXLabels || !_xLineDataArr.count) return;
     NSMutableArray *labels = [_xLineDataArr mutableCopy];
@@ -2110,7 +2110,7 @@ static NSArray *JHLineStreamBatch(NSArray *batch) {
     _xLineDataArr = [labels copy];
 }
 
-/// 追加只写入新批次，容量溢出时按批丢弃最早的数据。
+/// Write only the new batch and drop the oldest samples together when capacity is exceeded.
 - (BOOL)appendXValues:(NSArray *)xValues seriesValues:(NSArray<NSArray *> *)seriesValues {
     if (!xValues.count || !seriesValues.count || [self hasNegativeX] || [self hasRightAxis]) return NO;
     if (_valueArr.count && _valueArr.count != seriesValues.count) return NO;
@@ -2182,7 +2182,7 @@ static NSArray *JHLineStreamBatch(NSArray *batch) {
     return YES;
 }
 
-/// 修订末点，首次修订时保存现有数据的内部副本。
+/// Update the last point, taking an internal copy on the first revision.
 - (BOOL)replaceLatestSampleValues:(NSArray *)values {
     if (!_xValues.count || !values.count || values.count != _valueArr.count || [self hasNegativeX] || [self hasRightAxis]) return NO;
     NSArray *latest = JHLineStreamBatch(values);

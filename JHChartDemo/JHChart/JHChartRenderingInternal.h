@@ -12,7 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
                         font:(UIFont *)font context:(CGContextRef)context;
 @end
 
-/// 边距耗尽可用空间时返回零面积，避免 CGRect 将负宽高解释成反向绘图区。
+/// Return an empty plot when insets consume the available space, since CGRect normalizes negative dimensions.
 static inline CGRect JHChartInsetPlot(CGRect bounds, UIEdgeInsets insets) {
     CGRect plot = UIEdgeInsetsInsetRect(bounds, insets);
     plot.size.width = MAX(0, plot.size.width);
@@ -20,7 +20,7 @@ static inline CGRect JHChartInsetPlot(CGRect bounds, UIEdgeInsets insets) {
     return plot;
 }
 
-/// 让标签以原锚点对齐，并在可用画布不足时缩短标签框。
+/// Keep the label aligned to its anchor and shrink its frame to fit the canvas.
 static inline CGRect JHChartFrameInsideBounds(CGRect frame, CGRect bounds) {
     frame.size.width = MIN(frame.size.width, bounds.size.width);
     frame.size.height = MIN(frame.size.height, bounds.size.height);

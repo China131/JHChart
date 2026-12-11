@@ -3,7 +3,7 @@
 
 @implementation JHGanttTask
 
-/// 仅接受有序日期及可用于绘制的进度值。
+/// Accept ordered dates and drawable progress values.
 - (instancetype)initWithTitle:(NSString *)title startDate:(NSDate *)startDate endDate:(NSDate *)endDate
                        progress:(double)progress {
     if (!startDate || !endDate || !isfinite(startDate.timeIntervalSinceReferenceDate) ||
@@ -39,19 +39,19 @@ typedef struct {
 
 @implementation JHGanttChart
 
-/// 初始化代码创建的甘特图。
+/// Initialize a programmatically created Gantt chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureGantt];
     return self;
 }
 
-/// 归档后的甘特图也具有相同的标签、默认颜色和手势。
+/// Restore labels, default colors, and gestures when decoding a Gantt chart.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureGantt];
     return self;
 }
 
-/// 配置日期、标题、排期条与依赖线所用的共同绘制样式。
+/// Configure shared styling for dates, titles, task bars, and dependencies.
 - (void)configureGantt {
     self.backgroundColor = UIColor.whiteColor;
     self.contentMode = UIViewContentModeRedraw;
@@ -63,14 +63,14 @@ typedef struct {
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)]];
 }
 
-/// 从当前快照读取原始行的有效任务。
+/// Read the valid task at its original row in the current snapshot.
 - (JHGanttTask *)taskAtIndex:(NSUInteger)index {
     if (index >= _renderedTasks.count) return nil;
     id task = _renderedTasks[index];
     return [task isKindOfClass:JHGanttTask.class] ? task : nil;
 }
 
-/// 提交任务快照，日期轴覆盖起止范围。仅有一个里程碑时仍保留非零坐标域。
+/// Submit the task snapshot and span the start and end dates. Keep a nonzero date domain for a single milestone.
 - (void)showAnimation {
     _renderedTasks = [_tasks copy];
     _renderedPredecessors = _predecessorsByTaskIndex ? [[NSDictionary alloc] initWithDictionary:_predecessorsByTaskIndex copyItems:YES] : nil;
@@ -100,7 +100,7 @@ typedef struct {
     [self presentChartContent:_renderedTasks.count > 0];
 }
 
-/// 默认日期格式按展示粒度、地区和时区复用，变化时重新建立。
+/// Reuse the default date formatter until display granularity, locale, or time zone changes.
 - (NSDateFormatter *)defaultFormatterForIntraday:(BOOL)intraday {
     NSDateFormatterStyle dateStyle = intraday ? NSDateFormatterNoStyle : NSDateFormatterShortStyle;
     NSLocale *locale = NSLocale.currentLocale;
@@ -117,7 +117,7 @@ typedef struct {
     return _defaultFormatter;
 }
 
-/// 清空显示内容，保留最后传入的配置。
+/// Clear the displayed chart and keep the last provided settings.
 - (void)clear {
     [super clear];
     _renderedTasks = nil;
@@ -128,20 +128,20 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
-/// 左侧为任务标题保留空间，右侧是线性时间轴。
+/// Reserve the left side for task titles and the right side for the linear timeline.
 - (CGRect)timelineRect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     CGFloat titleWidth = MAX(0, MIN(112, plot.size.width * 0.32));
     return CGRectMake(plot.origin.x + titleWidth, plot.origin.y, MAX(0, plot.size.width - titleWidth), MAX(0, plot.size.height));
 }
 
-/// 保留里程碑的半宽，使时间轴首尾的标记也能完整显示。
+/// Inset the timeline by a milestone's half-width so endpoint markers fit.
 - (CGFloat)xForFraction:(double)fraction inPlot:(CGRect)plot {
     CGFloat padding = MIN(6, plot.size.width / 4);
     return plot.origin.x + padding + (plot.size.width - padding * 2) * fraction;
 }
 
-/// 依据日期的时间间隔计算横向位置。
+/// Map horizontal position from the elapsed time between dates.
 - (CGFloat)xForDate:(NSDate *)date inPlot:(CGRect)plot {
     NSTimeInterval time = date.timeIntervalSinceReferenceDate, span = _lastTime - _firstTime;
     double fraction = isfinite(span) ? (time - _firstTime) / span :
@@ -149,7 +149,7 @@ typedef struct {
     return [self xForFraction:fraction inPlot:plot];
 }
 
-/// 任务条和里程碑使用相同的行中心，依赖线与命中检测复用其矩形。
+/// Center task bars and milestones on their rows and share their frames with dependency drawing and hit testing.
 - (JHGanttTaskFrame)frameForTask:(JHGanttTask *)task index:(NSUInteger)index inPlot:(CGRect)plot {
     if (!task) return (JHGanttTaskFrame){CGRectNull, NO};
     CGFloat rowHeight = plot.size.height / _renderedTasks.count;
@@ -164,7 +164,7 @@ typedef struct {
     return (JHGanttTaskFrame){CGRectMake(x, y - height / 2, MAX(0, end - x), height), NO};
 }
 
-/// 在同一个时间轴投影中，每行任务只计算一次屏幕矩形。
+/// Compute each task's screen rectangle once per timeline projection.
 - (NSData *)taskFramesInPlot:(CGRect)plot {
     if (_taskFrames && CGRectEqualToRect(_framePlot, plot)) return _taskFrames;
     NSUInteger count = _renderedTasks.count;
@@ -176,7 +176,7 @@ typedef struct {
     return data;
 }
 
-/// 用真实图形的边界进行点击定位，避免在里程碑外角误选。
+/// Hit-test the actual shape to exclude the empty corners around milestones.
 - (NSUInteger)taskIndexAtPoint:(CGPoint)point {
     CGRect plot = [self timelineRect];
     if (!_renderedTasks.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
@@ -194,7 +194,7 @@ typedef struct {
     return index;
 }
 
-/// 在同一快照上返回点击对应的任务和原始索引。
+/// Return the tapped task and original index from the same rendered snapshot.
 - (void)handleTap:(UITapGestureRecognizer *)tap {
     id<JHGanttChartDelegate> delegate = self.delegate;
     if (![delegate respondsToSelector:@selector(ganttChart:didSelectTask:index:)]) return;
@@ -202,7 +202,7 @@ typedef struct {
     if (index != NSNotFound) [delegate ganttChart:self didSelectTask:[self taskAtIndex:index] index:index];
 }
 
-/// 绘制单条完工到开工的依赖线，箭头朝向后置任务的起点。
+/// Draw a finish-to-start dependency with its arrow pointing at the dependent task's start.
 - (void)drawDependenciesInPlot:(CGRect)plot frames:(const JHGanttTaskFrame *)frames context:(CGContextRef)context {
     CGContextSetLineWidth(context, 1);
     CGContextSetStrokeColorWithColor(context, _dependencyColor.CGColor);
@@ -227,7 +227,7 @@ typedef struct {
     }];
 }
 
-/// 排期需要区分进度，例如 40% 进度只占任务条前 40%，里程碑绘制为菱形。
+/// Fill only the completed portion of a task bar and draw milestones as diamonds.
 - (void)drawTask:(JHGanttTask *)task layout:(JHGanttTaskFrame)layout context:(CGContextRef)context {
     CGRect frame = layout.frame;
     if (layout.milestone) {
@@ -247,7 +247,7 @@ typedef struct {
     }
 }
 
-/// 在相同的时间坐标上绘制依赖、任务进度和时间标签。
+/// Draw dependencies, progress, and date labels in the same time coordinates.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self timelineRect];
     if (!_renderedTasks.count || CGRectIsEmpty(plot)) return;
@@ -281,7 +281,7 @@ typedef struct {
     } context:context];
 }
 
-/// 相同时间轴上的刻度可用于进度刷新和旋转，日期样式或范围变化时重新格式化。
+/// Reuse timeline labels on progress updates and rotation. Reformat them when the date style or range changes.
 - (NSArray<NSString *> *)ganttTimeTicks {
     if (!_renderedTicks) {
         NSMutableArray<NSString *> *ticks = [NSMutableArray arrayWithCapacity:5];

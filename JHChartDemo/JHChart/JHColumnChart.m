@@ -2,8 +2,8 @@
 //  JHColumnChart.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/5/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/5/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHColumnChart.h"
@@ -16,7 +16,7 @@ static const NSUInteger JHColumnViewportThreshold = 64;
 static const NSUInteger JHColumnsPerTile = 16;
 static const NSUInteger JHColumnDetachedLayerBudget = 192;
 
-/// 统计分类名的显式换行，普通单行标签无需做文字排版。
+/// Count explicit line breaks in category names and skip text layout for single-line labels.
 static NSUInteger JHColumnCategoryLineCount(NSString *text) {
     NSUInteger count = 0, end = 0;
     while (end < text.length) {
@@ -26,7 +26,7 @@ static NSUInteger JHColumnCategoryLineCount(NSString *text) {
     return count;
 }
 
-/// 冻结已提交的数值，复用未变化的不可变数组，滚入新柱时仍使用相同的数据。
+/// Freeze submitted values and reuse unchanged immutable arrays so newly visible columns use the same data.
 static NSArray *JHColumnValues(NSArray *values, double unit, double missing, double *largest) {
     NSMutableArray *changed = nil;
     NSUInteger count = values.count;
@@ -52,7 +52,7 @@ static NSArray *JHColumnValues(NSArray *values, double unit, double missing, dou
     return [(changed ?: values) copy];
 }
 
-/// 坐标使用缩放单位，标签还原原始量级；超出 double 上限的堆叠总量按科学计数法显示。
+/// Use scaled units for coordinates and original units for labels. Show totals beyond the double range in scientific notation.
 static NSString *JHColumnLabel(double scaled, double unit, BOOL fixedDecimals) {
     double value = scaled * unit;
     if (!isfinite(value)) {
@@ -87,7 +87,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 @implementation JHColumnOverlayLayer
 
-/// 分组坐标按滚动方向递增，二分查找视口附近的折点。
+/// Group coordinates increase along the scroll direction, so use binary search to find points near the viewport.
 - (NSUInteger)indexAtOrAfter:(CGFloat)position {
     NSUInteger first = 0, end = _points.count;
     while (first < end) {
@@ -99,7 +99,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     return first;
 }
 
-/// 只为可见曲线及相邻线段生成矢量路径，半透明折点仍按原顺序叠加。
+/// Build paths for the visible line and neighboring segments, keeping translucent point markers in their original order.
 - (void)updateVisiblePaths {
     CGRect frame = self.frame;
     CGFloat minimum = _horizontal ? CGRectGetMinY(frame) : CGRectGetMinX(frame);
@@ -161,22 +161,22 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 @interface JHColumnChart ()<JHColumnItemActionDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate>
 
-//背景图
+//Background view.
 @property (nonatomic,strong)UIScrollView *BGScrollView;
 
-//峰值
+//Peak value.
 @property (nonatomic,assign) CGFloat maxHeight;
 
-//横向最大值
+//Maximum horizontal value.
 @property (nonatomic,assign) CGFloat maxWidth;
 
-//Y轴辅助线数据源
+//Data for the Y-axis grid lines.
 @property (nonatomic,strong)NSMutableArray * yLineDataArr;
 
-//所有的图层数组
+//All layers.
 @property (nonatomic,strong)NSMutableArray * layerArr;
 
-//所有的柱状图数组
+//All column views.
 @property (nonatomic,strong)NSMutableArray * showViewArr;
 
 @property (nonatomic,assign) CGFloat perHeight;
@@ -285,19 +285,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 }
 
 
-/// 为代码创建的柱状图配置默认坐标轴和折线样式。
+/// Configure default axes and line styling for programmatically created column charts.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureColumnDefaults];
     return self;
 }
 
-/// 解档时恢复相同的默认样式。
+/// Restore the same styling when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureColumnDefaults];
     return self;
 }
 
-/// 初始化坐标轴和混合折线的颜色。
+/// Initialize colors for the axes and the overlaid line.
 - (void)configureColumnDefaults {
     _accessibilityCategoryIndex = -1;
     self.isAccessibilityElement = YES;
@@ -310,7 +310,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _lineChartValuePointColor = UIColor.yellowColor;
 }
 
-/// 普通柱取自身数值，堆叠柱取各段之和。
+/// Use the value of a plain column and the sum of segments for a stacked column.
 - (CGFloat)totalForColumn:(id)column {
     if (![column isKindOfClass:NSArray.class]) return [column doubleValue];
     CGFloat sum = 0;
@@ -318,7 +318,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     return sum;
 }
 
-/// 单柱组允许逐组配色，多柱组按组内位置复用颜色。
+/// Single-column groups can use per-group colors. Multi-column groups reuse colors by position.
 - (id)colorsForBar:(id)value row:(NSUInteger)row group:(NSUInteger)group singleColumnGroups:(BOOL)singleColumnGroups {
     NSUInteger index = singleColumnGroups && _columnBGcolorsArr.count == _displayGroups.count ? group : row;
     id colors = index < _columnBGcolorsArr.count ? _columnBGcolorsArr[index] : nil;
@@ -326,20 +326,20 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     return colors ?: UIColor.greenColor;
 }
 
-/// 切换方向时把滚动位置重置到新坐标的起点。
+/// Reset scrolling to the new origin when orientation changes.
 - (void)setOrientation:(JHColumnChartOrientation)orientation {
     if (_orientation == orientation) return;
     _orientation = orientation;
     _BGScrollView.contentOffset = CGPointZero;
 }
 
-/// 按当前边距、柱和折线共同计算比例，避免 setter 调用顺序影响高度。
+/// Derive the scale from the current insets, columns, and line so setter order cannot affect column heights.
 - (void)updateScaleWithBottomMargin:(CGFloat)bottomMargin {
     CGFloat maximum = 0;
     for (NSArray *group in _displayGroups) {
         for (id column in group) {
             if (_valueUnit > 1) {
-                // 极值异号相抵时，柱高可能为零，但每个分段的坐标仍须可表示。
+                // Opposite extremes can cancel to a zero column height, but every segment still needs a representable coordinate.
                 CGPoint range = [self signedRangeForColumn:column];
                 maximum = MAX(maximum, MAX(-range.x, range.y));
             } else {
@@ -358,7 +358,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _perHeight = MAX(0, CGRectGetHeight(self.bounds) - labelSpace - bottomMargin - self.contentInsets.top) / _maxHeight;
 }
 
-/// 极大或极小的数据先用共同单位换算，避免正负跨度、堆叠总量或像素比例溢出。
+/// Normalize extreme values by a common unit to keep the signed range, stack totals, and pixel scale representable.
 - (void)prepareColumnValues {
     double largest = 0;
     _displayGroups = JHColumnValues(_valueArr, 1, 0, &largest);
@@ -376,12 +376,12 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
 }
 
-/// 绘制本次数据，空结果清除上一轮所有柱、标签和折线。
+/// Render the submitted data. An empty result clears the previous columns, labels, and line.
 - (void)showAnimation {
     [self renderChartAnimated:[self effectiveAnimationDuration] > 0 reuseData:NO];
 }
 
-/// 在 Auto Layout 确定尺寸后重新投影柱体。横条单独改变高度时只需调整视口。
+/// Reproject columns once Auto Layout supplies the size. For a height-only change in horizontal mode, update the viewport.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (!_hasRendered) return;
@@ -408,7 +408,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
 }
 
-/// 准备显示快照与可复用瓦片，再交给对应方向绘制。
+/// Prepare the render snapshot and reusable tiles before drawing in the selected orientation.
 - (void)renderChartAnimated:(BOOL)animated reuseData:(BOOL)reuseData {
     NSArray *groups = reuseData ? _displayGroups : nil;
     NSArray *overlay = reuseData ? _displayLineValues : nil;
@@ -466,7 +466,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
 }
 
-/// 计算竖向柱图的边距和坐标，供坐标轴、瓦片和折线共同使用。
+/// Compute vertical chart insets and coordinates for the axes, tiles, and overlaid line.
 - (void)drawVerticalBarsWithCount:(NSUInteger)count singleColumnGroups:(BOOL)singleColumnGroups animated:(BOOL)animated
                    reusableTiles:(BOOL)canReuseTiles oldLine:(NSArray<NSValue *> *)oldLine
                           origin:(CGFloat)oldOrigin scale:(CGFloat)oldScale {
@@ -561,7 +561,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
 }
 
-/// 绘制竖向柱图的轴线、刻度和网格，并按需固定左侧数值轴。
+/// Draw axes, ticks, and grid lines, and pin the left value axis when requested.
 - (void)drawVerticalAxesAtX:(CGFloat)axisX baseline:(CGFloat)baseline tickCount:(NSUInteger)tickCount
                   tickStep:(CGFloat)tickStep tickFont:(UIFont *)tickFont animated:(BOOL)animated {
     UIColor *axisColor = _colorForXYLine ?: UIColor.blackColor;
@@ -623,7 +623,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [self addLayer:gridLayer toHost:_BGScrollView];
 }
 
-/// 轴线和网格共用相同的描边动画，仅使用不同的时长比例。
+/// Animate axes and grid lines with the same stroke animation at different durations.
 - (void)animateVerticalRule:(CAShapeLayer *)rule fraction:(CGFloat)fraction {
     CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
     animation.duration = [self effectiveAnimationDuration] * fraction;
@@ -633,7 +633,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [rule addAnimation:animation forKey:nil];
 }
 
-/// 分类缩放复用分块计划，仅重建可见柱和折线的投影坐标。
+/// Reuse the tile plan during category zoom and reproject only visible columns and the line.
 - (void)mountRescaledTilesWithOldLine:(NSArray<NSValue *> *)oldLine origin:(CGFloat)origin scale:(CGFloat)scale {
     CGFloat ratio = self.categoryScale / scale;
     for (NSValue *value in oldLine) {
@@ -646,7 +646,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (_drawLineValue.count) [self drawOverlayLineAnimated:NO];
 }
 
-/// 在本轮提交数据时完成颜色解析，滚动时沿用原组索引的颜色。
+/// Resolve colors on submission and keep them attached to the original group indexes during scrolling.
 - (NSArray *)displayColorsForGroup:(NSArray *)group index:(NSUInteger)index singleColumnGroups:(BOOL)singleColumnGroups {
     NSMutableArray *colors = [NSMutableArray arrayWithCapacity:group.count];
     for (NSUInteger i = 0; i < group.count; i++) {
@@ -656,7 +656,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     return colors;
 }
 
-/// 柱子与滚动窗口共用原数据的点击坐标。
+/// Use the original data indexes for column hit testing in the scroll view.
 - (void)addBar:(JHColumnItem *)bar toHost:(UIView *)host group:(NSUInteger)group index:(NSUInteger)index {
     bar.delegate = self;
     bar.index = [NSIndexPath indexPathForRow:index inSection:group];
@@ -666,7 +666,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (host == _BGScrollView) [self.showViewArr addObject:bar];
 }
 
-/// 小数据直接绘制，大数据按连续的位置存储渲染任务。
+/// Draw small datasets directly and group render work by contiguous positions for large datasets.
 - (void)addTilesFrom:(CGFloat)start count:(NSUInteger)count animated:(BOOL)animated render:(JHColumnTileRenderer)render {
     if (!count) return;
     if (!_tiles) {
@@ -683,7 +683,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
 }
 
-/// 缓存已经完成布局的离屏分块，按其柱、分段和标签的图层数限制占用。
+/// Cache laid-out offscreen tiles within a budget based on the layer counts of columns, segments, and labels.
 - (void)detachTileForKey:(NSNumber *)key {
     UIView *host = _visibleTiles[key];
     [host removeFromSuperview];
@@ -694,7 +694,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (cost <= JHColumnDetachedLayerBudget) [_detachedTiles setObject:host forKey:key cost:cost];
 }
 
-/// 用二分查找找出预绘制区间，滚回已见分块时复用完整的柱体和标注。
+/// Find tiles to mount with binary search and reuse complete columns and annotations when scrolling back.
 - (void)updateVisibleTilesAnimated:(BOOL)animated {
     if (!_tiles.count) return;
     [self updateOverlayViewport];
@@ -747,7 +747,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (_overlayViewport) [self placeOverlayAboveTiles];
 }
 
-/// 同时保持屏幕和图层快照的叠放顺序，滚动挂载的新柱体留在折线之后。
+/// Preserve stacking order on screen and in snapshots by mounting new columns behind the line.
 - (void)placeOverlayAboveTiles {
     CALayer *parent = _BGScrollView.layer;
     CALayer *last = parent.sublayers.lastObject;
@@ -762,7 +762,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [CATransaction commit];
 }
 
-/// 折线和圆点多预留半个视口，轻微滚动直接复用路径。
+/// Extend the line and markers by half a viewport so small scrolls can reuse the path.
 - (void)updateOverlayViewport {
     if (!_overlayViewport) return;
     CGRect viewport = _BGScrollView.bounds;
@@ -780,12 +780,12 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [CATransaction commit];
 }
 
-/// UIScrollView 每次移动时补齐刚进入视口的内容。
+/// Mount newly visible content when the scroll view moves.
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     [self updateVisibleTilesAnimated:NO];
 }
 
-/// 分别累计同一根柱的正负分段，返回零点两侧的范围。
+/// Sum positive and negative segments separately and return the range on both sides of zero.
 - (CGPoint)signedRangeForColumn:(id)value {
     if (![value isKindOfClass:NSArray.class]) {
         double amount = [value doubleValue];
@@ -800,7 +800,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     return range;
 }
 
-/// 依据共享数据源绘制横向分组条形图，数值范围跨零时可同时比较两侧。
+/// Draw grouped horizontal bars from the shared data and show both sides when the range crosses zero.
 - (void)drawHorizontalBarsWithCount:(NSUInteger)count singleColumnGroups:(BOOL)singleColumnGroups animated:(BOOL)animated
                        reusableTiles:(BOOL)reusableTiles oldLine:(NSArray<NSValue *> *)oldLine origin:(CGFloat)oldOrigin
                                scale:(CGFloat)oldScale {
@@ -899,13 +899,13 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
 }
 
-/// 测量两位小数的数值标签，用左右留白将它们和分类名分开。
+/// Measure two-decimal values and use side margins to separate them from category titles.
 - (CGFloat)horizontalValueLabelWidth:(CGFloat)value font:(UIFont *)font {
     NSString *text = JHColumnLabel(value, _valueUnit, YES);
     return ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width);
 }
 
-/// 正负堆叠分别标注两端累计值。
+/// Label the totals at each end of a signed stack.
 - (void)addHorizontalValue:(CGFloat)value forBar:(CGRect)bar font:(UIFont *)font
                  leftLimit:(CGFloat)leftLimit host:(UIView *)host {
     CGFloat width = CGRectGetWidth(self.bounds);
@@ -920,7 +920,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [self addLayer:label toHost:host];
 }
 
-/// 绘制横条的数值刻度和零值轴，避免和竖向柱图的分类标签混用。
+/// Draw horizontal value ticks and the zero axis independently of vertical category labels.
 - (void)drawHorizontalAxesFrom:(CGFloat)left to:(CGFloat)right top:(CGFloat)top height:(CGFloat)height
                       minValue:(CGFloat)minimum maxValue:(CGFloat)maximum zeroX:(CGFloat)zero {
     UIBezierPath *axes = [UIBezierPath bezierPath];
@@ -968,7 +968,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [self.BGScrollView.layer addSublayer:guides];
 }
 
-/// 统一创建按照数据坐标定位的标签。
+/// Create labels positioned in data coordinates.
 - (CATextLayer *)textLayerWithText:(NSString *)text fontSize:(CGFloat)fontSize frame:(CGRect)frame alignment:(NSString *)alignment {
     CATextLayer *label = [CATextLayer layer];
     label.frame = frame;
@@ -981,13 +981,13 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     return label;
 }
 
-/// 仅将固定图层加入全局缓存，瓦片移出视口时自然回收其内容。
+/// Keep only fixed layers in the global cache, allowing offscreen tiles to release their own content.
 - (void)addLayer:(CALayer *)layer toHost:(UIView *)host {
     [host.layer addSublayer:layer];
     if (host == _BGScrollView) [self.layerArr addObject:layer];
 }
 
-/// 柱顶文字按相同字号测量与绘制，在静态展示时同步添加。
+/// Measure and draw top labels at the same font size, adding them immediately for static charts.
 - (void)addValueLabel:(CGFloat)value aboveColumn:(JHColumnItem *)column font:(UIFont *)font host:(UIView *)host {
     NSString *text = JHColumnLabel(value, _valueUnit, YES);
     CGSize size = [text sizeWithAttributes:@{NSFontAttributeName:font}];
@@ -1002,7 +1002,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [self addLayer:label toHost:host];
 }
 
-/// 仅使用当前分组中心的坐标，折线与折点使用同一组值。
+/// Position the line and its markers with the same values at each group's center.
 - (void)drawOverlayLineAnimated:(BOOL)animated {
     if (_tiles) {
         JHColumnOverlayLayer *viewport = [JHColumnOverlayLayer layer];
@@ -1068,7 +1068,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
 }
 
-/// 移除图表自有内容并释放缓存，取消中的柱动画不能回写旧标签。
+/// Remove chart-owned content and release its caches so canceled animations cannot restore stale labels.
 - (void)clear {
     [super clear];
     [self invalidateChartAccessibility];
@@ -1104,7 +1104,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [_drawLineValue removeAllObjects];
 }
 
-/// 同时兼容两版点击回调。
+/// Support both tap callback versions.
 -(void)columnItem:(JHColumnItem *)item didClickAtIndexPath:(JHIndexPath *)indexPath{
     if (_delegate) {
         if (_lineTap.state == UIGestureRecognizerStateRecognized) return;
@@ -1124,7 +1124,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 
 
-/// 激活柱图叠加折线选点，旧 delegate 继续接收柱体事件。
+/// Enable point selection on the line overlay while retaining legacy column delegate callbacks.
 - (void)setDelegate:(id<JHColumnChartDelegate>)delegate {
     _delegate = delegate;
     if (!_lineTap && [delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)]) {
@@ -1135,19 +1135,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _lineTap.enabled = [delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)];
 }
 
-/// 仅折线标记附近的触点交给折线识别器。
+/// Send touches to the line recognizer only near a line marker.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     return recognizer != _lineTap || [self lineGroupAtPoint:[touch locationInView:self]] != NSNotFound;
 }
 
-/// 标记和柱体重叠时，柱体要等折线识别器失败后才接收此次点击。
+/// When a marker and column overlap, wait for the line recognizer to fail before handling the column tap.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer
         shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
     return recognizer == _lineTap && [other isKindOfClass:UITapGestureRecognizer.class] &&
         [other.view isDescendantOfView:_BGScrollView];
 }
 
-/// 沿分类轴二分到半径左边界，再判断附近标记的屏幕距离。
+/// Find the hit radius's left edge by binary search, then check screen distance to nearby markers.
 - (NSUInteger)linePointIndexAtPoint:(CGPoint)point {
     if (!CGRectContainsPoint(self.bounds, point) ||
         (_pinnedAxis && CGRectContainsPoint(_pinnedAxis.frame, point))) return NSNotFound;
@@ -1175,13 +1175,13 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     return result;
 }
 
-/// 返回与过滤后的折线点对应的原始数据组。
+/// Return the original data group for the filtered line point.
 - (NSUInteger)lineGroupAtPoint:(CGPoint)point {
     NSUInteger index = [self linePointIndexAtPoint:point];
     return index == NSNotFound ? NSNotFound : _lineGroups[index].unsignedIntegerValue;
 }
 
-/// 标记跟随滚动层，复用高亮图层并传回原始数值。
+/// Move the marker with the scroll layer, reuse its highlight layer, and report the original value.
 - (void)selectOverlayPoint:(UITapGestureRecognizer *)tap {
     id<JHColumnChartDelegate> delegate = self.delegate;
     NSUInteger index = [self linePointIndexAtPoint:[tap locationInView:self]];
@@ -1200,7 +1200,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [delegate columnChart:self didSelectLineValue:_originalLineValues[group].doubleValue atGroup:group];
 }
 
-/// 显式启用缩放，避免改变已有滚动嵌套的手势行为。
+/// Require opt-in zoom so existing nested scrolling gestures keep their behavior.
 - (void)setEnablesCategoryZoom:(BOOL)enabled {
     _enablesCategoryZoom = enabled;
     if (enabled && !_categoryPinch) {
@@ -1211,12 +1211,12 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (!enabled) [self removeZoomPreview];
 }
 
-/// 分类轴初始倍率为一。
+/// Start the category axis at a scale of one.
 - (CGFloat)categoryScale {
     return _categoryScale > 0 ? _categoryScale : 1;
 }
 
-/// 保存滚动前的锚点，本帧布局时按新倍率恢复。
+/// Save the anchor before scrolling and restore it at the new scale during layout.
 - (void)setCategoryScale:(CGFloat)scale anchoredAtPoint:(CGPoint)point {
     if (!isfinite(scale) || scale <= 0) return;
     scale = MAX(0.25, MIN(4, scale));
@@ -1232,7 +1232,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [self setNeedsLayout];
 }
 
-/// 低延迟预览复用当前视口，密集数据只在手势结束时重排一次。
+/// Reuse the current viewport for a low-latency preview and lay out dense data once when the gesture ends.
 - (void)pinchCategories:(UIPinchGestureRecognizer *)pinch {
     CGPoint location = [pinch locationInView:self];
     if (pinch.state == UIGestureRecognizerStateBegan) {
@@ -1276,13 +1276,13 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         pinch.state == UIGestureRecognizerStateFailed) [self removeZoomPreview];
 }
 
-/// 取消手势或完成投影后释放预览。
+/// Release the preview after gesture cancellation or reprojection.
 - (void)removeZoomPreview {
     [_zoomPreview removeFromSuperview];
     _zoomPreview = nil;
 }
 
-/// 柱型系列与叠加折线分别进入 VoiceOver 图表描述。
+/// Expose columns and the line overlay as separate series in the VoiceOver chart descriptor.
 - (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
     if (!_displayGroups.count) return nil;
     NSMutableArray *labels = [NSMutableArray arrayWithCapacity:_displayGroups.count];
@@ -1304,17 +1304,17 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         }];
 }
 
-/// VoiceOver 可逐组读取所有原始分段和叠加折线。
+/// Let VoiceOver read the original segments and overlaid line values by group.
 - (void)accessibilityIncrement {
     [self moveAccessibilityCategoryBy:1];
 }
 
-/// 反向浏览分类轴。
+/// Move backward along the category axis.
 - (void)accessibilityDecrement {
     [self moveAccessibilityCategoryBy:-1];
 }
 
-/// 以当前类别为单位报告柱图原始值。
+/// Report the source column values for the current category.
 - (void)moveAccessibilityCategoryBy:(NSInteger)delta {
     if (!_displayGroups.count) return;
     NSUInteger index = (NSUInteger)MAX(0, MIN((NSInteger)_displayGroups.count - 1, _accessibilityCategoryIndex + delta));

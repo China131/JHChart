@@ -16,7 +16,7 @@ typedef NS_ENUM(NSInteger, JHSankeyLayoutError) {
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
-/// 数值必须有限且大于零，起点和终点不能相同。
+/// Values must be finite and positive, and source and target must differ.
 - (nullable instancetype)initWithSourceIndex:(NSUInteger)sourceIndex targetIndex:(NSUInteger)targetIndex
                                        value:(double)value NS_DESIGNATED_INITIALIZER;
 @end
@@ -31,16 +31,16 @@ typedef NS_ENUM(NSInteger, JHSankeyLayoutError) {
 
 @interface JHSankeyChart : JHChart
 
-/// 节点位置与 links 中的索引相同。没有连线的节点不占据图面位置。
+/// Node positions match the indexes in links. Unconnected nodes take up no space.
 @property (nonatomic, copy, nullable) NSArray<NSString *> *nodeTitles;
 @property (nonatomic, copy, nullable) NSArray<JHSankeyLink *> *links;
 @property (nonatomic, copy, nullable) NSArray<UIColor *> *nodeColors;
 @property (nonatomic, weak, nullable) id<JHSankeyChartDelegate> delegate;
 
-/// 提交有向无环图后可读取布局结果。有环或存在越界连线时清空图形。
+/// Read layout after submitting a directed acyclic graph. Cycles or out-of-range edges clear the chart.
 @property (nonatomic, readonly) JHSankeyLayoutError layoutError;
 
-/// 在图表坐标中查询原始节点或连线索引，无命中时返回 NSNotFound。
+/// Find the original node or link index at a chart coordinate. Return NSNotFound when nothing is hit.
 - (NSUInteger)nodeIndexAtPoint:(CGPoint)point;
 - (NSUInteger)linkIndexAtPoint:(CGPoint)point;
 

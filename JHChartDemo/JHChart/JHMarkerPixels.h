@@ -1,7 +1,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
-/// 图案和超出 sRGB 范围的颜色须由矢量绘制保留。
+/// Keep patterns and out-of-sRGB colors in the vector rendering path.
 static inline BOOL JHMarkerColorsSupportRaster(NSArray *colors) {
     if (colors.count > 128) return NO;
     for (id entry in colors) {
@@ -24,7 +24,7 @@ static inline BOOL JHMarkerColorsSupportRaster(NSArray *colors) {
     return YES;
 }
 
-/// 将遮罩的 256 档覆盖率映射到画布色域中的预乘颜色。
+/// Map the mask's 256 coverage levels to premultiplied colors in the canvas color space.
 static inline NSData *JHMarkerPalette(NSArray *colors, CGColorSpaceRef rgb, BOOL applyColorOpacity) {
     NSMutableData *palette = [NSMutableData dataWithLength:colors.count * 256 * sizeof(uint32_t)];
     uint32_t *entries = palette.mutableBytes;
@@ -46,7 +46,7 @@ static inline NSData *JHMarkerPalette(NSArray *colors, CGColorSpaceRef rgb, BOOL
     return palette;
 }
 
-/// 对预乘像素做 source-over 混合，每个半字各计算一个色道。
+/// Blend premultiplied pixels with source-over, processing a color channel in each halfword.
 static inline uint32_t JHMarkerBlendPixel(uint32_t front, uint32_t back, uint8_t alpha) {
     uint32_t inverseAlpha = 255 - alpha;
     uint32_t lo = (back & 0x00ff00ff) * inverseAlpha + 0x00800080;
@@ -56,10 +56,10 @@ static inline uint32_t JHMarkerBlendPixel(uint32_t front, uint32_t back, uint8_t
     return front + ((lo >> 8) & 0x00ff00ff) + (hi & 0xff00ff00);
 }
 
-/// 圆点内部的连续像素共享前景，保留逐像素混合的舍入规则。
+/// Share the foreground color across a run of interior pixels while preserving per-pixel rounding.
 static inline void JHMarkerBlendSolidRow(uint32_t *destination, size_t count, uint32_t front, uint8_t alpha) {
     if (alpha == 128) {
-        // 每个色道乘以 127/255 并取最近整数，恰好等于向下取整的一半。
+        // Multiplying a channel by 127/255 and rounding gives the same result as halving it and rounding down.
         for (size_t i = 0; i < count; i++) {
             uint32_t half = (destination[i] & 0xfefefefeu) >> 1;
             destination[i] = front + half;

@@ -7,7 +7,7 @@ typedef JHChart *(^JHMakeChart)(CGRect);
 typedef JHConfigureChart (^JHMakeData)(NSUInteger, NSUInteger);
 typedef void (^JHVisitChartCase)(NSString *, NSUInteger, NSUInteger, JHMakeChart, JHMakeData);
 
-/// 生成可重复的采样值，两个版本使用相同算法和输入。
+/// Generate repeatable sample values using the same algorithm and inputs in both versions.
 static NSArray *Values(NSUInteger count, NSUInteger seed, BOOL signedValues) {
     NSMutableArray *values = [NSMutableArray arrayWithCapacity:count];
     for (NSUInteger i = 0; i < count; i++) {
@@ -17,14 +17,14 @@ static NSArray *Values(NSUInteger count, NSUInteger seed, BOOL signedValues) {
     return values;
 }
 
-/// 构造 X 刻度、分组名称和轴标题。
+/// Build X-axis ticks, group names, and axis titles.
 static NSArray *Labels(NSUInteger count) {
     NSMutableArray *labels = [NSMutableArray arrayWithCapacity:count];
     for (NSUInteger i = 0; i < count; i++) [labels addObject:[NSString stringWithFormat:@"%lu", (unsigned long)i + 1]];
     return labels;
 }
 
-/// 构造一到三组折线，保留点、文字和引导线配置。
+/// Build one to three line series and retain point, text, and guide line options.
 static JHMakeData LineData(JHLineChartQuadrantType quadrant) {
     return ^JHConfigureChart(NSUInteger count, NSUInteger seed) {
         BOOL negativeX = quadrant == JHLineChartQuadrantTypeFirstAndSecondQuardrant || quadrant == JHLineChartQuadrantTypeAllQuardrant;
@@ -41,7 +41,7 @@ static JHMakeData LineData(JHLineChartQuadrantType quadrant) {
     };
 }
 
-/// 预先构造交替刷新的数据，计时只包括图表所做的工作。
+/// Prepare alternating datasets in advance so timing covers only chart work.
 static JHMakeData ColumnData(BOOL signedValues) {
     return ^JHConfigureChart(NSUInteger count, NSUInteger seed) {
         NSMutableArray *values = [NSMutableArray arrayWithCapacity:count];
@@ -62,7 +62,7 @@ static JHMakeData ColumnData(BOOL signedValues) {
     };
 }
 
-/// 同一批数据用于饼图和环图，以便比较两种扇区实现。
+/// Use the same data for pie and donut charts to compare their slice implementations.
 static JHMakeData const SliceData = ^JHConfigureChart(NSUInteger count, NSUInteger seed) {
     NSArray *values = Values(count, seed, NO);
     NSArray *names = Labels(count);
@@ -79,7 +79,7 @@ static JHMakeData const SliceData = ^JHConfigureChart(NSUInteger count, NSUInteg
     };
 };
 
-/// 雷达图用三组数据覆盖所有维度。
+/// Use three radar datasets spanning every dimension.
 static JHMakeData const RadarData = ^JHConfigureChart(NSUInteger count, NSUInteger seed) {
     NSArray *names = Labels(count);
     NSArray *values = @[Values(count, seed, NO), Values(count, seed + 1, NO), Values(count, seed + 2, NO)];
@@ -90,7 +90,7 @@ static JHMakeData const RadarData = ^JHConfigureChart(NSUInteger count, NSUInteg
     };
 };
 
-/// 散点使用三段颜色，保留重叠和绘制顺序。
+/// Use three scatter colors and preserve overlap and draw order.
 static JHMakeData const ScatterData = ^JHConfigureChart(NSUInteger count, NSUInteger seed) {
     NSMutableArray *values = [NSMutableArray arrayWithCapacity:count];
     for (NSUInteger i = 0; i < count; i++) {
@@ -100,7 +100,7 @@ static JHMakeData const ScatterData = ^JHConfigureChart(NSUInteger count, NSUInt
     return ^(JHChart *base) { ((JHScatterChart *)base).valueDataArray = values; };
 };
 
-/// 表格同时覆盖多行文字、子单元格和纯数字。
+/// Include multiline text, subcells, and numeric values in the table.
 static JHMakeData const TableData = ^JHConfigureChart(NSUInteger count, NSUInteger seed) {
     NSMutableArray *values = [NSMutableArray arrayWithCapacity:count];
     for (NSUInteger i = 0; i < count; i++) {
@@ -111,13 +111,13 @@ static JHMakeData const TableData = ^JHConfigureChart(NSUInteger count, NSUInteg
     return ^(JHChart *base) { ((JHTableChart *)base).dataArr = values; };
 };
 
-/// 波形的 X 轴只使用稀疏的刻度，数据点覆盖完整波形。
+/// Use sparse X-axis ticks while sampling the whole waveform.
 static JHMakeData const WaveData = ^JHConfigureChart(NSUInteger count, NSUInteger seed) {
     NSArray *values = Values(count, seed, YES);
     return ^(JHChart *base) { ((JHWaveChart *)base).valueDataArr = values; };
 };
 
-/// 在渲染图层树前结算子图层的位图内容。
+/// Finish drawing sublayer bitmaps before rendering the layer tree.
 static void DisplayChildLayers(CALayer *layer) {
     for (CALayer *child in layer.sublayers) {
         [child displayIfNeeded];
@@ -125,7 +125,7 @@ static void DisplayChildLayers(CALayer *layer) {
     }
 }
 
-/// 结算 UIKit 布局和绘制。指定缩放时也结算每个子图层。
+/// Flush UIKit layout and drawing. At an explicit scale, flush each sublayer as well.
 static void DrawViewportAtScale(UIView *view, CGFloat scale) {
     [view layoutIfNeeded];
     [view.layer displayIfNeeded];
@@ -137,26 +137,26 @@ static void DrawViewportAtScale(UIView *view, CGFloat scale) {
     UIGraphicsEndImageContext();
 }
 
-/// 保留标准场景的 2 倍位图口径。
+/// Keep the standard scenarios' 2× bitmap scale.
 static void DrawViewport(UIView *view) {
     DrawViewportAtScale(view, 0);
 }
 
-/// 统计图表树中的 Core Animation 图层。
+/// Count Core Animation layers in the chart tree.
 static NSUInteger LayerCount(CALayer *root) {
     NSUInteger count = 1;
     for (CALayer *child in root.sublayers) count += LayerCount(child);
     return count;
 }
 
-/// 统计图表树中的 UIKit 视图。
+/// Count UIKit views in the chart tree.
 static NSUInteger ViewCount(UIView *root) {
     NSUInteger count = 1;
     for (UIView *child in root.subviews) count += ViewCount(child);
     return count;
 }
 
-/// 定位柱图实际使用的 UIScrollView。
+/// Find the UIScrollView used by the bar chart.
 static UIScrollView *ChartScrollView(JHChart *chart) {
     for (UIView *child in chart.subviews) {
         if ([child isKindOfClass:UIScrollView.class]) return (UIScrollView *)child;
@@ -164,7 +164,7 @@ static UIScrollView *ChartScrollView(JHChart *chart) {
     return nil;
 }
 
-/// 取有序样本的第 p 分位数。
+/// Return the pth percentile of the sorted samples.
 static double Percentile(NSArray<NSNumber *> *times, double p) {
     if (!times.count) return NAN;
     NSArray<NSNumber *> *ordered = [times sortedArrayUsingSelector:@selector(compare:)];
@@ -172,7 +172,7 @@ static double Percentile(NSArray<NSNumber *> *times, double p) {
     return ordered[index].doubleValue;
 }
 
-/// 记录一个给定数据规模的首绘、换数据刷新和滚动帧耗时。
+/// Record initial draw, data refresh, and scroll frame times for the given data size.
 static void Measure(NSString *name, NSUInteger count, NSUInteger samples, JHMakeChart makeChart, JHMakeData makeData,
                     CGRect bounds, CGFloat scale) {
     NSArray<JHConfigureChart> *inputs = @[makeData(count, 1), makeData(count, 2)];
@@ -224,7 +224,7 @@ static void Measure(NSString *name, NSUInteger count, NSUInteger samples, JHMake
     fflush(stdout);
 }
 
-/// 构造单轴或对应象限的折线图。
+/// Build a single-quadrant or multi-quadrant line chart.
 static JHMakeChart LineChart(JHLineChartQuadrantType quadrant, BOOL curved) {
     return ^JHChart *(CGRect rect) {
         JHLineChart *chart = [[JHLineChart alloc] initWithFrame:rect];
@@ -235,7 +235,7 @@ static JHMakeChart LineChart(JHLineChartQuadrantType quadrant, BOOL curved) {
     };
 }
 
-/// 使用不同颜色的半透明标记来覆盖重叠合成。
+/// Use translucent markers of different colors to exercise overlapping compositing.
 static JHChart *LineChartWithTranslucentMarkers(CGRect rect) {
     JHLineChart *chart = (JHLineChart *)LineChart(JHLineChartQuadrantTypeAllQuardrant, YES)(rect);
     chart.pointColorArr = @[[UIColor.orangeColor colorWithAlphaComponent:0.45],
@@ -244,7 +244,7 @@ static JHChart *LineChartWithTranslucentMarkers(CGRect rect) {
     return chart;
 }
 
-/// 构造启用柱线混合模式的横向或竖向柱图。
+/// Build a horizontal or vertical bar chart with an overlaid line series.
 static JHMakeChart ColumnChart(JHColumnChartOrientation orientation) {
     return ^JHChart *(CGRect rect) {
         JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:rect];
@@ -254,7 +254,7 @@ static JHMakeChart ColumnChart(JHColumnChartOrientation orientation) {
     };
 }
 
-/// 构造指定样式的环图。
+/// Build a donut chart in the requested style.
 static JHMakeChart RingChart(JHRingChartLabelPosition position) {
     return ^JHChart *(CGRect rect) {
         JHRingChart *chart = [[JHRingChart alloc] initWithFrame:rect];
@@ -263,7 +263,7 @@ static JHMakeChart RingChart(JHRingChartLabelPosition position) {
     };
 }
 
-/// 构造固定高度或内容自适应高度的表格。
+/// Build a table with fixed or content-based row heights.
 static JHMakeChart TableChart(BOOL automatic) {
     return ^JHChart *(CGRect rect) {
         JHTableChart *chart = [[JHTableChart alloc] initWithFrame:rect];
@@ -273,7 +273,7 @@ static JHMakeChart TableChart(BOOL automatic) {
     };
 }
 
-/// 只测动画提交到 Core Animation 前的主线程工作。
+/// Time only main-thread work before submitting the animation to Core Animation.
 static void MeasureAnimation(NSString *name, NSUInteger count, NSUInteger samples, JHMakeChart makeChart, JHMakeData makeData) {
     JHConfigureChart input = makeData(count, 1);
     NSMutableArray *times = [NSMutableArray array];
@@ -292,7 +292,7 @@ static void MeasureAnimation(NSString *name, NSUInteger count, NSUInteger sample
     printf("%s,%lu,%.3f,%.3f\n", name.UTF8String, (unsigned long)count, Percentile(times, .50), Percentile(times, .95));
 }
 
-/// 比较使用显式动画的常见图表，顺序饼图单独列出。
+/// Compare common charts with explicit animations and report sequential pie animation separately.
 static void RunAnimations(NSUInteger samples) {
     puts("chart,items,animation_setup_p50_ms,animation_setup_p95_ms");
     MeasureAnimation(@"line", 1000, samples, LineChart(JHLineChartQuadrantTypeFirstQuardrant, YES),
@@ -309,7 +309,7 @@ static void RunAnimations(NSUInteger samples) {
     MeasureAnimation(@"wave", 4000, samples, ^JHChart *(CGRect r) { return [[JHWaveChart alloc] initWithFrame:r]; }, WaveData);
 }
 
-/// 连续推进整个列表并反向滚回，记录逐步离屏绘制的尾延迟和固定资源上限。
+/// Scroll through the entire list and back, recording tail latency for incremental offscreen drawing and resource limits.
 static void MeasureScrollSweep(NSString *name, JHColumnChartOrientation orientation, BOOL signedValues, NSUInteger passes) {
     NSUInteger groups = 500;
     JHChart *chart = ColumnChart(orientation)(CGRectMake(0, 0, 390, 320));
@@ -347,7 +347,7 @@ static void MeasureScrollSweep(NSString *name, JHColumnChartOrientation orientat
            maximum, (unsigned long)overBudget, (unsigned long)layers, (unsigned long)views);
 }
 
-/// 测量完整高度查询，包括首次测量、原样重复和变窄后重排。
+/// Time full-height queries for first measurement, repeated requests, and relayout after narrowing.
 static void RunTableHeights(NSUInteger samples) {
     const NSUInteger rows = 2000;
     JHConfigureChart input = TableData(rows, 1);
@@ -379,7 +379,7 @@ static void RunTableHeights(NSUInteger samples) {
            Percentile(first, .95), Percentile(repeat, .50), Percentile(repeat, .95), Percentile(resized, .50), Percentile(resized, .95));
 }
 
-/// 以完整表格高度嵌入外层滚动视图，只合成当前屏幕的位图。
+/// Embed the full-height table in an outer scroll view and composite only the current viewport's bitmap.
 static void DrawEmbeddedTable(UIScrollView *scroll, JHTableChart *table) {
     [table layoutIfNeeded];
     [table.layer displayIfNeeded];
@@ -387,7 +387,7 @@ static void DrawEmbeddedTable(UIScrollView *scroll, JHTableChart *table) {
     DrawViewport(scroll);
 }
 
-/// 检查视口中间的网格线，防止空白快照被当成有效绘制。
+/// Check the grid line in the middle of the viewport to catch blank snapshots.
 static BOOL EmbeddedTableHasInk(UIScrollView *scroll, JHTableChart *table) {
     uint8_t pixels[8 * 8 * 4] = {0};
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
@@ -406,7 +406,7 @@ static BOOL EmbeddedTableHasInk(UIScrollView *scroll, JHTableChart *table) {
     return NO;
 }
 
-/// 对首绘和两端之间连续滚动分别计时，并检查确实合成了首尾内容。
+/// Time initial rendering and continuous scrolling between endpoints separately and confirm both ends actually render.
 static void RunEmbeddedTable(NSUInteger passes, NSUInteger rows) {
     CGRect viewport = CGRectMake(0, 0, 390, 320);
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:viewport];
@@ -447,7 +447,7 @@ static void RunEmbeddedTable(NSUInteger passes, NSUInteger rows) {
            Percentile(times, .99), firstVisible, endVisible);
 }
 
-/// 区分高频提交相同数据与真正切换数据的主线程构建耗时。
+/// Time main-thread setup for repeated identical submissions and for changed data separately.
 static void MeasureRepeatedRefresh(NSString *name, NSUInteger count, NSUInteger samples, JHMakeChart makeChart,
                                    JHMakeData makeData, BOOL change) {
     JHChart *chart = makeChart(CGRectMake(0, 0, 390, 320));
@@ -476,7 +476,7 @@ static void MeasureRepeatedRefresh(NSString *name, NSUInteger count, NSUInteger 
            Percentile(setup, .50), Percentile(setup, .95), Percentile(total, .50), Percentile(total, .95));
 }
 
-/// 覆盖按原有 API 提交静态数据的常见图表。
+/// Cover common charts that submit static data through their original APIs.
 static void RunRepeatedRefresh(NSUInteger samples) {
     puts("chart,items,data,setup_p50_ms,setup_p95_ms,total_p50_ms,total_p95_ms");
     for (NSUInteger mode = 0; mode < 2; mode++) {
@@ -503,7 +503,7 @@ static void RunRepeatedRefresh(NSUInteger samples) {
     }
 }
 
-/// 供离屏和实窗基准共用相同的图表、布局和数据。
+/// Share the same chart, layout, and data between offscreen and live-window benchmarks.
 static void VisitChartCases(JHVisitChartCase run) {
     run(@"line-positive", 30, 1000, LineChart(JHLineChartQuadrantTypeFirstQuardrant, NO), LineData(JHLineChartQuadrantTypeFirstQuardrant));
     run(@"line-negative-x", 30, 1000, LineChart(JHLineChartQuadrantTypeFirstAndSecondQuardrant, NO), LineData(JHLineChartQuadrantTypeFirstAndSecondQuardrant));
@@ -551,7 +551,7 @@ static void VisitChartCases(JHVisitChartCase run) {
     }, WaveData);
 }
 
-/// 保留相同的数据点，额外为每个采样点提交一条横轴刻度。
+/// Keep the same data points and add an X-axis tick for every sample.
 static void VisitDenseAxisCases(JHVisitChartCase run) {
     VisitChartCases(^(NSString *name, NSUInteger typical, NSUInteger dense, JHMakeChart makeChart, JHMakeData makeData) {
         BOOL numericAxis = [name isEqualToString:@"scatter"];
@@ -574,7 +574,7 @@ static void VisitDenseAxisCases(JHVisitChartCase run) {
     });
 }
 
-/// 测量重复坐标、连续坐标、局部密集和小半径的半透明散点。
+/// Measure translucent scatter points with repeated positions, contiguous positions, local clusters, and small radii.
 static void VisitScatterBlendCases(JHVisitChartCase run) {
     for (NSString *variant in @[@"scatter-translucent", @"scatter-translucent-continuous",
                                 @"scatter-translucent-clustered", @"scatter-translucent-small"]) {
@@ -620,7 +620,7 @@ static void VisitScatterBlendCases(JHVisitChartCase run) {
 @property (nonatomic) double warmCPUTime;
 @end
 
-/// 汇总本进程所有线程的用户态和系统态 CPU 时间。
+/// Sum user and system CPU time across all threads in this process.
 static double ProcessCPUTime(void) {
     struct rusage usage;
     if (getrusage(RUSAGE_SELF, &usage)) return NAN;
@@ -629,7 +629,7 @@ static double ProcessCPUTime(void) {
 }
 
 @implementation JHChartFrameBenchmark
-/// 将图表挂到真实窗口，测量显示刷新回调和主线程工作。
+/// Mount the chart in a live window to measure display refresh callbacks and main-thread work.
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
     self.samples = MAX(1, arguments[1].integerValue);
@@ -665,7 +665,7 @@ static double ProcessCPUTime(void) {
     return YES;
 }
 
-/// 记录回调间隔和换数据的耗时，跳过窗口启动阶段。
+/// Record callback intervals and data refresh times after the window starts up.
 - (void)sampleFrame:(CADisplayLink *)link {
     self.frame++;
     CFTimeInterval start = CACurrentMediaTime();
@@ -696,7 +696,7 @@ static double ProcessCPUTime(void) {
 @end
 
 #if __has_include("JHVolumeProfileChart.h")
-/// 使用相同数据多次执行缩放或提交，并记录主线程耗时。
+/// Repeatedly zoom or submit the same data and record main-thread time.
 static void MeasureFeature(NSString *name, NSUInteger samples, NSUInteger items, void (^update)(NSUInteger)) {
     NSMutableArray<NSNumber *> *times = [NSMutableArray arrayWithCapacity:samples];
     for (NSUInteger i = 0; i < samples + 4; i++) {
@@ -711,7 +711,7 @@ static void MeasureFeature(NSString *name, NSUInteger samples, NSUInteger items,
            Percentile(times, 0.50), Percentile(times, 0.95));
 }
 
-/// 以常用密集图表尺寸测量滚动窗口、柱图重排、成交量分箱和密度估计。
+/// Measure rolling windows, bar relayout, volume binning, and density estimation at typical dense chart sizes.
 static void RunFeatureBenchmarks(NSUInteger samples) {
     CGRect bounds = CGRectMake(0, 0, 390, 320);
     puts("scenario,items,samples,p50_ms,p95_ms");
@@ -740,7 +740,7 @@ static void RunFeatureBenchmarks(NSUInteger samples) {
         [line.layer displayIfNeeded];
     });
 
-    // 统一读数与视口组件在同一版引入，历史版本仍可运行其他基准。
+    // The readout and viewport components were introduced in the same release. Older versions can still run the other benchmarks.
 #if __has_include("JHChartViewportView.h")
     JHScatterChart *scatter = [[JHScatterChart alloc] initWithFrame:bounds];
     scatter.xLineDataArray = @[@0, @100];
@@ -810,7 +810,7 @@ static void RunFeatureBenchmarks(NSUInteger samples) {
 }
 #endif
 
-/// 运行所有公开图表类型及布局变体，可按名称筛选。
+/// Run all public chart types and layout variants, with an optional name filter.
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSUInteger samples = argc > 1 ? MAX(1, atoi(argv[1])) : 15;

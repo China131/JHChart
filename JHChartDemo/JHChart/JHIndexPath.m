@@ -2,8 +2,8 @@
 //  JHIndexPath.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 2017/7/3.
-//  Copyright © 2017年 JH. All rights reserved.
+//  Created by Jian Hao on 2017/7/3.
+//  Copyright © 2017 JH. All rights reserved.
 //
 
 #import "JHIndexPath.h"

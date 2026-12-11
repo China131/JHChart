@@ -3,7 +3,7 @@
 
 @implementation JHBulletItem
 
-/// 保存一行的实际值、目标和分段阈值。
+/// Store the actual value, target, and band thresholds for a row.
 - (instancetype)initWithTitle:(NSString *)title value:(double)value target:(double)target
                   rangeLimits:(NSArray<NSNumber *> *)rangeLimits {
     if (!(self = [super init])) return nil;
@@ -25,7 +25,7 @@
 
 @implementation JHBulletChart
 
-/// 预先清理阈值并计算所有行共享的数值范围。
+/// Normalize band thresholds and compute the value range shared by all rows.
 - (void)showAnimation {
     self.contentMode = UIViewContentModeRedraw;
     _displayItems = [_items copy];
@@ -55,7 +55,7 @@
     [self presentChartContent:_displayItems.count > 0];
 }
 
-/// 清除绘制快照和命中区域。
+/// Clear the rendered snapshot and hit regions.
 - (void)clear {
     [super clear];
     _displayItems = nil;
@@ -63,7 +63,7 @@
     [self setNeedsDisplay];
 }
 
-/// 按当前绘图区的行高命中原始条目。
+/// Use the current plot row height to hit-test the original item.
 - (NSUInteger)itemIndexAtPoint:(CGPoint)point {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_displayItems.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
@@ -73,7 +73,7 @@
     return MIN(_displayItems.count - 1, (NSUInteger)(y / height * _displayItems.count));
 }
 
-/// 绘制共享零点、定性区间、实际值和目标线。
+/// Draw the shared zero point, qualitative bands, actual values, and target lines.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_displayItems.count || CGRectIsEmpty(plot)) return;
@@ -127,7 +127,7 @@
         } context:context];
     }
 }
-/// 返回绘制时提交的实际值和目标，缺测项不作为零读出。
+/// Return the submitted actual value and target, omitting missing readings.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     NSUInteger index = [self itemIndexAtPoint:point];
     if (index == NSNotFound) return nil;

@@ -2,8 +2,8 @@
 //  ViewController.m
 //  JHChartDemo
 //
-//  Created by cjatech-简豪 on 16/4/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by cjatech-Jian Hao on 16/4/10.
+//  Copyright © 2016 JH. All rights reserved.
 //  T
 
 #import "ViewController.h"
@@ -16,7 +16,7 @@
 
 @implementation ViewController
 
-/// 列出可运行的图表示例，并让列表在旋转时与安全区一起调整。
+/// List the runnable chart demos and adjust the list to the safe area on rotation.
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"JHChart 示例";
@@ -50,12 +50,12 @@
     ]];
 }
 
-/// 返回可展示的示例数量。
+/// Return the number of available demos.
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return self.itemsArr.count;
 }
 
-/// 显示示例名称和详情入口。
+/// Display the demo name and an affordance to open it.
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"example" forIndexPath:indexPath];
     cell.textLabel.text = self.itemsArr[indexPath.row];
@@ -63,7 +63,7 @@
     return cell;
 }
 
-/// 打开选定图表，使用列表名称作为导航标题。
+/// Open the selected chart using its list name as the navigation title.
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (@available(iOS 13.0, *)) {

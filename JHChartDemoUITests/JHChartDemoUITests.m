@@ -2,8 +2,8 @@
 //  JHChartDemoUITests.m
 //  JHChartDemoUITests
 //
-//  Created by cjatech-简豪 on 16/4/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by cjatech-Jian Hao on 16/4/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import <XCTest/XCTest.h>
@@ -14,7 +14,7 @@
 
 @implementation JHChartDemoUITests
 
-/// 每个场景从竖屏示例列表启动。
+/// Start each scenario from the portrait demo list.
 - (void)setUp {
     [super setUp];
     self.continueAfterFailure = NO;
@@ -23,13 +23,13 @@
     [self.app launch];
 }
 
-/// 旋转用例结束后恢复竖屏。
+/// Restore portrait orientation after the rotation test.
 - (void)tearDown {
     XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
     [super tearDown];
 }
 
-/// 打开真实的示例页面，沿用列表导航和导航栏。
+/// Open the actual demo through the list and its navigation bar.
 - (void)openDemo:(NSString *)name {
     XCUIElement *table = self.app.tables.firstMatch;
     XCTAssertTrue([table waitForExistenceWithTimeout:10]);
@@ -40,7 +40,7 @@
     XCTAssertTrue([self.app.navigationBars[name] waitForExistenceWithTimeout:5]);
 }
 
-/// 点按 1 分钟分段中心，验证该触点由周期控件接收。
+/// Tap the center of the one-minute segment and confirm the interval control receives the touch.
 - (void)testMinutePeriodReceivesCenterTap {
     [self openDemo:@"K 线图"];
     XCUIElement *minute = self.app.segmentedControls.buttons[@"1m"];
@@ -49,7 +49,7 @@
     XCTAssertTrue(minute.exists && minute.selected);
 }
 
-/// 旋转到横屏后，图表下方的提示仍完整落在屏幕窗口内。
+/// After rotating to landscape, the hint below the chart remains fully inside the window.
 - (void)testOHLCFitsLandscape {
     [self openDemo:@"OHLC 图"];
     XCUIDevice.sharedDevice.orientation = UIDeviceOrientationLandscapeLeft;
@@ -67,7 +67,7 @@
 }
 
 
-/// 通过真实长按把普通折线的原始库存值带到示例页面。
+/// Use a real long press to show an original inventory value on the line chart demo page.
 - (void)testStepLineLongPressReportsOriginalValue {
     [self openDemo:@"阶梯折线与时间轴"];
     XCUIElement *chart = self.app.otherElements[@"step-time-series"];
@@ -79,7 +79,7 @@
     XCTAssertTrue([value waitForExistenceWithTimeout:5]);
 }
 
-/// SwiftUI 改变状态后以新数据继续渲染，展示对选择的反馈。
+/// Changing SwiftUI state renders the new data and shows selection feedback.
 - (void)testSwiftUIExampleUpdatesData {
     [self openDemo:@"SwiftUI 趋势图"];
     XCUIElement *button = self.app.buttons[@"Change data"];
@@ -88,7 +88,7 @@
     XCTAssertTrue(self.app.staticTexts[@"Touch and hold a sample to read its value."].exists);
 }
 
-/// 柱内的折线标记和同一柱的空白位置产生不同事件。
+/// A line marker inside a bar and empty space in the same bar produce different events.
 - (void)testMixedChartSelectsLineAndBarIndependently {
     [self openDemo:@"柱线组合图"];
     XCUIElement *chart = [self.app descendantsMatchingType:XCUIElementTypeAny][@"mixed-column-chart"].firstMatch;
@@ -102,7 +102,7 @@
     XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:barTitle].firstMatch waitForExistenceWithTimeout:5]);
 }
 
-/// 用户能在真实页面切换图例和选区模式，并提交下一分钟的样本。
+/// On the actual demo page, users can toggle the legend, switch selection modes, and submit the next minute's sample.
 - (void)testLinkedTrendLegendAndAppendInDemo {
     [self openDemo:@"图例与联动趋势"];
     XCUIElement *series = self.app.buttons[@"Service A"];
@@ -124,7 +124,7 @@
     XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:title].firstMatch waitForExistenceWithTimeout:5]);
 }
 
-/// 从公开 Demo 菜单打开树图，分支展开后应多出子节点。
+/// Open the tree chart from the public demo menu and check that expanding a branch reveals child nodes.
 - (void)testTreeExpandsFromTheDemo {
     [self openDemo:@"可折叠树图"];
     XCUIElement *branch = self.app.cells[@"Engineering"].firstMatch;
@@ -136,7 +136,7 @@
 }
 
 
-/// 点击、捏合和长按使用真实的 UIKit 命中与视口。
+/// Taps, pinches, and long presses use actual UIKit hit testing and viewport behavior.
 - (void)testHeatmapReadsDataThroughPinchAndLongPress {
     [self openDemo:@"热力图"];
     XCUIElement *viewport = [self.app descendantsMatchingType:XCUIElementTypeAny][@"chart-viewport"].firstMatch;

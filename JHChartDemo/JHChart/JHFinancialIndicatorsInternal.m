@@ -2,7 +2,7 @@
 
 static const NSUInteger JHFinancialSummarySize = 64;
 
-/// 平移时只保留两个窗口共有的完整分组，边缘和已更新的数据重新聚合。
+/// Reuse complete buckets shared by both viewports during panning, and aggregate changed or edge buckets again.
 NSRange JHFinancialReuseBuckets(NSMutableData *data, NSUInteger itemSize, NSRange previous,
                                 NSRange current, NSUInteger stride, NSUInteger dirtyFrom) {
     NSUInteger count = JHFinancialBucketCount(current, stride);
@@ -48,12 +48,12 @@ static const JHFinancialIndicators JHFinancialLineFlags[JHFinancialLineCount] = 
     JHFinancialIndicatorEMA, JHFinancialIndicatorEMA, JHFinancialIndicatorEMA, JHFinancialIndicatorEMA
 };
 
-/// 空区间用无穷上下界表示，以便直接合并有效区间。
+/// Represent an empty range with infinite bounds so valid ranges can be merged directly.
 static JHFinancialExtrema JHFinancialEmptyExtrema(void) {
     return (JHFinancialExtrema){INFINITY, -INFINITY, NSNotFound, NSNotFound, 0};
 }
 
-/// 记录区间极值及原始时间索引，缩小后仍能按先后顺序绘图。
+/// Keep extrema with their original time indexes so zoomed-out paths preserve order.
 static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double value, NSUInteger index) {
     if (!isfinite(value)) return;
     range->valueCount++;
@@ -77,7 +77,7 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
 
 @implementation JHFinancialIndicatorSeries
 
-/// 同时保存指标值和每 64 根的区间极值。
+/// Store indicator values and extrema for each block of 64 candles.
 - (instancetype)init {
     if ((self = [super init])) {
         _values = [NSMutableData data];
@@ -87,7 +87,7 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
     return self;
 }
 
-/// 重建指定块的摘要。末根改价只需要扫描最后一块。
+/// Rebuild one block's summary. Updating the last quote scans only the final block.
 - (void)rebuildSummary:(NSUInteger)block count:(NSUInteger)count {
     const double *values = _values.bytes;
     NSUInteger start = block * JHFinancialSummarySize;
@@ -98,7 +98,7 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
     ((JHFinancialExtrema *)_summaries.mutableBytes)[block] = extrema;
 }
 
-/// 一次计算全部摘要，用于切换周期和前插历史。
+/// Compute all summaries when switching periods or prepending history.
 - (void)rebuildSummaries {
     _denseExtrema = nil;
     _dirtyFrom = NSNotFound;
@@ -108,7 +108,7 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
     for (NSUInteger i = 0; i < blocks; i++) [self rebuildSummary:i count:count];
 }
 
-/// 在原位置替换末根，或追加一根并推进其所在块。
+/// Replace the last value in place or append it and update its block.
 - (void)updateTail:(double)value replacing:(BOOL)replacing {
     if (!replacing) _values.length += sizeof(double);
     NSUInteger count = _values.length / sizeof(double);
@@ -120,7 +120,7 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
     [self rebuildSummary:block count:count];
 }
 
-/// 扫描两端零碎样本，中间直接读取整块摘要。
+/// Scan partial blocks at the ends and read complete block summaries in between.
 - (JHFinancialExtrema)extremaInRange:(NSRange)range {
     const double *values = _values.bytes;
     const JHFinancialExtrema *blocks = _summaries.bytes;
@@ -137,7 +137,7 @@ static inline void JHFinancialRecordExtrema(JHFinancialExtrema *range, double va
     return extrema;
 }
 
-/// 缓存固定索引分组，拖动或末根更新后补算变化的分组。
+/// Cache buckets at fixed indexes and recalculate changed buckets after panning or a final-candle update.
 - (const JHFinancialExtrema *)denseExtremaInRange:(NSRange)range stride:(NSUInteger)stride {
     NSRange previous = _denseExtrema && _stride == stride ? _denseRange : NSMakeRange(0, 0);
     if (!_denseExtrema) _denseExtrema = [NSMutableData data];
@@ -183,27 +183,27 @@ typedef struct {
     BOOL hasTrend, trendUp;
 } JHFinancialIndicatorState;
 
-/// 用首个完整窗口的简单平均值作为 EMA 或 Wilder 递推的种子。
+/// Seed EMA or Wilder smoothing with the first full window's simple average.
 static double JHFinancialSmooth(JHFinancialSmoother *state, double value, NSUInteger period, double weight) {
     if (state->count < period) weight = 1.0 / ++state->count;
     state->value = state->value * (1 - weight) + value * weight;
     return state->count >= period ? state->value : NAN;
 }
 
-/// 价格计算先缩为四分之一，恢复原单位时保留缺失值并约束可表示范围。
+/// Scale prices by one quarter during computation, then restore the original units while preserving missing values and representable bounds.
 static double JHFinancialRestorePrice(double value) {
     if (!isfinite(value)) return NAN;
     return 4 * fmax(-DBL_MAX / 4, fmin(DBL_MAX / 4, value));
 }
 
-/// 更新已归一化的均值和偏差平方和，避免平方原始价格造成溢出。
+/// Update normalized mean and squared deviations so squaring raw prices does not overflow.
 static void JHFinancialAddDeviation(JHFinancialBollingerState *window, double value, NSUInteger count) {
     double delta = value - window->mean;
     window->mean += delta / count;
     window->squaredDeviation += delta * (value - window->mean);
 }
 
-/// 重新生成动态量纲，定期修正滚动增减造成的舍入误差。
+/// Recompute the dynamic scale periodically to correct rounding drift from rolling additions and removals.
 static void JHFinancialRebaseBollinger(JHFinancialBollingerState *window) {
     double maximum = 0;
     for (NSUInteger i = 0; i < window->count; i++) maximum = fmax(maximum, fabs(window->closes[i]));
@@ -219,7 +219,7 @@ static void JHFinancialRebaseBollinger(JHFinancialBollingerState *window) {
     window->steps = 0;
 }
 
-/// 布林带使用滚动均值与总体标准差，常规更新只移除一根并加入一根。
+/// Use a rolling mean and population deviation for Bollinger Bands, dropping and adding one candle per normal update.
 static void JHFinancialBollinger(JHFinancialBollingerState *window, double close, NSUInteger period,
                                  double multiplier, double *out) {
     BOOL full = window->count == period;
@@ -228,7 +228,7 @@ static void JHFinancialBollinger(JHFinancialBollingerState *window, double close
     window->index = (window->index + 1) % period;
     if (!full) window->count++;
     if (!window->scale && !close) {
-        // 全零窗口无需扫描。非零值进入时再建立有效量纲。
+        // Skip scans for an all-zero window and establish a scale when a nonzero value arrives.
         if (window->count == period) {
             out[JHFinancialLineBollingerMiddle] = out[JHFinancialLineBollingerUpper] = out[JHFinancialLineBollingerLower] = 0;
         }
@@ -260,7 +260,7 @@ static void JHFinancialBollinger(JHFinancialBollingerState *window, double close
     out[JHFinancialLineBollingerLower] = JHFinancialRestorePrice(mean - radius);
 }
 
-/// KDJ 使用最近九根的高低区间，K、D 由 50 开始，J 保留原始范围。
+/// Use the last nine candles' high-low range for KDJ. Seed K and D at 50 and keep J unclamped.
 static void JHFinancialKDJ(JHFinancialIndicatorState *state, double high, double low, double close, double *out) {
     state->highs[state->stochIndex] = high;
     state->lows[state->stochIndex] = low;
@@ -279,7 +279,7 @@ static void JHFinancialKDJ(JHFinancialIndicatorState *state, double high, double
     out[JHFinancialLineJ] = 3 * state->k - 2 * state->d;
 }
 
-/// 将累计成交量换算成相对于已知最大单根成交量的权重。
+/// Express cumulative volume as a weight relative to the largest known individual volume.
 static double JHFinancialVolumeWeight(double volume, double *scale, double *total) {
     if (volume > *scale) {
         *total *= *scale / volume;
@@ -288,7 +288,7 @@ static double JHFinancialVolumeWeight(double volume, double *scale, double *tota
     return *scale > 0 ? volume / *scale : 0;
 }
 
-/// UTC 可直接取整，其余时区只在跨日时查询日历日边界，包括夏令时变更。
+/// Compute UTC day boundaries directly. For other time zones, consult the calendar only on day changes, including daylight saving transitions.
 static double JHFinancialVWAP(JHFinancialIndicatorState *state, NSDate *date, NSCalendar *calendar,
                               double price, double volume) {
     NSTimeInterval time = date.timeIntervalSinceReferenceDate;
@@ -314,7 +314,7 @@ static double JHFinancialVWAP(JHFinancialIndicatorState *state, NSDate *date, NS
     return JHFinancialRestorePrice(state->vwap);
 }
 
-/// DMI 的首个方向移动需要上一根，ADX 再对 14 个 DX 做 Wilder 平滑。
+/// DMI needs a previous candle for its first directional movement. ADX applies Wilder smoothing to 14 DX values.
 static void JHFinancialDMI(JHFinancialIndicatorState *state, double high, double low, double range, double *out) {
     double up = high - state->previousHigh, down = state->previousLow - low;
     double plus = JHFinancialSmooth(&state->plus, up > down && up > 0 ? up : 0, 14, 1.0 / 14);
@@ -330,7 +330,7 @@ static void JHFinancialDMI(JHFinancialIndicatorState *state, double high, double
     out[JHFinancialLineADX] = JHFinancialSmooth(&state->adx, dx, 14, 1.0 / 14);
 }
 
-/// 使用 ATR(10) 的三倍范围。首段使用上轨，突破时切换方向。
+/// Use three times ATR(10). Begin with the upper band and reverse direction on a breach.
 static void JHFinancialSupertrend(JHFinancialIndicatorState *state, double high, double low, double close,
                                   double range, double *out) {
     double atr = JHFinancialSmooth(&state->trendATR, range, 10, 0.1);
@@ -350,7 +350,7 @@ static void JHFinancialSupertrend(JHFinancialIndicatorState *state, double high,
         JHFinancialRestorePrice(state->trendUp ? lower : upper);
 }
 
-/// 单根推进所有已开启的指标，共用原始价格和真实波幅。
+/// Advance all enabled indicators by one candle using shared raw prices and true range.
 static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSample *sample,
                                JHFinancialIndicators enabled, const JHFinancialIndicatorParameters *parameters,
                                NSCalendar *calendar, double *out) {
@@ -422,12 +422,12 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     JHFinancialIndicatorState _afterLast;
 }
 
-/// 使用历史默认参数构建指标快照。
+/// Build the indicator snapshot with the legacy defaults.
 - (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone {
     return [self initWithIndicators:indicators timeZone:timeZone parameters:JHFinancialDefaultIndicatorParameters];
 }
 
-/// 只分配开启且有实际输出的序列。UTC 走直接计算日界的路径。
+/// Allocate only enabled output series and calculate UTC day boundaries directly.
 - (instancetype)initWithIndicators:(JHFinancialIndicators)indicators timeZone:(NSTimeZone *)timeZone
                         parameters:(JHFinancialIndicatorParameters)parameters {
     if ((self = [super init])) {
@@ -450,7 +450,7 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     return self;
 }
 
-/// 维护连续的活动序列索引，行情更新时只写入实际分配的缓存。
+/// Track consecutive active series indexes and update only allocated buffers.
 - (void)updateActiveLines {
     _activeCount = 0;
     for (JHFinancialLine line = 0; line < JHFinancialLineCount; line++) {
@@ -458,7 +458,7 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     }
 }
 
-/// 替换变动指标的输出和末根前后状态，共用价格与其他指标保持原缓存。
+/// Replace changed outputs and their states before and after the last candle while reusing price and unaffected indicator caches.
 - (void)applyRebuiltParametersFrom:(JHFinancialIndicatorValues *)values {
     JHFinancialIndicators flags = values->_enabled;
     if (flags & JHFinancialIndicatorMACD) {
@@ -484,19 +484,19 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     [self updateActiveLines];
 }
 
-/// 返回指定指标的连续缓存，关闭时为 nil。
+/// Return the contiguous buffer for an indicator, or nil when disabled.
 - (JHFinancialIndicatorSeries *)seriesForLine:(JHFinancialLine)line {
     return _series[line];
 }
 
-/// 仅读取选中索引，不遍历历史。
+/// Read the selected index without scanning history.
 - (double)valueForLine:(JHFinancialLine)line atIndex:(NSUInteger)index {
     NSData *data = _series[line].values;
     if (index >= data.length / sizeof(double)) return NAN;
     return ((const double *)data.bytes)[index];
 }
 
-/// 每根只读取一次 OHLCV，依次重建递推状态、可视数值与块摘要。
+/// Read OHLCV once per candle while rebuilding recursive state, visible values, and block summaries.
 - (void)rebuildWithSamples:(NSArray *)samples {
     NSUInteger count = samples.count;
     _beforeLast = _afterLast = (JHFinancialIndicatorState){0};
@@ -521,7 +521,7 @@ static void JHFinancialAdvance(JHFinancialIndicatorState *state, JHFinancialSamp
     for (NSUInteger i = 0; i < _activeCount; i++) [_series[_active[i]] rebuildSummaries];
 }
 
-/// 替换末根时恢复其前一状态，避免重复计入高低点、成交量及递推值。
+/// Restore the previous state before replacing the last candle so extrema, volume, and recursive values are counted once.
 - (void)updateTail:(JHFinancialSample *)sample replacing:(BOOL)replacing {
     if (replacing) _afterLast = _beforeLast;
     else _beforeLast = _afterLast;

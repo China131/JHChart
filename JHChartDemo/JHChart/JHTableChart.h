@@ -2,13 +2,13 @@
 //  JHTableChart.h
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/8/24.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/8/24.
+//  Copyright © 2016 JH. All rights reserved.
 //
 /************************************************************
  *                                                           *
  *                                                           *
-                            表格
+                            Table chart.
  *                                                           *
  *                                                           *
  ************************************************************/
@@ -18,12 +18,12 @@
 @class JHTableChart;
 @protocol JHTableChartDelegate<NSObject>
 @optional
-///具体的表格数据填充内容 （不包含表头和属性解释行）
+///Table body content, excluding the table and attribute headers.
 - (UIView *)tableChart:(JHTableChart *)chart viewForContentAtRow:(NSInteger)row column:(NSInteger)column subRow:(NSInteger)subRow contentSize:(CGSize)contentSize;
 - (UIView *)tableChart:(JHTableChart *)chart viewForPropertyAtColumn:(NSInteger)column contentSize:(CGSize)contentSize;
 - (UIView *)tableChart:(JHTableChart *)chart viewForTableHeaderWithContentSize:(CGSize)contentSize;
 
-/// 点击正文单元格时返回原始数据与从零开始的行列位置，普通单元格 subRow 为 0。
+/// Report the original content and zero-based row and column when a body cell is tapped. Regular cells use subRow 0.
 - (void)tableChart:(JHTableChart *)chart didSelectCellAtRow:(NSInteger)row column:(NSInteger)column
              subRow:(NSInteger)subRow value:(id)value;
 - (void)tableChart:(JHTableChart *)chart didSelectColumnTitleAtIndex:(NSInteger)column;
@@ -79,7 +79,7 @@
  */
 @property (nonatomic, assign) CGFloat minHeightItems;
 
-/// 根据文字和当前列宽扩展正文行高，默认 NO。
+/// Grow body rows to fit their text at the current column width. Defaults to NO.
 @property (nonatomic, assign) BOOL automaticallySizesRows;
 
 /**

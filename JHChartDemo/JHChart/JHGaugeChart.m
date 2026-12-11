@@ -6,7 +6,7 @@ static const CGFloat JHGaugeSweep = M_PI * 1.5;
 
 @implementation JHGaugeBand
 
-/// 色段上界无效时拒绝创建，避免产生无法比较的角度。
+/// Reject bands with invalid upper bounds so their angles can be compared.
 - (instancetype)initWithUpperBound:(double)upperBound color:(UIColor *)color {
     if (!isfinite(upperBound) || !color) return nil;
     if ((self = [super init])) {
@@ -18,19 +18,19 @@ static const CGFloat JHGaugeSweep = M_PI * 1.5;
 
 @end
 
-/// 统一计算表盘上各元素的角度坐标。
+/// Calculate angular coordinates consistently across the dial.
 static CGPoint JHGaugePoint(CGPoint center, CGFloat radius, CGFloat angle) {
     return CGPointMake(center.x + cos(angle) * radius, center.y + sin(angle) * radius);
 }
 
-/// 在同一个坐标域计算色段与指针角度，跨越极大正负值时避免溢出。
+/// Map bands and the needle in one domain, avoiding overflow across large signed bounds.
 static CGFloat JHGaugeAngle(double value, double lower, double upper) {
     double span = upper - lower;
     double fraction = isfinite(span) ? (value - lower) / span : (value / 2 - lower / 2) / (upper / 2 - lower / 2);
     return JHGaugeStartAngle + fraction * JHGaugeSweep;
 }
 
-/// 在表盘上绘制一段不透明度由颜色决定的圆弧。
+/// Draw an arc with opacity supplied by the color.
 static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radius, CGFloat from, CGFloat to, UIColor *color) {
     CGContextSetStrokeColorWithColor(context, color.CGColor);
     CGContextAddArc(context, center.x, center.y, radius, from, to, NO);
@@ -47,7 +47,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 
 @implementation JHGaugeReadout
 
-/// 指针和读数独立绘制，频繁改变数值时不重画表盘。
+/// Draw the needle and readout separately so frequent updates can reuse the dial.
 - (void)drawRect:(CGRect)rect {
     [_gauge drawGaugeReadout];
 }
@@ -66,19 +66,19 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 
 @implementation JHGaugeChart
 
-/// 初始化程序创建的仪表盘。
+/// Initialize a programmatically created gauge.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureGauge];
     return self;
 }
 
-/// 归档入口使用同样的默认值、配色和边距。
+/// Restore the same defaults, colors, and insets when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureGauge];
     return self;
 }
 
-/// 定义默认的 0–100 表盘与五个刻度间隔。
+/// Define the default 0–100 dial and five tick intervals.
 - (void)configureGauge {
     self.backgroundColor = UIColor.whiteColor;
     self.contentMode = UIViewContentModeRedraw;
@@ -90,7 +90,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     _trackColor = [UIColor colorWithWhite:0.87 alpha:1];
 }
 
-/// 快照化范围和读数，让缩放或旋转只修改表盘投影。
+/// Snapshot bounds and the reading so rotation or zoom only changes the dial projection.
 - (void)showAnimation {
     if (!isfinite(_minimumValue) || !isfinite(_maximumValue) || _minimumValue >= _maximumValue) {
 #if DEBUG
@@ -107,7 +107,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     _renderedBands = [_bands copy];
     _hasScale = YES;
     BOOL sameDial = [_dialAppearance isEqualToArray:[self currentDialAppearance]];
-    // 首绘把指针画进表盘；读数开始变化时再拆成两层并清掉原来的指针。
+    // Draw the needle with the dial initially, then split it into a separate layer and clear the original when values change.
     BOOL separateReadout = sameDial && isfinite(_displayedValue) && previousValue != _displayedValue;
     if (!sameDial || !_readoutView) [super setNeedsDisplay];
     if (_readoutView || separateReadout) [self updateReadoutView];
@@ -118,7 +118,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     if (!sameDial) [self presentChartContent:YES];
 }
 
-/// 只有轴域、色段、刻度或窗口在变化时，原有表盘才需要重绘。
+/// Redraw the dial only when the value range, bands, ticks, or viewport changes.
 - (NSArray *)currentDialAppearance {
     return @[@(_renderedMinimum), @(_renderedMaximum), _renderedBands ?: @[],
              [NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
@@ -126,7 +126,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
              _trackColor ?: NSNull.null, self.xAndYLineColor ?: NSNull.null];
 }
 
-/// 更新透明读数视图的位置和倍率，读数暂时无效时保留图层以供恢复。
+/// Update the transparent readout view's position and scale and retain its layer while the value is invalid.
 - (void)updateReadoutView {
     if (!_hasScale) {
         [_readoutView removeFromSuperview];
@@ -150,25 +150,25 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     [_readoutView setNeedsDisplay];
 }
 
-/// Auto Layout 调整尺寸时，表盘与指针使用同一个新坐标系。
+/// Update the dial and needle in the same coordinate system when Auto Layout resizes the view.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_readoutView && !CGRectEqualToRect(_readoutView.frame, self.bounds)) [self updateReadoutView];
 }
 
-/// 调用方主动要求重绘时，读数也用最新样式更新。
+/// Refresh readout styling when the caller requests a redraw.
 - (void)setNeedsDisplay {
     [super setNeedsDisplay];
     [_readoutView setNeedsDisplay];
 }
 
-/// 读数视图与表盘共用 bounds，局部失效区域同步传递给两层。
+/// Share bounds between the readout and the dial, forwarding partial invalidations to both layers.
 - (void)setNeedsDisplayInRect:(CGRect)rect {
     [super setNeedsDisplayInRect:rect];
     [_readoutView setNeedsDisplayInRect:rect];
 }
 
-/// 清除表盘与读数。
+/// Clear the dial and readout.
 - (void)clear {
     [super clear];
     [self cancelChartAppearanceOnLayer:_readoutView.layer];
@@ -180,7 +180,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     [self setNeedsDisplay];
 }
 
-/// 为表盘和读数使用相同的圆心和半径，保证缩放后一致对齐。
+/// Use the same center and radius for the dial and readout so they stay aligned after resizing.
 - (CGFloat)gaugeRadiusInPlot:(CGRect)plot center:(CGPoint *)center {
     CGFloat labelMargin = MAX(11, self.yDescTextFontSize * 1.6);
     CGFloat radius = MIN(plot.size.width / 2 - labelMargin, (plot.size.height - 2 * labelMargin) / (1 + M_SQRT1_2));
@@ -188,7 +188,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     return radius;
 }
 
-/// 绘制轨道、色段和刻度，读数仍在表盘层时一并绘制。
+/// Draw the track, bands, and ticks. Include the readout when it still shares the dial layer.
 - (void)drawRect:(CGRect)rect {
     if (!_hasScale) return;
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
@@ -214,7 +214,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     _dialAppearance = [self currentDialAppearance];
 }
 
-/// 独立更新指针和读数，静态表盘继续使用原有图层内容。
+/// Update the needle and readout independently while retaining the static dial layer.
 - (void)drawGaugeReadout {
     if (!_hasScale || !isfinite(_displayedValue)) return;
     CGPoint center;
@@ -222,7 +222,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     if (radius > 0) [self drawNeedleAtCenter:center radius:radius context:UIGraphicsGetCurrentContext()];
 }
 
-/// 刻度与颜色区间共用线性数值轴。过密时减少刻线，并避免相邻文字叠加。
+/// Use the same linear scale for ticks and color bands. Reduce tick density to avoid overlapping labels.
 - (void)drawTicksAtCenter:(CGPoint)center radius:(CGFloat)radius bandWidth:(CGFloat)width
                      plot:(CGRect)plot context:(CGContextRef)context {
     if (!_tickCount) return;
@@ -249,7 +249,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     }
 }
 
-/// 以真实读数定位指针角度，表盘下方显示同一个已裁剪的数值。
+/// Position the needle using the reading and show the same clamped value below the dial.
 - (void)drawNeedleAtCenter:(CGPoint)center radius:(CGFloat)radius context:(CGContextRef)context {
     CGFloat angle = JHGaugeAngle(_displayedValue, _renderedMinimum, _renderedMaximum);
     CGPoint tip = JHGaugePoint(center, radius * 0.78, angle);
@@ -267,7 +267,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
          WithColor:_needleColor andFontSize:fontSize];
 }
 
-/// 表盘范围内可读取当前指针值，不修改调用方的数据。
+/// Read the current needle value inside the dial without changing caller data.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     if (!_hasScale || !isfinite(_displayedValue) || !CGRectContainsPoint(self.bounds, point)) return nil;
     CGPoint center;

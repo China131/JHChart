@@ -2,22 +2,22 @@
 //  JHPieForeBGView.m
 //  JHCALayer
 //
-//  Created by 简豪 on 16/4/28.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/28.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHPieForeBGView.h"
 
 @implementation JHPieForeBGView
 
-/// 透明方形覆盖层只接收饼图圆周内的触摸。
+/// The transparent square overlay accepts touches only inside the pie circle.
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     CGFloat dx = point.x - CGRectGetMidX(self.bounds);
     CGFloat dy = point.y - CGRectGetMidY(self.bounds);
     return hypot(dx, dy) <= CGRectGetWidth(self.bounds) / 2;
 }
 
-/// 使用极角判断扇区，忽略没有唯一方向的圆心。
+/// Identify the slice by polar angle and ignore the center, where the direction is undefined.
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     CGPoint point = [touches.anyObject locationInView:self];
     CGFloat dx = point.x - CGRectGetMidX(self.bounds);

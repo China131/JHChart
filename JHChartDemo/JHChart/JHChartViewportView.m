@@ -8,7 +8,7 @@
 
 @implementation JHChartViewportView
 
-/// 直接复用 UIKit 位移和捏合识别器，图表按照未放大的坐标布局。
+/// Use UIKit's pan and pinch gestures while laying out the chart at its unzoomed size.
 - (instancetype)initWithChart:(JHChart *)chart {
     if ((self = [super initWithFrame:chart.frame])) {
         _chart = chart;
@@ -26,7 +26,7 @@
     return self;
 }
 
-/// 设置未缩放尺寸，零值依照容器布局。
+/// Set the unzoomed size. A zero dimension follows the container's size.
 - (void)setChartSize:(CGSize)chartSize {
     if (!isfinite(chartSize.width) || !isfinite(chartSize.height) || chartSize.width < 0 || chartSize.height < 0) return;
     if (CGSizeEqualToSize(_chartSize, chartSize)) return;
@@ -34,7 +34,7 @@
     [self setNeedsLayout];
 }
 
-/// 保持捏合倍率与 UIKit 约束一致。
+/// Keep the zoom scale within UIKit's limits.
 - (void)setMaximumZoomScale:(CGFloat)maximumZoomScale {
     if (!isfinite(maximumZoomScale) || maximumZoomScale < 1) return;
     _maximumZoomScale = maximumZoomScale;
@@ -42,7 +42,7 @@
     if (_scrollView.zoomScale > maximumZoomScale) [_scrollView setZoomScale:maximumZoomScale animated:NO];
 }
 
-/// 视口大小改变时保留倍率及归一化中心。
+/// Preserve the zoom scale and normalized center when the viewport resizes.
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize viewport = self.bounds.size;
@@ -67,27 +67,27 @@
     [self applyClampedContentOffset:hasLayout ? target : CGPointZero];
 }
 
-/// UIKit 对整个画布执行缩放，命中坐标由 UIView 转换。
+/// Let UIKit zoom the whole canvas and convert hit coordinates with UIView.
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return _canvas; }
 
-/// 内容小于视口时居中，放大后由滚动范围决定边界。
+/// Center content smaller than the viewport and use the scroll range when zoomed in.
 - (void)scrollViewDidZoom:(UIScrollView *)scrollView {
     CGSize view = scrollView.bounds.size, content = scrollView.contentSize;
     _canvas.center = CGPointMake(MAX(view.width, content.width) / 2, MAX(view.height, content.height) / 2);
 }
 
-/// 返回当前的滚动位置和放大倍率。
+/// Return the current content offset and zoom scale.
 - (CGPoint)contentOffset { return _scrollView.contentOffset; }
 - (CGFloat)zoomScale { return _scrollView.zoomScale; }
 
-/// 显式定位时不依赖 UIKit 的反弹回调。
+/// Apply an explicit position without waiting for UIKit's bounce callback.
 - (void)setContentOffset:(CGPoint)contentOffset {
     if (!isfinite(contentOffset.x) || !isfinite(contentOffset.y)) return;
     [self layoutIfNeeded];
     [self applyClampedContentOffset:contentOffset];
 }
 
-/// 按当前已布局的滚动范围限制偏移，也供布局恢复中心点时使用。
+/// Clamp the offset to the laid-out scroll range, including when restoring the previous center.
 - (void)applyClampedContentOffset:(CGPoint)contentOffset {
     CGSize size = _scrollView.contentSize, viewport = _scrollView.bounds.size;
     CGFloat x = MAX(0, MIN(contentOffset.x, size.width - viewport.width));
@@ -95,7 +95,7 @@
     _scrollView.contentOffset = CGPointMake(x, y);
 }
 
-/// 将锚点换算到未缩放画布，再请求 UIKit 跳转到对应矩形。
+/// Convert the anchor to unzoomed canvas coordinates and ask UIKit to zoom to the matching rectangle.
 - (BOOL)setZoomScale:(CGFloat)scale anchoredAtPoint:(CGPoint)point animated:(BOOL)animated {
     [self layoutIfNeeded];
     if (!isfinite(scale) || scale < 1 || scale > _maximumZoomScale ||
@@ -108,7 +108,7 @@
     return YES;
 }
 
-/// 复位到未缩放的左上方。
+/// Reset to the unzoomed top-left corner.
 - (void)resetViewportAnimated:(BOOL)animated {
     [self layoutIfNeeded];
     BOOL motion = animated && !UIAccessibilityIsReduceMotionEnabled();

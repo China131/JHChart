@@ -23,19 +23,19 @@ typedef struct {
 
 @implementation JHWaterfallChart
 
-/// 初始化程序创建的瀑布图。
+/// Initialize a programmatically created waterfall chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureWaterfallChart];
     return self;
 }
 
-/// 从界面文件加载时应用同样的默认样式。
+/// Apply the same defaults when loading from an interface file.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureWaterfallChart];
     return self;
 }
 
-/// 区分增加、减少和合计三种柱体。
+/// Distinguish increase, decrease, and total bars.
 - (void)configureWaterfallChart {
     self.backgroundColor = UIColor.whiteColor;
     self.contentMode = UIViewContentModeRedraw;
@@ -47,7 +47,7 @@ typedef struct {
     _runningTotals = @[];
 }
 
-/// 先计算所有步骤的起止值，再用完整的累计范围定标。
+/// Compute each step's start and end before deriving the scale from the full cumulative range.
 - (void)showAnimation {
     if (!_values.count) {
         [self clear];
@@ -82,7 +82,7 @@ typedef struct {
     [self presentChartContent:_renderedSteps.length > 0];
 }
 
-/// 清空已提交的步骤和累计值，保留输入配置。
+/// Clear submitted steps and totals while retaining input settings.
 - (void)clear {
     [super clear];
     _renderedSteps = nil;
@@ -91,7 +91,7 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
-/// 将正负累计值投影到同一轴，避免在跨越极端值时计算出无穷跨度。
+/// Project signed totals onto a shared axis without overflowing the span between extreme values.
 - (CGFloat)yForValue:(double)value plot:(CGRect)plot {
     double span = _axisMaximum - _axisMinimum;
     double fraction = isfinite(span) ? (value - _axisMinimum) / span :
@@ -99,7 +99,7 @@ typedef struct {
     return CGRectGetMaxY(plot) - fraction * plot.size.height;
 }
 
-/// 统一绘制柱体、累计连线和坐标刻度，尺寸变化无需重新累计。
+/// Draw bars, connectors, and ticks together, reusing totals when the size changes.
 - (void)drawRect:(CGRect)rect {
     const JHWaterfallStep *steps = _renderedSteps.bytes;
     NSUInteger count = _renderedSteps.length / sizeof(JHWaterfallStep);
@@ -115,7 +115,7 @@ typedef struct {
                   andEndPoint:CGPointMake(plot.origin.x, CGRectGetMaxY(plot)) andIsDottedLine:NO andColor:axisColor];
     [self drawLineWithContext:context andStarPoint:self.chartOrigin
                   andEndPoint:CGPointMake(CGRectGetMaxX(plot), zero) andIsDottedLine:NO andColor:axisColor];
-    // 间隔落在虚线的第一段内时，沿用整段可见的形状，避免为每条线重新设定虚线状态。
+    // Batch short connectors as solid strokes when each gap fits within the first dash.
     BOOL shortConnectors = _showsConnectors && count >= 128 && slotWidth - barWidth <= 1.5 &&
                            self.class == JHWaterfallChart.class;
     if (shortConnectors) {
@@ -162,7 +162,7 @@ typedef struct {
     } context:context];
 }
 
-/// 按类别返回原始方向的增减值与累计值，跳过无效类别。
+/// Report the signed change and running total by category, skipping invalid categories.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     const JHWaterfallStep *steps = _renderedSteps.bytes;
     NSUInteger index = JHChartSlotAtPoint(point, JHChartInsetPlot(self.bounds, self.contentInsets),

@@ -2,14 +2,14 @@
 //  JHRingChart.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/7/5.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/7/5.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHRingChart.h"
 #import "JHChartRenderingInternal.h"
 
-/// 缓存固定调色板，避免每个扇区重复创建颜色对象。
+/// Cache the fixed palette to avoid recreating colors for each slice.
 static NSArray<UIColor *> *JHRingPalette(void) {
     static NSArray<UIColor *> *colors;
     static dispatch_once_t onceToken;
@@ -41,7 +41,7 @@ typedef struct {
 
 @implementation JHRingSegmentLayer
 
-/// 静态密集圆环在同一块画布中按原顺序绘制，各段仍保留自己的颜色和间距。
+/// Draw dense static rings on a shared canvas in source order, keeping each segment's color and spacing.
 - (void)drawInContext:(CGContextRef)context {
     const JHRingArc *arcs = _arcs.bytes;
     if (_joinsSegments) {
@@ -53,7 +53,7 @@ typedef struct {
     for (NSUInteger i = 0; i < _colors.count; i++) {
         UIColor *color = _colors[i];
         CGFloat start = arcs[i].start, end = arcs[i].end;
-        // 同色连续弧只描边一次，整圈闭合时也保留相同的透明度。
+        // Stroke adjacent same-color arcs once, preserving their opacity when they form a closed ring.
         while (_joinsSegments && i + 1 < _colors.count && CGColorEqualToColor(color.CGColor, _colors[i + 1].CGColor))
             end = arcs[++i].end;
         CGContextSetStrokeColorWithColor(context, color.CGColor);
@@ -96,32 +96,32 @@ typedef struct {
 
 @implementation JHRingChart
 
-/// 设定程序创建时的环宽和初始中心。
+/// Set ring width and initial center for programmatically created charts.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureRingDefaults];
     return self;
 }
 
-/// 归档加载时也设置环宽和中心。
+/// Restore the same ring width and center when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureRingDefaults];
     return self;
 }
 
-/// 使用 bounds 而非 frame 的坐标定位环图。
+/// Position the ring in bounds coordinates.
 - (void)configureRingDefaults {
     _ringWidth = 40;
     _segmentSpacingDegrees = 10;
     [super setChartOrigin:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))];
 }
 
-/// 保留调用方显式指定的环中心，默认中心随容器变化。
+/// Keep a caller-specified center. The default center follows the container size.
 - (void)setChartOrigin:(CGPoint)chartOrigin {
     [super setChartOrigin:chartOrigin];
     _customOrigin = YES;
 }
 
-/// 共用画布沿用已有弧段，仅按新的显示倍率重画位图。
+/// Reuse current arcs and redraw the shared bitmap at the new display scale.
 - (void)setContentScaleFactor:(CGFloat)contentScaleFactor {
     [super setContentScaleFactor:contentScaleFactor];
     CALayer *canvas = _segmentsLayer.sublayers.firstObject;
@@ -131,7 +131,7 @@ typedef struct {
     }
 }
 
-/// 移除上一轮渲染的环和标注。
+/// Remove the previous ring and labels.
 - (void)clear {
     [super clear];
     _staticRenderingInputs = nil;
@@ -148,19 +148,19 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
-/// 绘图和标注共用本轮颜色。
+/// Use the same submitted colors for rendering and annotations.
 - (UIColor *)colorForSegment:(NSUInteger)index {
     if (index < _renderedColors.count) return _renderedColors[index];
     NSArray<UIColor *> *colors = JHRingPalette();
     return colors[index % colors.count];
 }
 
-/// 从本轮总量换算扇段的弧度。
+/// Convert a segment value to an angle using the submitted total.
 - (CGFloat)angleForValue:(double)value {
     return value / _total * (2 * M_PI - _itemsSpace * _visibleSegmentCount);
 }
 
-/// 更新扇段和标注所用的同一份数据快照。
+/// Update the shared snapshot for segments and labels.
 - (void)showAnimation {
     BOOL animated = [self effectiveAnimationDuration] > 0;
     NSArray *inputs = animated ? nil : [self staticRingInputs];
@@ -204,7 +204,7 @@ typedef struct {
     _staticRenderingInputs = _segmentsLayer ? inputs : nil;
 }
 
-/// 保留未变化的静态圆环，弧段、标题或样式改变时生成新快照。
+/// Reuse unchanged static rings and make a new snapshot when arcs, titles, or styling change.
 - (NSArray *)staticRingInputs {
     return @[[NSValue valueWithCGRect:self.bounds], @(_ringWidth), @(_segmentSpacingDegrees), @(_labelPosition),
              [NSValue valueWithCGPoint:_customOrigin ? self.chartOrigin : CGPointZero], @(_customOrigin),
@@ -214,7 +214,7 @@ typedef struct {
              [_fillColorArray copy] ?: @[]];
 }
 
-/// Auto Layout 确定或改变尺寸时，用已显示的数据重新排版。
+/// Relayout the rendered data when Auto Layout establishes or changes the size.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_renderedValues.count && !CGRectEqualToRect(self.bounds, _renderedBounds)) {
@@ -222,7 +222,7 @@ typedef struct {
     }
 }
 
-/// 从已显示的数据生成扇段，标注也沿用这里计算的几何范围。
+/// Generate arcs from the displayed data and share the resulting geometry with labels.
 - (void)rebuildSegmentsWithAnimation:(BOOL)animated {
     _staticRenderingInputs = nil;
     [_segmentsLayer removeFromSuperlayer];
@@ -243,7 +243,7 @@ typedef struct {
     CGFloat available = MIN(MIN(_renderedOrigin.x - CGRectGetMinX(plot), CGRectGetMaxX(plot) - _renderedOrigin.x),
                             MIN(_renderedOrigin.y - CGRectGetMinY(plot), CGRectGetMaxY(plot) - _renderedOrigin.y));
     _radius = MAX(0, MIN(MIN(width, plotHeight - 60 * k_Width_Scale) / 4, available * 0.75));
-    // 描边沿圆弧两侧扩张，紧凑画布要同时保住内缘和外缘。
+    // Account for stroke expansion on both sides of the arc to fit inner and outer edges on a compact canvas.
     CGFloat maximumWidth = 2 * MIN(_radius, available - _radius);
     _renderedRingWidth = isfinite(_ringWidth) ? MAX(0, MIN(_ringWidth, maximumWidth)) : 0;
     [self setNeedsDisplay];
@@ -301,7 +301,7 @@ typedef struct {
     }
 }
 
-/// 少量或带动画的扇段沿用独立描边图层。
+/// Use individual stroke layers for animation or a small number of separated segments.
 - (void)addSegmentFrom:(CGFloat)start to:(CGFloat)end color:(UIColor *)color animated:(BOOL)animated {
     CAShapeLayer *segment = [CAShapeLayer layer];
     segment.path = [UIBezierPath bezierPathWithArcCenter:_renderedOrigin radius:_radius
@@ -319,7 +319,7 @@ typedef struct {
     }
 }
 
-/// 位图只覆盖圆环外沿，圆心仍可由调用方指定。
+/// Size the bitmap around the ring's outer edge while allowing a caller-specified center.
 - (void)addSegmentCanvas:(NSData *)arcs colors:(NSArray<UIColor *> *)colors outerRadius:(CGFloat)outerRadius
             joinsSegments:(BOOL)joinsSegments {
     CGRect frame = CGRectIntegral(CGRectInset((CGRect){_renderedOrigin, CGSizeZero}, -outerRadius - 1, -outerRadius - 1));
@@ -336,7 +336,7 @@ typedef struct {
     [canvas setNeedsDisplay];
 }
 
-/// 分两列放置标注。空间不足时均匀选取可显示的标注，扇段仍完整绘制。
+/// Place labels in two columns. When space is limited, choose evenly spaced labels and keep all segments.
 - (void)drawLabelsForIndices:(NSArray<NSNumber *> *)indices angles:(NSArray<NSNumber *> *)angles
                        right:(BOOL)right context:(CGContextRef)context {
     CGFloat fontSize = MAX(1, 10 * k_Width_Scale);
@@ -376,24 +376,24 @@ typedef struct {
     }
 }
 
-/// 为图例和引线生成相同的名称及占比。
+/// Generate the same names and shares for the legend and leader labels.
 - (NSString *)textForSegment:(NSUInteger)index {
     NSString *percent = [NSString stringWithFormat:@"%.02f%%", _renderedValues[index].doubleValue / _total * 100];
     NSString *title = index < _renderedTitles.count ? _renderedTitles[index] : nil;
     return title.length ? [NSString stringWithFormat:@"%@ %@", title, percent] : percent;
 }
 
-/// 图例使用可读的字号。
+/// Use a legible legend font size.
 - (UIFont *)legendFont {
     return [UIFont systemFontOfSize:MAX(10, 10 * k_Width_Scale)];
 }
 
-/// 计算下方图例的行距，防止标签相互遮挡。
+/// Space legend rows so labels do not cover each other.
 - (CGFloat)legendRowHeight {
     return ceil([self legendFont].lineHeight) + 6;
 }
 
-/// 下方图例使用两列截断文本，保留完整的扇段。
+/// Truncate the two-column legend where needed and preserve the full ring.
 - (void)drawBottomLegendWithContext:(CGContextRef)context {
     CGFloat rowHeight = [self legendRowHeight];
     CGFloat plotBottom = _renderedOrigin.y + _radius + _renderedRingWidth / 2 + 4;
@@ -418,7 +418,7 @@ typedef struct {
     }
 }
 
-/// 在孔径范围内居中绘制可选的中心文字。
+/// Center optional text within the ring's opening.
 - (void)drawCenterTextWithContext:(CGContextRef)context {
     CGFloat width = _radius * 2 - _renderedRingWidth - 4;
     if (!_centerText.length || width <= 0) return;
@@ -431,7 +431,7 @@ typedef struct {
              font:[UIFont systemFontOfSize:fontSize]];
 }
 
-/// 将同侧的引线按角度排序后统一排版。
+/// Sort each side's leaders by angle before laying out their labels.
 - (void)drawRect:(CGRect)rect {
     if (!_segmentsLayer) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -444,7 +444,7 @@ typedef struct {
     [self drawLabelsForIndices:_leftLabels angles:_outsideAngles right:NO context:context];
     [self drawLabelsForIndices:_rightLabels angles:_outsideAngles right:YES context:context];
 }
-/// 以中线半径和扇区角度命中，圆心和段间留白返回空结果。
+/// Hit-test by centerline radius and angle, excluding the center and gaps.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     if (_radius <= 0 || !_segmentsLayer || _renderedRingWidth <= 0) return nil;
     double dx = point.x - _renderedOrigin.x, dy = point.y - _renderedOrigin.y;

@@ -2,8 +2,8 @@
 //  JHRingChart.h
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/7/5.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/7/5.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHChart.h"
@@ -34,15 +34,15 @@ typedef NS_ENUM(NSInteger, JHRingChartLabelPosition) {
  */
 @property (nonatomic, assign) CGFloat ringWidth;
 
-/// 各扇段的名称，可省略部分或全部名称。名称与百分比一起显示。
+/// Optional segment names. Omit some or all names. Provided names are shown with their percentages.
 @property (nonatomic, copy) NSArray<NSString *> *segmentTitles;
 
-/// 默认在环外显示引线，也可使用下方图例或隐藏标注。
+/// Defaults to outside leader labels. A legend below the ring and hidden labels are also supported.
 @property (nonatomic, assign) JHRingChartLabelPosition labelPosition;
 
-/// 所有段隙的总角度，默认 10°，0 表示连续圆环。
+/// Total angular gap across all segments, 10° by default. Use zero for a continuous ring.
 @property (nonatomic, assign) CGFloat segmentSpacingDegrees;
 
-/// 可选的环中心文字。
+/// Optional text in the center of the ring.
 @property (nonatomic, copy) NSString *centerText;
 @end

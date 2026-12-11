@@ -4,11 +4,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface JHWaterfallChart : JHChart
 
-/// 依次提供增减值。NSNull、非有限数值及累计溢出的步骤保留位置，但不参与累计。
+/// Supply increases and decreases in order. NSNull, nonfinite values, and steps that would overflow keep their positions without changing the total.
 @property (nonatomic, copy, nullable) NSArray *values;
 @property (nonatomic, copy, nullable) NSArray<NSString *> *xLabels;
 
-/// 这些位置从零绘制当时的累计值，忽略该位置输入，也不重置累计。
+/// Draw the current total from zero at these positions, ignoring the supplied value and preserving the running total.
 @property (nonatomic, copy, nullable) NSIndexSet *totalIndexes;
 
 @property (nonatomic, strong) UIColor *increaseColor;
@@ -16,7 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) UIColor *totalColor;
 @property (nonatomic, assign) BOOL showsConnectors;
 
-/// 最近一次 showAnimation 后每个输入位置的累计值。
+/// Running total for each input position after the most recent showAnimation call.
 @property (nonatomic, copy, readonly) NSArray<NSNumber *> *runningTotals;
 
 @end

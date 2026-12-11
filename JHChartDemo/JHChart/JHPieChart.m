@@ -2,8 +2,8 @@
 //  JHPieChart.m
 //  JHCALayer
 //
-//  Created by 简豪 on 16/5/3.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/5/3.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHPieChart.h"
@@ -12,7 +12,7 @@
 #import "JHPieForeBGView.h"
 #import "JHShowInfoView.h"
 
-/// 缓存固定调色板，避免每个扇区重复创建颜色对象。
+/// Cache the fixed palette to avoid recreating colors for each slice.
 static NSArray<UIColor *> *JHPiePalette(void) {
     static NSArray<UIColor *> *colors;
     static dispatch_once_t onceToken;
@@ -37,7 +37,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     return colors;
 }
 
-/// 各扇区共用透明画布，径向边界上的像素按覆盖面积相加，然后与背景合成一次。
+/// Combine radial edge coverage on a shared transparent canvas before compositing the slices with the background.
 @interface JHPieSectorsLayer : CALayer
 @property (nonatomic, copy) NSArray<NSNumber *> *ends;
 @property (nonatomic, copy) NSArray *colors;
@@ -54,7 +54,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 @end
 
 @implementation JHPieSectorsLayer
-/// 更新图形与动画遮罩时，使用相同的扇区中心和半径。
+/// Use the same center and radius for artwork and the animation mask.
 - (void)getCenter:(CGPoint *)center radius:(CGFloat *)radius forSector:(NSUInteger)index {
     *center = _origin;
     *radius = _radius;
@@ -65,7 +65,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }
 }
 
-/// 同一组内的扇区互不遮挡，累加覆盖率可保留半透明色与圆周抗锯齿。
+/// Add the coverage of nonoverlapping slices to preserve translucency and antialiasing around the circle.
 - (void)drawSectorsFrom:(NSUInteger)first to:(NSUInteger)limit inContext:(CGContextRef)context {
     if (first == limit) return;
     CGContextSaveGState(context);
@@ -81,7 +81,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
         CGFloat radius;
         [self getCenter:&center radius:&radius forSector:i];
         CGColorRef color = (__bridge CGColorRef)_colors[i];
-        // 合并相邻同色且同心的扇区，避免在极细扇区聚集的圆心反复量化覆盖率。
+        // Merge adjacent concentric slices of the same color to reduce coverage rounding at the center of very narrow slices.
         while (i != separate && i + 1 < limit && i + 1 != separate &&
                CGColorEqualToColor(color, (__bridge CGColorRef)_colors[i + 1])) {
             end = _ends[++i].doubleValue;
@@ -103,7 +103,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     CGContextRestoreGState(context);
 }
 
-/// 向内平移可能遮挡其他扇区，此时按数据顺序合成选中扇区及其前后两组。
+/// An inward offset can overlap other slices, so composite the selected slice and the groups on either side in data order.
 - (void)drawInContext:(CGContextRef)context {
     if (_selectionOverlaps) {
         [self drawSectorsFrom:0 to:_selectedIndex inContext:context];
@@ -114,7 +114,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }
 }
 
-/// 遮罩只控制已经显露的角度；外沿比彩色圆盘略大，圆周抗锯齿只合成一次。
+/// Reveal only the current angles with a mask slightly beyond the disk so its outer edge is antialiased once.
 - (void)layoutRevealMask {
     CALayer *mask = self.mask;
     if (!mask) return;
@@ -137,7 +137,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }
 }
 
-/// 顺序动画共用一次圆周扫过，同时动画按各自角度扫过，均由 Core Animation 合成。
+/// Let Core Animation sweep one mask for sequential reveal or each slice's angle for simultaneous reveal.
 - (void)animateRevealWithDuration:(CFTimeInterval)duration {
     CALayer *mask = [CALayer layer];
     self.mask = mask;
@@ -164,7 +164,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [CATransaction commit];
 }
 
-/// 顺序显示时只允许点选当前扫过的完整扇区。
+/// Allow selection only for fully revealed slices during sequential animation.
 - (BOOL)canSelectSector:(NSUInteger)index {
     if (!_ordered || !self.mask) return YES;
     CAShapeLayer *arc = (CAShapeLayer *)self.mask.sublayers.firstObject;
@@ -196,19 +196,19 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 
 @implementation JHPieChart
 
-/// 为代码或归档创建的饼图设置同样的初始状态。
+/// Share initial state between programmatic and decoded pie charts.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configurePieDefaults];
     return self;
 }
 
-/// 恢复图例和扇区缓存默认值。
+/// Restore the default legend and slice cache.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configurePieDefaults];
     return self;
 }
 
-/// 初始化图例和点击状态。
+/// Initialize legend and tap state.
 - (void)configurePieDefaults {
     _showDescripotion = YES;
     _spokenIndex = -1;
@@ -218,13 +218,13 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     _saveIndex = NSNotFound;
 }
 
-/// 返回扇区和图例共用的颜色。
+/// Return the shared color for a slice and its legend entry.
 - (UIColor *)colorAtIndex:(NSUInteger)index {
     NSArray *colors = _displayColors.count == _displayValues.count ? _displayColors : JHPiePalette();
     return colors[index % colors.count];
 }
 
-/// 保留原始数量的精度，使用绘制时的总量生成提示。
+/// Preserve source precision and use the rendered total to build the readout.
 - (NSString *)descriptionAtIndex:(NSUInteger)index {
     id value = _displayValues[index];
     NSString *name = index < _displayTitles.count ? _displayTitles[index] : @"";
@@ -233,7 +233,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
             _allValueCount ? ([value doubleValue] / _valueUnit) / _allValueCount * 100 : 0];
 }
 
-/// 绘制与当前扇区对应的图例。
+/// Draw the legend for the current slices.
 - (void)drawRect:(CGRect)rect {
     if (!_legendRowCount) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -262,7 +262,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }
 }
 
-/// 取消上一轮选中和动画，布局变化时仍可使用已提交的数据。
+/// Clear the previous selection and animation while retaining submitted data for layout changes.
 - (void)removePieViews {
     _staticRenderingInputs = nil;
     [_sectorsLayer removeAllAnimations];
@@ -277,7 +277,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [self setNeedsDisplay];
 }
 
-/// 清空已显示的快照，下一次布局不会恢复旧扇区。
+/// Clear the displayed snapshot so later layout cannot restore old slices.
 - (void)clear {
     [super clear];
     [self removePieViews];
@@ -289,7 +289,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [self invalidateChartAccessibility];
 }
 
-/// 按数值的累计占比建立扇区，直径同时受可用宽高限制。
+/// Build slices from cumulative proportions and limit the diameter by both available dimensions.
 - (void)showAnimation {
     NSTimeInterval duration = [self effectiveAnimationDuration];
     NSArray *values = _valueArr ? [[NSArray alloc] initWithArray:_valueArr copyItems:YES] : @[];
@@ -328,7 +328,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     if (_pieForeView) _staticRenderingInputs = inputs;
 }
 
-/// 调整尺寸时沿用已提交的快照，重建扇区和点击区域。
+/// Rebuild slices and hit regions on resize using the submitted snapshot.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_allValueCount > 0 && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderPieWithDuration:0];
@@ -339,7 +339,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }
 }
 
-/// 使用同一份已提交的值、名称和颜色绘制扇区和图例。
+/// Draw slices and legends from the same submitted values, names, and colors.
 - (void)renderPieWithDuration:(NSTimeInterval)duration {
     [self removePieViews];
     _renderedBounds = self.bounds;
@@ -387,7 +387,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [self addSubview:_pieForeView];
 }
 
-/// 更新选中扇区的几何；向外平移或放大时，画布也容纳超出原圆周的部分。
+/// Update the selected slice and allow an outward offset or expansion beyond the original circle.
 - (void)updateSectorsForSelection:(NSUInteger)index {
     CGPoint offset = CGPointZero;
     CGFloat expansion = 0;
@@ -423,7 +423,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [CATransaction commit];
 }
 
-/// 按累计角度二分定位扇区，重复边界自然跳过零值扇区。
+/// Binary-search cumulative angles, skipping zero-value slices with duplicate boundaries.
 - (NSUInteger)sliceIndexAtAngle:(CGFloat)angle {
     NSUInteger start = 0, end = _endAngles.count;
     while (start < end) {
@@ -434,7 +434,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     return start < _endAngles.count ? start : NSNotFound;
 }
 
-/// 根据角度切换提示；重复点击同一扇区时收起。
+/// Toggle the tooltip by angle. Tapping the same slice again dismisses it.
 - (void)judgeWhitchOneIsNowAngle:(CGFloat)angle andShowPoint:(CGPoint)point {
     NSUInteger i = [self sliceIndexAtAngle:angle];
     if (i == NSNotFound) return;
@@ -448,7 +448,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     if (!deselect) [self showTooltipForSector:i atPoint:point];
 }
 
-/// 提示框以触点为中心，在靠近圆周时移入图表内，保留完整的文本区域。
+/// Center the tooltip on the touch and move it inside the chart near the perimeter so all text fits.
 - (void)showTooltipForSector:(NSUInteger)index atPoint:(CGPoint)point {
     _showInfoView.showContentString = [self descriptionAtIndex:index];
     CGRect bounds = [_pieForeView convertRect:self.bounds fromView:self];
@@ -464,20 +464,20 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     [UIView animateWithDuration:0.5 animations:^{ self.showInfoView.frame = frame; }];
 }
 
-/// 逐个读取饼图类别和占比。
+/// Read pie categories and their shares one at a time.
 - (void)accessibilityIncrement { [self moveSpokenSlice:1]; }
 
-/// 反方向浏览相同顺序的扇区。
+/// Browse the slices in reverse order.
 - (void)accessibilityDecrement { [self moveSpokenSlice:-1]; }
 
-/// 随当前快照读取，下标与视觉图例一致。
+/// Read from the current snapshot using the same indexes as the visible legend.
 - (void)moveSpokenSlice:(NSInteger)delta {
     if (!_displayValues.count) return;
     _spokenIndex = MAX(0, MIN((NSInteger)_displayValues.count - 1, _spokenIndex + delta));
     self.accessibilityValue = [self descriptionAtIndex:(NSUInteger)_spokenIndex];
 }
 
-/// 饼图按类别公开原始量，逐项朗读同时提供占比。
+/// Expose raw values by category and announce their shares during navigation.
 - (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
     if (_allValueCount <= 0) return nil;
     NSMutableArray *labels = [NSMutableArray arrayWithCapacity:_displayValues.count];

@@ -2,8 +2,8 @@
 //  JHTableChart.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/8/24.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/8/24.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHTableChart.h"
@@ -13,14 +13,14 @@ static void *JHTableViewportObservation = &JHTableViewportObservation;
 static const NSUInteger JHTableMeasurementWidthLimit = 8;
 static const CGFloat JHTableDefaultBodyFontSize = 15;
 
-/// 取位图上下文的实际倍率，让表格长线在 Retina 屏幕上刚好占一个像素。
+/// Use the bitmap context's actual scale so table rules are exactly one device pixel on Retina displays.
 static CGFloat JHTableRuleWidth(CGContextRef context) {
     CGAffineTransform transform = CGContextGetCTM(context);
     CGFloat scale = hypot(transform.a, transform.b);
     return scale > 0 ? 1 / scale : 0.3;
 }
 
-/// 仅对垂直于规则线的方向做像素对齐，保留行高、列宽与合并区域的命中坐标。
+/// Snap perpendicular to each grid line, preserving row heights, column widths, and merged-cell hit coordinates.
 static void JHTableAddRule(CGContextRef context, CGPoint start, CGPoint end) {
     CGPoint aligned = CGContextConvertPointToDeviceSpace(context, start);
     if (start.x == end.x) {
@@ -39,7 +39,7 @@ static void JHTableAddRule(CGContextRef context, CGPoint start, CGPoint end) {
 @end
 
 @implementation JHTableBackingLayer
-/// 长表格的正文由小画布绘制，父图层不创建与整表等高的位图。
+/// Draw tall table bodies on a small canvas and avoid a full-height backing bitmap.
 - (void)display {
     if (self.drawsInViewport) self.contents = nil;
     else [super display];
@@ -55,7 +55,7 @@ static void JHTableAddRule(CGContextRef context, CGPoint start, CGPoint end) {
 @end
 
 @implementation JHTableViewportView
-/// 将局部画布转换回表格坐标，复用同一套网格、文字和单元格代理。
+/// Convert the viewport canvas back to table coordinates to reuse grid, text, and cell delegate drawing.
 - (void)drawRect:(CGRect)rect {
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGContextSaveGState(context);
@@ -65,7 +65,7 @@ static void JHTableAddRule(CGContextRef context, CGPoint start, CGPoint end) {
 }
 @end
 
-/// 正文的段落样式与单元格无关，多个单元格可共用这份不可变配置。
+/// Share immutable body paragraph styling across cells.
 static NSParagraphStyle *JHCenteredTableTextStyle(void) {
     static NSParagraphStyle *paragraph;
     static dispatch_once_t onceToken;
@@ -77,20 +77,20 @@ static NSParagraphStyle *JHCenteredTableTextStyle(void) {
     return paragraph;
 }
 
-/// 用绘制时的字体测量文本，避免粗体和等宽字形超出测量宽度。
+/// Measure text with the actual drawing font so bold and monospaced glyphs fit.
 static CGSize JHMeasureTableText(id value, CGSize available, UIFont *font) {
     return [[value description] boundingRectWithSize:available
                    options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
                 attributes:@{NSFontAttributeName:font} context:nil].size;
 }
 
-/// 普通不可变文本和数字的显示内容不会原地改变。
+/// Ordinary immutable text and numbers cannot change their display contents in place.
 static BOOL JHTableHasStableText(id value) {
     return ([value isKindOfClass:NSString.class] && [value copy] == value) ||
            [value isKindOfClass:NSNumber.class] || value == NSNull.null;
 }
 
-/// 只有无法原地改变高度的行和子行可以复用完整布局。
+/// Reuse full layout only for rows and subrows whose height cannot change in place.
 static BOOL JHTableHasStableRows(NSArray<NSArray *> *rows, BOOL measuresText) {
     for (NSArray *row in rows) {
         if ([row isKindOfClass:NSMutableArray.class]) return NO;
@@ -107,7 +107,7 @@ static BOOL JHTableHasStableRows(NSArray<NSArray *> *rows, BOOL measuresText) {
     return YES;
 }
 
-/// 比较行引用及顺序，遇到替换就重新读取当前数据和可变性。
+/// Compare row identities in order and reread current data and mutability when a row is replaced.
 static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     if (current == previous) return YES;
     if (current.count != previous.count) return NO;
@@ -149,7 +149,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 
 @implementation JHTableCellSpan
 
-/// 以原始正文坐标保存矩形，表格根据当前数据边界校验。
+/// Store rectangles in original body coordinates and validate against the current data bounds.
 - (instancetype)initWithRows:(NSRange)rows columns:(NSRange)columns {
     if (!(self = [super init])) return nil;
     _rows = rows;
@@ -161,24 +161,24 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 
 @implementation JHTableChart
 
-/// 使用同一个父图层保留普通绘制和视口绘制入口。
+/// Use one backing layer for standard and viewport drawing.
 + (Class)layerClass {
     return JHTableBackingLayer.class;
 }
 
-/// 为代码创建的表格设置绘制默认值。
+/// Set rendering defaults for programmatically created tables.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureTableDefaults];
     return self;
 }
 
-/// 解档后的表格与代码创建的表格使用相同的布局配置。
+/// Use the same layout configuration when decoding a table.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureTableDefaults];
     return self;
 }
 
-/// 初始化绘图颜色、字号和代理视图缓存。
+/// Initialize colors, fonts, and the delegate view cache.
 - (void)configureTableDefaults {
     _minHeightItems = 40;
     _beginSpace = 15;
@@ -197,36 +197,36 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     self.contentMode = UIViewContentModeRedraw;
 }
 
-/// 在滚动容器更换前解除原有观察。
+/// Stop observing the old scroll container before it changes.
 - (void)willMoveToSuperview:(UIView *)newSuperview {
     [self stopObservingViewport];
     [super willMoveToSuperview:newSuperview];
 }
 
-/// 进入新的容器时重新判断是否需要视口绘制。
+/// Reevaluate viewport drawing when moving into a new container.
 - (void)didMoveToSuperview {
     [super didMoveToSuperview];
     [self updateViewport];
 }
 
-/// 容器随窗口变化时同步更新可见范围。
+/// Update the visible area when the container's window changes.
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [self updateViewport];
 }
 
-/// 表格或滚动容器调整尺寸后重新布局小画布。
+/// Relayout the small canvas when the table or scroll container resizes.
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self updateViewport];
 }
 
-/// 释放图表时解除滚动观察。
+/// Stop observing scrolling when the chart deallocates.
 - (void)dealloc {
     [self stopObservingViewport];
 }
 
-/// 从原滚动容器移除观察，不保留对父视图的强引用。
+/// Remove observation from the old scroll container without retaining its view.
 - (void)stopObservingViewport {
     UIScrollView *scroll = _viewportScrollView;
     if (!scroll) return;
@@ -235,7 +235,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     _viewportScrollView = nil;
 }
 
-/// 仅对嵌入滚动容器的高表格启用视口绘制。自定义 drawRect: 的子类沿用自身绘制。
+/// Use viewport drawing only for tall tables in a scroll container. Subclasses with custom drawRect: keep their own rendering.
 - (UIScrollView *)scrollViewForViewport {
     if (![self isMemberOfClass:JHTableChart.class] || CGRectGetHeight(self.bounds) < 1024) return nil;
     if (@available(iOS 11.0, *)) {
@@ -248,7 +248,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return nil;
 }
 
-/// 创建覆盖视口和前后缓冲区的画布，滚动未越过缓冲区时复用现有内容。
+/// Create a canvas covering the viewport and buffers on both sides. Reuse it while scrolling stays within the buffers.
 - (void)updateViewport {
     UIScrollView *scroll = [self scrollViewForViewport];
     if (scroll != _viewportScrollView) {
@@ -297,27 +297,27 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     }
 }
 
-/// UIScrollView 原有代理保持不变，偏移或视口变化时更新表格可见范围。
+/// Keep the UIScrollView delegate and update the visible table area when offset or viewport changes.
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context == JHTableViewportObservation) [self updateViewport];
     else [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
 
-/// 将刷新请求发给当前实际绘制正文的画布。
+/// Send invalidation to the canvas currently drawing table rows.
 - (void)setNeedsDisplay {
     _rowBottoms = nil;
     if (_viewportView) [_viewportView setNeedsDisplay];
     else [super setNeedsDisplay];
 }
 
-/// 任意脏矩形都在小画布重绘，表格的字体和布局不依赖旧的像素内容。
+/// Redraw dirty rectangles in the small canvas without depending on pixels from previous layouts or fonts.
 - (void)setNeedsDisplayInRect:(CGRect)rect {
     _rowBottoms = nil;
     if (_viewportView) [_viewportView setNeedsDisplay];
     else [super setNeedsDisplayInRect:rect];
 }
 
-/// 更换数据源时使行高缓存失效，测量时再读取当前行和子行。
+/// Invalidate cached row heights when replacing the data source and read current rows and subrows at measurement time.
 - (void)setDataArr:(NSArray *)dataArr {
     _dataArr = dataArr;
     _layoutRows = nil;
@@ -327,12 +327,12 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 }
 
 
-/// 普通画布与滚动视口使用同一个绘制入口。
+/// Use one drawing entry point for the standard canvas and scrolling viewport.
 - (void)drawRect:(CGRect)rect {
     [self drawTableInRect:self.bounds];
 }
 
-/// 在表格坐标系内依次绘制边框、表头和可见正文。
+/// Draw the border, headers, and visible body rows in table coordinates.
 - (void)drawTableInRect:(CGRect)visibleRect {
     if (_renderingCleared) return;
     CGPoint origin = self.bounds.origin;
@@ -361,7 +361,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     CGContextRestoreGState(context);
 }
 
-/// 为触及视口的合并单元格补齐尚未测量的行。
+/// Measure any missing rows needed by merged cells that intersect the viewport.
 - (void)measureMergedRowsFrom:(NSUInteger)firstRow throughY:(CGFloat)visibleBottom {
     if (!_spansByRow.count) return;
     NSUInteger visibleLast = [self firstRowEndingAfterY:visibleBottom];
@@ -373,7 +373,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     if (required > measured) [self measureRowsThroughY:CGFLOAT_MAX rowLimit:required];
 }
 
-/// 表格边框、表头和正文分隔线统一使用同一线型与颜色。
+/// Share line style and color across the border, headers, and body dividers.
 - (void)drawTableRuleFrom:(CGPoint)start to:(CGPoint)end context:(CGContextRef)context {
     CGContextBeginPath(context);
     JHTableAddRule(context, start, end);
@@ -382,7 +382,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     CGContextStrokePath(context);
 }
 
-/// 外框沿设备像素内收，保留边界内完整的一像素描边。
+/// Inset the outer border to device pixels to keep a complete one-pixel rule inside the bounds.
 - (void)drawTableBorderInContext:(CGContextRef)context {
     CGRect border = CGRectMake(_beginSpace, _beginSpace, CGRectGetWidth(self.bounds) - 2 * _beginSpace, _tableHeight);
     if (border.size.width <= 0 || border.size.height <= 0) return;
@@ -398,7 +398,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     CGContextEOFillPath(context);
 }
 
-/// 绘制可见的表格标题，并返回列标题的起点。
+/// Draw the visible table title and return the column header's starting position.
 - (CGFloat)drawTableTitleAbove:(CGFloat)visibleTop context:(CGContextRef)context {
     if (!_tableTitleString.length) return _beginSpace;
     CGFloat bottom = _beginSpace + _tableChartTitleItemsHeight;
@@ -426,7 +426,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return _tableTitleString.length ? _beginSpace + _tableChartTitleItemsHeight : _beginSpace;
 }
 
-/// 绘制可见的列标题及分隔线，并返回正文起点。
+/// Draw visible column headings and dividers, then return the body origin.
 - (CGFloat)drawColumnHeadersAtY:(CGFloat)top visibleTop:(CGFloat)visibleTop context:(CGContextRef)context {
     if (_colTitleArr.count && visibleTop < top + self.colTitleHeight) {
         CGFloat x = _beginSpace;
@@ -452,7 +452,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return bodyTop;
 }
 
-/// 优先使用代理视图，首列保留斜线表头的布局。
+/// Prefer delegate views and preserve the diagonal heading layout in the first column.
 - (void)drawColumnHeaderAtIndex:(NSUInteger)column frame:(CGRect)frame context:(CGContextRef)context {
     if ([_delegate respondsToSelector:@selector(tableChart:viewForPropertyAtColumn:contentSize:)]) {
         CGSize size = CGSizeMake(MAX(0, frame.size.width - 2), frame.size.height - 2);
@@ -491,7 +491,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [self drawText:title context:context atPoint:text WithColor:color font:font];
 }
 
-/// 只绘制可见正文，行位置随本次绘制推进。
+/// Draw only visible body content and advance row positions as it is drawn.
 - (void)drawBodyRows:(NSArray<NSArray *> *)rows bottoms:(NSData *)rowBottoms firstRow:(NSUInteger)firstRow
              bodyTop:(CGFloat)bodyTop visibleRect:(CGRect)visibleRect context:(CGContextRef)context {
     __attribute__((objc_precise_lifetime)) NSData *bottomStorage = rowBottoms;
@@ -546,7 +546,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     }
 }
 
-/// 自定义视图与默认文本共用单元格布局。
+/// Share cell layout between custom views and default text.
 - (void)drawDataCell:(id)value frame:(CGRect)frame row:(NSUInteger)row column:(NSUInteger)column
                subRow:(NSUInteger)subRow context:(CGContextRef)context {
     CGSize available = CGSizeMake(MAX(0, frame.size.width - 2), MAX(0, frame.size.height - 2));
@@ -568,7 +568,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [self drawText:value context:context atPoint:text WithColor:[self colorForCol:column] font:_bodyTextFont];
 }
 
-/// 使用测量时的整列宽度换行，避免根据字形宽度再次换行而截掉最后一行。
+/// Wrap at the full width used for measurement so narrower glyph bounds do not cause an extra wrap or clip the last line.
 - (void)drawWrappedBodyText:(id)value inFrame:(CGRect)frame color:(UIColor *)color {
     CGRect content = CGRectInset(frame, 1, 1);
     if (CGRectIsEmpty(content)) return;
@@ -581,7 +581,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
                          NSParagraphStyleAttributeName:JHCenteredTableTextStyle()} context:nil];
 }
 
-/// 同一种字体下保留各个列宽的测量结果。
+/// Cache measurements for multiple column widths under the same font.
 - (void)prepareBodyMeasurementCaches {
     if (!_bodyHeightCache) {
         _bodyHeightCache = [NSCache new];
@@ -594,7 +594,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     }
 }
 
-/// 为一列取得宽度对应的文字测量缓存。
+/// Get the text measurement cache for the column's width.
 - (NSCache<NSString *, NSNumber *> *)bodyMeasurementsForWidth:(CGFloat)width {
     NSNumber *widthKey = @(width);
     NSCache<NSString *, NSNumber *> *measurements = [_bodyHeightCache objectForKey:widthKey];
@@ -607,14 +607,14 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return measurements;
 }
 
-/// 按字体、实际列宽与当前文字复用换行结果，布局、点击和绘制均使用这份测量。
+/// Reuse wrapping results by font, actual column width, and current text for layout, hit testing, and drawing.
 - (CGFloat)measuredBodyTextHeight:(NSString *)text width:(CGFloat)width {
     if (!text.length) return 0;
     [self prepareBodyMeasurementCaches];
     return [self measuredBodyTextHeight:text width:width measurements:[self bodyMeasurementsForWidth:width]];
 }
 
-/// 批量布局重用当前列的缓存引用，单独绘制时再查找对应列宽。
+/// Reuse cache references during batch layout and look up the current width when drawing a single cell.
 - (CGFloat)measuredBodyTextHeight:(NSString *)text width:(CGFloat)width measurements:(NSCache<NSString *, NSNumber *> *)measurements {
     if (!text.length) return 0;
     if (!measurements) measurements = [self bodyMeasurementsForWidth:width];
@@ -629,14 +629,14 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return height;
 }
 
-/// 采集会改变列宽和行高的布局属性，并保存调用方可能原地更新的列宽。
+/// Capture settings that affect column widths and row heights, including widths the caller may mutate in place.
 - (NSArray *)currentTableLayoutInputs {
     return @[@(CGRectGetWidth(self.bounds)), @(_beginSpace), @(_colTitleArr.count),
         @(self.colTitleHeight), @(_tableTitleString.length ? _tableChartTitleItemsHeight : 0),
         @(_minHeightItems), @(_automaticallySizesRows), _bodyTextFont, [_colWidthArr copy] ?: @[]];
 }
 
-/// 绘制和点击只测量覆盖目标范围的行，计算完整高度时传入无限制的范围。
+/// Measure only rows needed for drawing or hit testing. Use an unbounded range to measure full height.
 - (void)layoutThroughY:(CGFloat)bottom {
     NSArray *inputs = _viewportView ? [self currentTableLayoutInputs] : nil;
     if (!_rowBottoms || !inputs || ![_viewportLayoutInputs isEqualToArray:inputs]) {
@@ -655,7 +655,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 }
 
 
-/// 保留原始列宽配置。前几列放不下时，本轮使用等宽布局。
+/// Keep the configured widths and fall back to equal widths when the preceding columns cannot fit.
 - (void)configColWidthArr {
     _resolvedColumnWidths = nil;
     if (!_columnCount || _columnCount != _colWidthArr.count) return;
@@ -673,12 +673,12 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     _resolvedColumnWidths = widths;
 }
 
-/// 标题和正文使用同一份计算后的列宽。
+/// Use the same resolved column widths for headings and body cells.
 - (CGFloat)widthForColumn:(NSUInteger)column {
     return _resolvedColumnWidths ? _resolvedColumnWidths[column].doubleValue : _tableWidth / MAX(_columnCount, 1u);
 }
 
-/// 从已经测完的行继续累计，滚回前面的行时直接复用已有坐标。
+/// Continue from already measured rows and reuse their coordinates when scrolling back.
 - (void)measureRowsThroughY:(CGFloat)bottom rowLimit:(NSUInteger)limit {
     NSUInteger start = _rowBottoms.length / sizeof(CGFloat);
     if (start >= _layoutRows.count || _beginSpace + _tableHeight > bottom) return;
@@ -732,7 +732,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     }
 }
 
-/// 用累计的行底坐标定位可见首行和点击行。
+/// Find the first visible row and the tapped row using cumulative bottom coordinates.
 - (NSUInteger)firstRowEndingAfterY:(CGFloat)y {
     const CGFloat *bottoms = _rowBottoms.bytes;
     NSUInteger first = 0, end = _rowBottoms.length / sizeof(CGFloat);
@@ -744,13 +744,13 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return first;
 }
 
-/// 仅在调用方实现选择回调时启用单击手势。
+/// Enable the tap gesture only when the caller implements a selection callback.
 - (void)setDelegate:(id<JHTableChartDelegate>)delegate {
     _delegate = delegate;
     [self updateCellTap];
 }
 
-/// 清空期间禁用选择，重新展示时按当前代理恢复。
+/// Disable selection while cleared and restore it for the current delegate on display.
 - (void)updateCellTap {
     id<JHTableChartDelegate> delegate = _delegate;
     _cellTap.enabled = !_renderingCleared &&
@@ -759,7 +759,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
          [delegate respondsToSelector:@selector(tableChartDidSelectTitle:)]);
 }
 
-/// 自定义单元格中的按钮等控件保留自己的点击行为。
+/// Let controls inside custom cells handle their own taps.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     for (UIView *view = touch.view; view && view != self; view = view.superview) {
         if ([view isKindOfClass:UIControl.class]) return NO;
@@ -767,7 +767,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return YES;
 }
 
-/// 把视图坐标转换为与绘制一致的行、列和子行。
+/// Convert view coordinates into the same row, column, and subrow used for drawing.
 - (void)selectCellAtPoint:(CGPoint)point {
     if (_renderingCleared) return;
     id<JHTableChartDelegate> delegate = self.delegate;
@@ -825,13 +825,13 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [delegate tableChart:self didSelectCellAtRow:row column:column subRow:subRow value:value];
 }
 
-/// 处理系统识别出的单击。
+/// Handle a recognized single tap.
 - (void)handleCellTap:(UITapGestureRecognizer *)recognizer {
     [self selectCellAtPoint:[recognizer locationInView:self]];
 }
 
 /**
- *  绘制图形
+ *  Draw the table chart.
  */
 -(void)showAnimation{
     _renderingCleared = NO;
@@ -841,7 +841,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [self presentChartContent:_dataArr.count > 0 || _colTitleArr.count > 0 || _tableTitleString.length > 0];
 }
 
-/// 配置和数据均稳定时复用整表高度，原地可变的数据仍按当前内容测量。
+/// Reuse full height when settings and data are stable and measure current contents for mutable data.
 - (CGFloat)heightFromThisDataSource {
     NSArray *inputs = [self currentTableLayoutInputs];
     if (_fullHeightRows && [_fullHeightInputs isEqualToArray:inputs] && JHTableHasSameRows(_dataArr, _fullHeightRows)) {
@@ -862,12 +862,12 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 }
 
 #pragma mark - 数据行高及字体颜色处理
-/// 清空自定义字体时，测量和绘制都恢复为表格的默认字号。
+/// Restore the default table font size for both measurement and drawing when the custom font is cleared.
 - (void)setBodyTextFont:(UIFont *)bodyTextFont {
     _bodyTextFont = bodyTextFont ?: [UIFont systemFontOfSize:JHTableDefaultBodyFontSize];
 }
 
-/// 没有显式指定列标题字体时，持续使用当前的正文字体。
+/// Use the current body font when no column header font is specified.
 - (UIFont *)colTitleFont {
     return _colTitleFont ?: self.bodyTextFont;
 }
@@ -900,14 +900,14 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     }
     return self.bodyTextColor;
 }
-/// 登记由代理交给表格管理的视图，保留使用者自行添加的视图。
+/// Track delegate-provided views owned by the table and retain other views added by callers.
 - (void)addTableContentView:(UIView *)view {
     view.frame = CGRectOffset(view.frame, CGRectGetMinX(self.bounds), CGRectGetMinY(self.bounds));
     [_contentViews addObject:view];
     [self addSubview:view];
 }
 
-/// 在重绘前移走上一轮由代理生成的视图。
+/// Remove the previous set of delegate views before redrawing.
 - (void)removeTableContentViews {
     for (UIView *sub in _contentViews) {
         [sub removeFromSuperview];
@@ -915,7 +915,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [_contentViews removeAllObjects];
 }
 
-/// 清空普通画布、视口画布和选择状态，保留配置供下次展示。
+/// Clear both canvases and selection while keeping settings for the next display.
 - (void)clear {
     [super clear];
     _renderingCleared = YES;
@@ -926,7 +926,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 }
 
 
-/// 修改合并区域时重建表格布局和单元格高度。
+/// Rebuild layout and cell heights after merged ranges change.
 - (void)setCellSpans:(NSArray<JHTableCellSpan *> *)cellSpans {
     _cellSpans = [cellSpans copy];
     _fullHeightRows = nil;
@@ -936,7 +936,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [self setNeedsDisplay];
 }
 
-/// 按行保存稀疏的列区间，不为合并矩形中的每个单元格分配对象。
+/// Store sparse column ranges by row without allocating an object for every merged cell.
 - (void)prepareCellSpans {
     _spansByRow = nil;
     _columnEdges = nil;
@@ -980,7 +980,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     _columnEdges = edges;
 }
 
-/// 使用有序的跨度定位单元格。
+/// Find a cell using ordered spans.
 - (JHTableCellSpan *)spanInRow:(NSArray<JHTableCellSpan *> *)spans column:(NSUInteger)column {
     NSUInteger low = 0, high = spans.count;
     while (low < high) {
@@ -993,13 +993,13 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     return nil;
 }
 
-/// 对外暴露有效区域，与同坐标的点击回调一致。
+/// Expose the valid span returned by a tap at the same coordinates.
 - (JHTableCellSpan *)cellSpanAtRow:(NSUInteger)row column:(NSUInteger)column {
     [self layoutThroughY:0];
     return [self spanInRow:_spansByRow[@(row)] column:column];
 }
 
-/// 跳过合并区域内部的行线和列线，批量描边可见网格。
+/// Skip dividers inside merged cells and stroke visible grid lines in batches.
 - (void)drawGridAtRow:(NSUInteger)row top:(CGFloat)top bottom:(CGFloat)bottom
                 spans:(NSArray<JHTableCellSpan *> *)spans context:(CGContextRef)context {
     const CGFloat *edges = _columnEdges.bytes;
@@ -1023,7 +1023,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     CGContextStrokePath(context);
 }
 
-/// 视口从合并区域中间开始时也绘制锚点内容和自定义视图。
+/// Draw the anchor content and custom views even when the viewport starts inside a merged cell.
 - (void)drawMergedCell:(JHTableCellSpan *)span bottoms:(const CGFloat *)bottoms context:(CGContextRef)context {
     const CGFloat *edges = _columnEdges.bytes;
     NSUInteger row = span.rows.location, column = span.columns.location;

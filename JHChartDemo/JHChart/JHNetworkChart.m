@@ -7,7 +7,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 
 @implementation JHNetworkLink
 
-/// 保存原始节点索引，布局阶段检查索引范围。
+/// Store the original node indexes and validate them during layout.
 - (instancetype)initWithSourceIndex:(NSUInteger)sourceIndex targetIndex:(NSUInteger)targetIndex {
     if (!(self = [super init])) return nil;
     _sourceIndex = sourceIndex;
@@ -35,7 +35,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 
 @implementation JHNetworkChart
 
-/// 初始化视口和触摸交互，画布外的节点由剪裁隐藏。
+/// Initialize the viewport and touch handling, clipping nodes outside the canvas.
 - (void)configureNetwork {
     _magnification = 1;
     _selectedNode = NSNotFound;
@@ -59,7 +59,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     return self;
 }
 
-/// 以无向邻接表广度优先布局，每条边和每个节点只访问固定次数。
+/// Use breadth-first layout with undirected adjacency lists, visiting each edge and node a fixed number of times.
 - (void)positionLayeredNodes:(CGPoint *)points count:(NSUInteger)count {
     NSMutableArray<NSMutableArray<NSNumber *> *> *neighbors = [NSMutableArray arrayWithCapacity:count];
     for (NSUInteger i = 0; i < count; i++) [neighbors addObject:[NSMutableArray array]];
@@ -98,7 +98,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     }
 }
 
-/// 概览中的边只由有序的起点和终点决定，调用方可以重新创建等价的边对象。
+/// Identify overview edges by ordered source and target indexes so callers can supply equivalent edge objects.
 - (BOOL)hasSameEdgesAs:(NSArray<JHNetworkLink *> *)links {
     if (_displayLinks.count != links.count) return NO;
     for (NSUInteger i = 0; i < links.count; i++) {
@@ -108,7 +108,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     return YES;
 }
 
-/// 将手工或自动布局投影到单位方形，生成独立于屏幕尺寸的节点快照。
+/// Project manual or automatic layouts onto a unit square to snapshot nodes independently of screen size.
 - (NSData *)positionsForNodeCount:(NSUInteger)count {
     NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
     CGPoint *points = data.mutableBytes;
@@ -134,7 +134,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     return data;
 }
 
-/// 节点坐标、布局和边都未变时，复用已提交的布局以及概览。
+/// Reuse the submitted layout and overview when positions, layout, and edges are unchanged.
 - (void)showAnimation {
     NSUInteger count = _nodeTitles.count;
     NSMutableArray *links = [NSMutableArray arrayWithCapacity:_links.count];
@@ -158,28 +158,28 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     [self presentChartContent:_displayTitles.count > 0];
 }
 
-/// 切换边方向时更新概览里的箭头。
+/// Update overview arrowheads when edge direction changes.
 - (void)setDirected:(BOOL)directed {
     _directed = directed;
     _overviewImage = nil;
     [self setNeedsDisplay];
 }
 
-/// 节点颜色改变时重绘缓存的概览。
+/// Repaint the cached overview when the node color changes.
 - (void)setNodeColor:(UIColor *)color {
     _nodeColor = color;
     _overviewImage = nil;
     [self setNeedsDisplay];
 }
 
-/// 连线颜色改变时重绘缓存的概览。
+/// Repaint the cached overview when the edge color changes.
 - (void)setLinkColor:(UIColor *)color {
     _linkColor = color;
     _overviewImage = nil;
     [self setNeedsDisplay];
 }
 
-/// 动态颜色随系统外观变化，已经着色的位图需要重新绘制。
+/// Repaint the colored bitmap when dynamic colors change with the system appearance.
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     if (@available(iOS 13.0, *)) {
@@ -190,7 +190,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     }
 }
 
-/// 清除图形快照并复位视口。
+/// Clear the render snapshot and reset the viewport.
 - (void)clear {
     [super clear];
     _displayTitles = nil;
@@ -202,7 +202,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     [self resetViewport];
 }
 
-/// 计算归一化布局和本地视口坐标的变换。
+/// Calculate the transform from normalized layout to local viewport coordinates.
 - (CGAffineTransform)networkTransform {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     CGFloat x = CGRectGetMinX(plot) + _translation.x, y = CGRectGetMinY(plot) + _translation.y;
@@ -210,12 +210,12 @@ static const CGFloat JHNetworkSelectedRadius = 7;
                                  plot.size.height * _magnification, x, y);
 }
 
-/// 手势中的稠密网络和低倍缩放共用位图，命中检测也使用相同的尺寸。
+/// Use the overview bitmap for dense graphs during gestures and at low zoom. Hit testing uses the same dimensions.
 - (BOOL)usesOverview {
     return _displayLinks.count > JHNetworkDenseEdgeCount && (_navigating || _magnification <= 1.7);
 }
 
-/// 复用连线路径，用一个填充路径画视口里的节点。
+/// Reuse edge paths and draw visible nodes with a single fill path.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (CGRectIsEmpty(plot) || !_positions.length) return;
@@ -240,7 +240,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     }
     if (_showsLabels) {
         UIFont *font = [UIFont systemFontOfSize:10];
-        // 小画布上的标签优先让给当前选中节点，其余标签可通过缩放查看。
+        // Give the selected node's label priority in small viewports. Zoom in to reveal other labels.
         NSMutableArray<NSValue *> *used = [NSMutableArray array];
         NSUInteger labelCount = count <= 60 ? count : (_selectedNode < count ? 1 : 0);
         for (NSUInteger slot = 0; slot < labelCount; slot++) {
@@ -269,7 +269,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     CGContextRestoreGState(context);
 }
 
-/// 缓存稠密关系图的全局概览，连续手势只移动和缩放该图像。
+/// Cache a full overview of dense graphs and pan or scale that image during continuous gestures.
 - (UIImage *)overviewForSize:(CGSize)size points:(const CGPoint *)points count:(NSUInteger)count {
     if (_overviewImage && CGSizeEqualToSize(_overviewSize, size)) return _overviewImage;
     UIGraphicsBeginImageContextWithOptions(size, NO, 1);
@@ -285,7 +285,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     return _overviewImage;
 }
 
-/// 合并绘制可见节点，保留矢量细节供放大后查看。
+/// Batch visible nodes and preserve vector detail for closer zoom levels.
 - (void)drawGraphInContext:(CGContextRef)context plot:(CGRect)plot transform:(CGAffineTransform)transform
                    points:(const CGPoint *)points count:(NSUInteger)count dense:(BOOL)dense overview:(BOOL)overview {
     CGContextSaveGState(context);
@@ -295,7 +295,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
                      showAllArrows:!dense || (!overview && _magnification > 2)];
     CGColorRef nodeColor = (_nodeColor ?: UIColor.blueColor).CGColor;
     CGContextSetFillColorWithColor(context, nodeColor);
-    // 无抗锯齿的不透明圆逐个填充，交叠处颜色相同，省去 Quartz 合并轮廓的开销。
+    // Fill opaque circles individually when antialiasing is disabled. Identical overlaps avoid Quartz path-union work.
     BOOL fillIndividually = !antialias && CGColorGetAlpha(nodeColor) == 1 && !CGColorGetPattern(nodeColor);
     CGRect visible = CGRectInset(plot, -7, -7);
     for (NSUInteger i = 0; i < count; i++) {
@@ -310,7 +310,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     CGContextRestoreGState(context);
 }
 
-/// 对交叉边按小批描边，避免 Quartz 对一条巨型路径构建复杂交叉区域。
+/// Stroke intersecting edges in small batches to avoid expensive intersections in a single large Quartz path.
 - (void)drawNetworkLinksInContext:(CGContextRef)context visiblePlot:(CGRect)plot
                        transform:(CGAffineTransform)transform points:(const CGPoint *)points showAllArrows:(BOOL)showAllArrows {
     UIColor *color = _linkColor ?: UIColor.lightGrayColor;
@@ -343,7 +343,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     CGContextStrokePath(context);
 }
 
-/// 绘制边方向的箭头，边长不足时保留节点间连线。
+/// Draw directional arrows on edges long enough to fit them.
 - (void)addArrowFrom:(CGPoint)a to:(CGPoint)b context:(CGContextRef)context {
     CGFloat length = hypot(b.x - a.x, b.y - a.y);
     if (length < 16) return;
@@ -354,7 +354,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     CGContextAddLineToPoint(context, tip.x - dx * 6 + dy * 3, tip.y - dy * 6 - dx * 3);
 }
 
-/// 命中距离最近的可见节点。
+/// Hit-test the closest visible node.
 - (NSUInteger)nodeIndexAtPoint:(CGPoint)point {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
@@ -378,7 +378,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     return selected;
 }
 
-/// 发送节点索引并调整高亮。
+/// Report the node index and update the highlight.
 - (void)tapNetwork:(UITapGestureRecognizer *)gesture {
     NSUInteger node = [self nodeIndexAtPoint:[gesture locationInView:self]];
     if (_directed && node != _selectedNode) _overviewImage = nil;
@@ -387,7 +387,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     [self setNeedsDisplay];
 }
 
-/// 平移重复使用数据坐标。
+/// Pan by reusing the existing data coordinates.
 - (void)panNetwork:(UIPanGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan) {
         _panOrigin = _translation;
@@ -401,7 +401,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     [self finishNavigationIfNeeded:gesture];
 }
 
-/// 捏合以指间中心的节点坐标为锚点。
+/// Anchor pinch zoom at the node coordinate under the midpoint between the fingers.
 - (void)pinchNetwork:(UIPinchGestureRecognizer *)gesture {
     CGPoint touch = [gesture locationInView:self];
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
@@ -420,7 +420,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     [self finishNavigationIfNeeded:gesture];
 }
 
-/// 手势结束后恢复按当前倍率的边和节点细节。
+/// Restore edge and node detail at the current zoom when the gesture ends.
 - (void)finishNavigationIfNeeded:(UIGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled ||
         gesture.state == UIGestureRecognizerStateFailed) {
@@ -429,7 +429,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     }
 }
 
-/// 允许调用方同步多个关系图的视口。
+/// Let callers synchronize the viewports of multiple network charts.
 - (BOOL)setViewportScale:(CGFloat)scale translation:(CGPoint)translation {
     if (!isfinite(scale) || scale < 0.5 || scale > 24 ||
         !isfinite(translation.x) || !isfinite(translation.y)) return NO;
@@ -439,7 +439,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     return YES;
 }
 
-/// 恢复首次展示的范围。
+/// Restore the initial viewport.
 - (void)resetViewport {
     [self setViewportScale:1 translation:CGPointZero];
 }

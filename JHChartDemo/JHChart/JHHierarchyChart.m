@@ -3,13 +3,13 @@
 
 @implementation JHHierarchyNode
 
-/// 保存叶节点的非负权重。
+/// Store a nonnegative leaf weight.
 - (instancetype)initWithTitle:(NSString *)title weight:(double)weight {
     if (!isfinite(weight) || weight < 0) return nil;
     return [self initWithTitle:title weight:weight children:@[]];
 }
 
-/// 以子节点之和作为父节点权重，保持两个布局的面积和角度一致。
+/// Sum child weights so relative areas and angles agree across both layouts.
 - (instancetype)initWithTitle:(NSString *)title children:(NSArray<JHHierarchyNode *> *)children {
     double total = 0;
     for (JHHierarchyNode *child in children) {
@@ -20,7 +20,7 @@
     return [self initWithTitle:title weight:total children:children];
 }
 
-/// 保存不可变节点，布局不修改调用方的树结构。
+/// Store an immutable node so layout never modifies the caller's tree.
 - (instancetype)initWithTitle:(NSString *)title weight:(double)weight children:(NSArray<JHHierarchyNode *> *)children {
     if ((self = [super init])) {
         _title = [title copy];
@@ -43,7 +43,7 @@
 @implementation JHHierarchyRegion
 @end
 
-/// 权重降序且稳定地排列同级节点，同权重保留输入次序。
+/// Sort siblings stably by descending weight, keeping input order for ties.
 static NSArray<JHHierarchyNode *> *JHHierarchyVisibleNodes(NSArray<JHHierarchyNode *> *input) {
     NSMutableArray *visible = [NSMutableArray arrayWithCapacity:input.count];
     for (JHHierarchyNode *node in input) if (node.weight > 0) [visible addObject:node];
@@ -53,14 +53,14 @@ static NSArray<JHHierarchyNode *> *JHHierarchyVisibleNodes(NSArray<JHHierarchyNo
     }];
 }
 
-/// Squarified 排版比较加入节点之前和之后的最差长宽比。
+/// Compare the worst aspect ratio before and after adding a node to the squarified layout.
 static double JHHierarchyWorstAspect(double side, double sum, double smallest, double largest) {
     if (side <= 0 || smallest <= 0 || sum <= 0) return INFINITY;
     double ratio = (side / sum) * side / sum;
     return fmax(ratio * largest, 1 / (ratio * smallest));
 }
 
-/// 以广度遍历求实际展示层数，可在当前屏幕不够再显示一层时提前结束。
+/// Find the visible depth by breadth-first traversal, stopping when another level would not fit.
 static NSUInteger JHHierarchyDepth(NSArray<JHHierarchyNode *> *nodes, NSUInteger limit) {
     NSUInteger depth = 0;
     NSArray<JHHierarchyNode *> *level = nodes;
@@ -75,7 +75,7 @@ static NSUInteger JHHierarchyDepth(NSArray<JHHierarchyNode *> *nodes, NSUInteger
     return depth;
 }
 
-/// 构造真实的环形扇区路径，使点击和颜色使用完全相同的边界。
+/// Build a true annular sector so drawing and hit testing share the same boundary.
 static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat outer, CGFloat start, CGFloat end) {
     UIBezierPath *path = [UIBezierPath bezierPath];
     [path addArcWithCenter:center radius:outer startAngle:start endAngle:end clockwise:YES];
@@ -100,19 +100,19 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 
 @implementation JHHierarchyChart
 
-/// 以默认主题创建层级图。
+/// Initialize a hierarchy chart with the default theme.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureHierarchy];
     return self;
 }
 
-/// 解档后也应用同样的边距和选择手势。
+/// Restore the same insets and selection gesture when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureHierarchy];
     return self;
 }
 
-/// 颜色在同一个顶层分支内保持一致，白色分隔线标明节点边界。
+/// Use consistent colors within each top-level branch and draw white dividers at node boundaries.
 - (void)configureHierarchy {
     self.backgroundColor = UIColor.whiteColor;
     self.contentMode = UIViewContentModeRedraw;
@@ -126,7 +126,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)]];
 }
 
-/// 提交同一棵树的展示设置，等待实际布局尺寸后生成路径。
+/// Submit the tree's display configuration and generate paths after layout supplies the actual size.
 - (void)showAnimation {
     _renderedRoot = _root.weight > 0 ? _root : nil;
     _renderedColors = [_groupColors copy];
@@ -137,7 +137,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     [self presentChartContent:_renderedRoot != nil];
 }
 
-/// 清理已提交的树和路径，保留调用方的输入。
+/// Clear the submitted tree and paths while retaining caller input.
 - (void)clear {
     [super clear];
     _renderedRoot = nil;
@@ -146,7 +146,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     [self setNeedsDisplay];
 }
 
-/// 将外观、原始节点和命中形状保存在同一个绘制单元。
+/// Keep the appearance, original node, and hit shape in one render item.
 - (void)appendRegionForNode:(JHHierarchyNode *)node path:(UIBezierPath *)path bounds:(CGRect)bounds color:(UIColor *)color
                  labelCenter:(CGPoint)position showsLabel:(BOOL)showsLabel {
     JHHierarchyRegion *region = [JHHierarchyRegion new];
@@ -159,13 +159,13 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     [_regions addObject:region];
 }
 
-/// 没有自定义颜色时顶层分组也会显示，后代复用同一颜色。
+/// Use default colors for top-level groups and pass each group's color to its descendants.
 - (UIColor *)colorForGroup:(NSUInteger)index {
     if (!_renderedColors.count) return [UIColor colorWithRed:0.15 green:0.41 blue:0.66 alpha:1];
     return _renderedColors[index % _renderedColors.count];
 }
 
-/// 按屏幕尺寸重建布局。绘制与点击共用这些路径。
+/// Rebuild for the current screen size and share paths between drawing and hit testing.
 - (void)updateLayout {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (_regions && CGRectEqualToRect(plot, _layoutPlot)) return;
@@ -188,7 +188,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     }
 }
 
-/// 将同级矩形分成若干条，加入下一个节点会使长宽比恶化时封闭该条。
+/// Split sibling rectangles into strips and close each strip when adding another node worsens its aspect ratio.
 - (void)arrangeTreemap:(NSArray<JHHierarchyNode *> *)nodes total:(double)total plot:(CGRect)plot
                  depth:(NSUInteger)depth inheritedColor:(UIColor *)inheritedColor {
     double area = plot.size.width * plot.size.height;
@@ -240,7 +240,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     }
 }
 
-/// 将每个节点的后代限制在父节点的角区间内，并向外增加一层。
+/// Keep descendants within the parent's angular span and advance outward by one level.
 - (void)arrangeSunburst:(NSArray<JHHierarchyNode *> *)nodes total:(double)total start:(CGFloat)start end:(CGFloat)end
                  inner:(CGFloat)inner ringWidth:(CGFloat)width depth:(NSUInteger)depth inheritedColor:(UIColor *)inheritedColor {
     CGPoint center = self.chartOrigin;
@@ -262,7 +262,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     }
 }
 
-/// 从画面最上层向内查找命中的节点。
+/// Search for the hit node from the outermost visible layer inward.
 - (JHHierarchyNode *)nodeAtPoint:(CGPoint)point {
     [self updateLayout];
     CGRect location = (CGRect){point, CGSizeZero};
@@ -273,7 +273,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     return nil;
 }
 
-/// 仅在命中有效节点时通知代理。
+/// Notify the delegate only on a valid node hit.
 - (void)handleTap:(UITapGestureRecognizer *)recognizer {
     JHHierarchyNode *node = [self nodeAtPoint:[recognizer locationInView:self]];
     id<JHHierarchyChartDelegate> delegate = self.delegate;
@@ -282,7 +282,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     }
 }
 
-/// 绘制矩形或扇区，空间不足的节点保留可点击区域。
+/// Draw rectangles or sectors and keep their hit areas when labels do not fit.
 - (void)drawRect:(CGRect)rect {
     [self updateLayout];
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -310,7 +310,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     }
 }
 
-/// 标签的测量只在字号或文字变化时重做，树更新和视口尺寸变化继续复用。
+/// Reuse label measurements across tree and viewport changes. Remeasure when the text or font size changes.
 - (void)prepareLabelMeasurement {
     if (_labelSizes && _measuredLabelFontSize == self.xDescTextFontSize) return;
     _labelSizes = [NSCache new];
@@ -320,7 +320,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     _labelMeasurementAttributes = @{NSFontAttributeName:[UIFont systemFontOfSize:_measuredLabelFontSize]};
 }
 
-/// 测量结果与节点所在矩形或扇区无关。
+/// Measure the label independently of its rectangle or sector.
 - (CGSize)sizeForHierarchyLabel:(NSString *)title {
     title = title ?: @"(null)";
     NSValue *cached = [_labelSizes objectForKey:title];
@@ -333,7 +333,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     return size;
 }
 
-/// 只有文字矩形完整落在节点内时才绘制，避免覆盖相邻的窄扇区。
+/// Draw labels only when their entire rectangle fits in the node so they do not cover neighboring narrow sectors.
 - (void)drawRegionLabel:(JHHierarchyRegion *)region context:(CGContextRef)context {
     NSString *title = region.node.title;
     CGFloat fontSize = self.xDescTextFontSize;

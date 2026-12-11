@@ -3,7 +3,7 @@
 
 @implementation JHSankeyLink
 
-/// 保存原始端点索引和值，过滤无法绘制的连线。
+/// Store original endpoint indexes and values and reject links that cannot be drawn.
 - (instancetype)initWithSourceIndex:(NSUInteger)sourceIndex targetIndex:(NSUInteger)targetIndex value:(double)value {
     if (sourceIndex == targetIndex || !isfinite(value) || value <= 0) return nil;
     if ((self = [super init])) {
@@ -27,7 +27,7 @@
 
 @implementation JHSankeyPlacement
 
-/// 为每个节点建立独立的前后邻接表。
+/// Build separate incoming and outgoing adjacency lists for each node.
 - (instancetype)init {
     if ((self = [super init])) {
         _inputs = [NSMutableArray array];
@@ -50,7 +50,7 @@ typedef struct {
     CGImageRef image;
 } JHSankeyRibbonTile;
 
-/// 扩展 sRGB 的常规分量可安全混合，宽色域或超出常规范围的颜色保留矢量绘制。
+/// Blend in-range extended sRGB components safely and retain vector rendering for wide-gamut or out-of-range colors.
 static BOOL JHSankeyColorFitsSRGB(CGColorRef color) API_AVAILABLE(ios(10.0)) {
     CGColorSpaceRef space = CGColorGetColorSpace(color);
     if (!space || CGColorSpaceGetModel(space) == kCGColorSpaceModelPattern) return NO;
@@ -67,7 +67,7 @@ static BOOL JHSankeyColorFitsSRGB(CGColorRef color) API_AVAILABLE(ios(10.0)) {
     return YES;
 }
 
-/// 用各条连带的原始顺序绘制一个像素对齐的条带。
+/// Render a pixel-aligned tile in the original ribbon order.
 static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRef space,
                                     const JHSankeyRibbonPaint *ribbons, NSUInteger count) CF_RETURNS_RETAINED {
     size_t width = (size_t)round(frame.size.width * scale);
@@ -106,19 +106,19 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
 
 @implementation JHSankeyChart
 
-/// 初始化程序创建的桑基图。
+/// Initialize a programmatically created Sankey diagram.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureSankey];
     return self;
 }
 
-/// 归档后的桑基图同样支持缩放布局和点击。
+/// Restore responsive layout and tap handling when decoding a Sankey diagram.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureSankey];
     return self;
 }
 
-/// 为首末节点标题预留外侧空间，节点和连线共用主题色。
+/// Reserve room outside the first and last nodes for labels and share theme colors between nodes and links.
 - (void)configureSankey {
     self.backgroundColor = UIColor.whiteColor;
     self.contentMode = UIViewContentModeRedraw;
@@ -131,7 +131,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)]];
 }
 
-/// 清理布局与错误状态，保留下一次可提交的原始输入。
+/// Clear layout and errors while retaining input for resubmission.
 - (void)clear {
     [super clear];
     _layoutError = JHSankeyLayoutErrorNone;
@@ -145,7 +145,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     [self setNeedsDisplay];
 }
 
-/// 按输入位置建立边表，统一以最大单笔流量为单位，防止计算总流量时溢出。
+/// Index edges in input order and use the largest flow as a common unit to keep totals representable.
 - (void)showAnimation {
     if (_columns && _nodeTitles.count == _renderedTitles.count && [_renderedLinks isEqualToArray:_links]) {
         [self updateRenderedAppearance];
@@ -186,14 +186,14 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     [self presentChartContent:_renderedLinks.count > 0];
 }
 
-/// 标签或颜色变化时继续使用已经排版的连带路径。
+/// Reuse laid-out ribbon paths when labels or colors change.
 - (void)updateRenderedAppearance {
     _renderedTitles = [_nodeTitles copy];
     _renderedColors = [_nodeColors copy];
     [self setNeedsDisplay];
 }
 
-/// 拓扑遍历得出各节点的最早层级，并将终点放在最右一列。
+/// Find each node's earliest level through topological traversal and put sinks in the rightmost column.
 - (NSArray<NSArray<NSNumber *> *> *)columnsForPlacements:(NSArray<JHSankeyPlacement *> *)placements {
     NSUInteger count = placements.count, visitedCount = 0, activeCount = 0, deepest = 0;
     NSMutableData *data = [NSMutableData dataWithLength:count * sizeof(NSUInteger)];
@@ -227,7 +227,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return columns;
 }
 
-/// 让不同列共享同一流量尺度，短列垂直居中，横向根据实际空间留出标题。
+/// Share a flow scale across columns, center shorter columns vertically, and reserve horizontal space for labels.
 - (CGRect)plotRect {
     CGFloat width = CGRectGetWidth(self.bounds);
     UIEdgeInsets insets = self.contentInsets;
@@ -236,7 +236,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return JHChartInsetPlot(self.bounds, insets);
 }
 
-/// 放置节点并为每条连线预留与流量成正比的端点高度。
+/// Place nodes and reserve endpoint height proportional to each link's flow.
 - (void)updateLayout {
     CGRect plot = [self plotRect];
     if (_ribbons && CGRectEqualToRect(plot, _renderedPlot)) return;
@@ -279,7 +279,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     [self buildRibbonsWithScale:scale];
 }
 
-/// 连带端点在节点内按对侧的纵坐标排列，避免同一节点的连带相互交叉。
+/// Order ribbon endpoints within each node by the vertical position on the opposite side to avoid crossing ribbons at that node.
 - (void)buildRibbonsWithScale:(double)scale {
     NSUInteger count = _renderedLinks.count;
     NSMutableData *positions = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
@@ -326,7 +326,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     _ribbonBounds = bounds;
 }
 
-/// 双向邻接表按对应节点中心排序，纵坐标相同时保留原始边顺序。
+/// Sort incoming and outgoing lists by the other node's center, preserving edge order for equal positions.
 - (NSComparisonResult)compareLink:(NSNumber *)a to:(NSNumber *)b outgoing:(BOOL)outgoing {
     JHSankeyLink *one = _renderedLinks[a.unsignedIntegerValue], *two = _renderedLinks[b.unsignedIntegerValue];
     CGFloat first = CGRectGetMidY(_placements[outgoing ? one.targetIndex : one.sourceIndex].frame);
@@ -334,7 +334,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return first == second ? NSOrderedSame : (first < second ? NSOrderedAscending : NSOrderedDescending);
 }
 
-/// 返还原始节点索引，而非布局后的列内位置。
+/// Return the original node index.
 - (NSUInteger)nodeIndexAtPoint:(CGPoint)point {
     [self updateLayout];
     for (NSUInteger i = 0; i < _placements.count; i++) {
@@ -343,7 +343,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return NSNotFound;
 }
 
-/// 相交处返回最上方的连带，以绘制顺序为准。
+/// At intersections, return the topmost ribbon in draw order.
 - (NSUInteger)linkIndexAtPoint:(CGPoint)point {
     [self updateLayout];
     const CGRect *bounds = _ribbonBounds.bytes;
@@ -354,7 +354,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return NSNotFound;
 }
 
-/// 节点优先响应点击，连带返回调用方提交时的链接索引。
+/// Give nodes priority on tap and report the submitted link index for ribbons.
 - (void)handleTap:(UITapGestureRecognizer *)recognizer {
     CGPoint point = [recognizer locationInView:self];
     NSUInteger node = [self nodeIndexAtPoint:point];
@@ -369,7 +369,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     }
 }
 
-/// 只在密集连带且设备像素对齐时并行绘制分块，任一分块分配失败时回退到矢量绘制。
+/// Render dense, pixel-aligned ribbons in parallel tiles and fall back to vector drawing if any allocation fails.
 - (BOOL)drawRibbonTilesWithPalette:(NSArray *)palette context:(CGContextRef)context {
     NSUInteger ribbonCount = _ribbons.count;
     NSUInteger workers = MIN(4, NSProcessInfo.processInfo.activeProcessorCount);
@@ -391,7 +391,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
         if (CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB) return NO;
         CGColorSpaceRetain(space);
     } else {
-        // UIView 的图层录制上下文不暴露目标色域，标准色沿用 sRGB 混合。
+        // UIView layer recording does not expose the destination color space. Blend standard colors in sRGB.
         space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         if (!space) return NO;
     }
@@ -432,7 +432,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return painted;
 }
 
-/// 柔化连带颜色并在连带上方绘制对应节点。
+/// Soften ribbon colors and draw their nodes on top.
 - (void)drawRect:(CGRect)rect {
     [self updateLayout];
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -467,7 +467,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     }
 }
 
-/// 按原始节点索引取配色，没有调色板时使用统一的主题蓝色。
+/// Use the original node index to pick a palette color, defaulting to the theme's blue.
 - (UIColor *)colorForNode:(NSUInteger)index {
     return _renderedColors.count ? _renderedColors[index % _renderedColors.count] : [UIColor colorWithRed:0.15 green:0.42 blue:0.69 alpha:1];
 }

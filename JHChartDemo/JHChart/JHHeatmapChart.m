@@ -5,14 +5,14 @@ typedef struct { CGFloat components[4]; } JHHeatmapColor;
 
 enum { JHHeatmapColorSteps = 1024, JHHeatmapMissingBucket = JHHeatmapColorSteps + 1 };
 
-/// UIKit 颜色转换到渐变共用的 RGB 分量。
+/// Convert UIKit colors to the RGB components shared by the gradient.
 static JHHeatmapColor JHHeatmapColorComponents(UIColor *color, JHHeatmapColor fallback) {
     JHHeatmapColor result;
     CGFloat *c = result.components;
     return [color getRed:&c[0] green:&c[1] blue:&c[2] alpha:&c[3]] ? result : fallback;
 }
 
-/// 让图例和网格共享分量插值规则。
+/// Use the same component interpolation for the legend and heatmap.
 static JHHeatmapColor JHHeatmapInterpolate(JHHeatmapColor lower, JHHeatmapColor upper, double fraction) {
     JHHeatmapColor result = {0};
     for (NSUInteger i = 0; i < 4; i++) {
@@ -21,13 +21,13 @@ static JHHeatmapColor JHHeatmapInterpolate(JHHeatmapColor lower, JHHeatmapColor 
     return result;
 }
 
-/// 取普通矩阵和日历均可接受的有限数值。
+/// Extract finite values accepted by matrix and calendar layouts.
 static double JHHeatmapValue(id value) {
     double number = [value isKindOfClass:NSNumber.class] ? [value doubleValue] : NAN;
     return isfinite(number) ? number : NAN;
 }
 
-/// 钳制颜色范围，允许包含跨度超出浮点上限的正负组合。
+/// Clamp the color fraction even when the signed domain span exceeds the floating-point limit.
 static double JHHeatmapColorFraction(double value, double lower, double upper) {
     if (value < lower) return 0;
     if (value > upper) return 1;
@@ -36,18 +36,18 @@ static double JHHeatmapColorFraction(double value, double lower, double upper) {
     return isfinite(width) ? (value - lower) / width : (value / 2 - lower / 2) / (upper / 2 - lower / 2);
 }
 
-/// 按行列计算同一单元格的边缘和间隙。
+/// Calculate cell edges and gutters from row and column indexes.
 static CGRect JHHeatmapCell(CGRect plot, CGFloat width, CGFloat height, CGFloat gutter, NSUInteger row, NSUInteger column) {
     return CGRectMake(plot.origin.x + width * column, plot.origin.y + height * row, width - gutter, height - gutter);
 }
 
-/// 只提取民用日期，不携带本地时钟或时区偏移。
+/// Extract only the civil date, without the local clock time or time zone offset.
 static NSDateComponents *JHHeatmapDayComponents(NSCalendar *calendar, NSDate *date) {
     return [calendar components:NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay
                         fromDate:date];
 }
 
-/// UTC 用于安排连续日期格子。转换回原时区时跳过当地不存在的日期。
+/// Lay out consecutive calendar cells in UTC and skip nonexistent local dates when converting back.
 static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar, NSDate *civilDay) {
     if (!civilDay) return nil;
     NSDate *date = [calendar dateFromComponents:JHHeatmapDayComponents(civilCalendar, civilDay)];
@@ -81,19 +81,19 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 
 @implementation JHHeatmapChart
 
-/// 初始化程序创建的热力图。
+/// Initialize a programmatically created heatmap.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureHeatmap];
     return self;
 }
 
-/// 解档时使用同样的调色板与边距。
+/// Restore the same palette and insets when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureHeatmap];
     return self;
 }
 
-/// 配置连续色阶与用于标识缺测的中性色。
+/// Configure the continuous color scale and a neutral missing-value color.
 - (void)configureHeatmap {
     self.contentInsets = UIEdgeInsetsMake(10, 42, 24, 12);
     self.contentMode = UIViewContentModeRedraw;
@@ -104,7 +104,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _showsColorScale = YES;
 }
 
-/// 切回矩阵时清除自动日期标签，保留调用方自行设置的标签。
+/// Clear generated calendar labels on returning to matrix mode and preserve caller-supplied labels.
 - (void)setValues:(NSArray<NSArray *> *)values {
     _values = [values copy];
     if (_usesCalendarXLabels) self.xLabels = nil;
@@ -115,19 +115,19 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _calendarDays = NSMakeRange(0, 0);
 }
 
-/// 显式赋值的列标签可继续用于普通矩阵。
+/// Explicit column labels also apply in matrix mode.
 - (void)setXLabels:(NSArray<NSString *> *)xLabels {
     _xLabels = [xLabels copy];
     _usesCalendarXLabels = NO;
 }
 
-/// 显式赋值的行标签可继续用于普通矩阵。
+/// Explicit row labels also apply in matrix mode.
 - (void)setYLabels:(NSArray<NSString *> *)yLabels {
     _yLabels = [yLabels copy];
     _usesCalendarYLabels = NO;
 }
 
-/// 用民用日期确定周列，夏令时和国际日期变更线不会改变格子的星期位置。
+/// Use civil dates for week columns so daylight saving and the international date line do not shift a date's weekday cell.
 - (void)setCalendarValues:(NSDictionary<NSDate *, NSNumber *> *)values
                  fromDate:(NSDate *)startDate
               throughDate:(NSDate *)endDate
@@ -168,7 +168,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
     for (NSUInteger column = 0; column < weeks; column++) [labels addObject:@""];
 
-    // 把实际时间加上当时的时区偏移，就能直接与 UTC 民用周起点比较。
+    // Add each timestamp's local offset to compare it directly with UTC civil week boundaries.
     NSTimeZone *timeZone = calendar.timeZone;
     NSTimeInterval civilOrigin = firstWeek.timeIntervalSinceReferenceDate;
     NSMutableDictionary<NSNumber *, NSDate *> *latest = [NSMutableDictionary dictionary];
@@ -185,7 +185,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
         latest[key] = date;
         grid[index % 7][index / 7] = value;
     }
-    // 稀疏日历仅转换有值的日期和月份边界，不逐日往返两个时区。
+    // Convert only populated dates and month boundaries for sparse calendars, avoiding daily round trips between time zones.
     formatter.dateFormat = @"MMM";
     NSDate *civilDay = civilStart;
     while ([civilDay compare:civilEnd] != NSOrderedDescending) {
@@ -215,7 +215,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _calendarDays = NSMakeRange(offset, (NSUInteger)days - offset + 1);
 }
 
-/// 还原日期格，跳过首尾周空白以及原时区不存在的日期。
+/// Map cells back to dates, skipping leading and trailing blanks and dates that do not exist in the original time zone.
 - (NSDate *)dateForRow:(NSUInteger)row column:(NSUInteger)column {
     if (row >= 7 || !_placementCalendar || column >= NSMaxRange(_calendarDays) / 7 + 1) return nil;
     NSUInteger index = column * 7 + row;
@@ -224,7 +224,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     return JHHeatmapLocalDay(_placementCalendar, _civilCalendar, civilDay);
 }
 
-/// 每行只缓存实际输入。标签或较长的行可以扩展网格，但不创建填充值。
+/// Cache only the submitted cells per row. Labels or longer rows can extend the grid without allocating padding values.
 - (void)showAnimation {
     _rowCount = MAX(_values.count, _yLabels.count);
     _columnCount = _xLabels.count;
@@ -274,7 +274,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     [self presentChartContent:_rowCount > 0 && _columnCount > 0];
 }
 
-/// 移除已经提交的网格与色阶。
+/// Remove the submitted grid and color scale.
 - (void)clear {
     [super clear];
     _renderedRows = nil;
@@ -290,7 +290,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     [self setNeedsDisplay];
 }
 
-/// 让日历接近方格，普通矩阵填满为网格保留的区域。
+/// Keep calendar cells nearly square and fill the available grid area in matrix mode.
 - (CGRect)gridRect {
     CGRect bounds = self.bounds;
     UIEdgeInsets insets = self.contentInsets;
@@ -307,12 +307,12 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     return CGRectMake(bounds.origin.x + insets.left, bounds.origin.y + insets.top, width, height);
 }
 
-/// 避免字号较大时列标题盖住色条。
+/// Keep large column labels from overlapping the color scale.
 - (CGFloat)scaleOffsetForFontHeight:(CGFloat)height {
     return MAX(19, height + 6);
 }
 
-/// 按列裁剪以保留间隙，每行末尾的隐式缺失单元格合并填充。
+/// Clip by column to preserve gutters and fill implicit missing cells at the end of each row together.
 - (void)drawMissingTailsInPlot:(CGRect)plot cellWidth:(CGFloat)cellWidth cellHeight:(CGFloat)cellHeight
                        gutter:(CGFloat)gutter context:(CGContextRef)context {
     CGContextSaveGState(context);
@@ -326,7 +326,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     for (NSUInteger row = 0; row < _rowCount; row++) {
         NSUInteger count = row < _renderedRows.count ? _renderedRows[row].length / sizeof(double) : 0;
         if (count == _columnCount) continue;
-        // 从前一格的右边缘开始，避免首个缺失格的左边缘重复抗锯齿。
+        // Start at the preceding cell's right edge to avoid double antialiasing the first missing cell.
         CGFloat x = plot.origin.x + cellWidth * count - gutter;
         CGContextFillRect(context, CGRectMake(x, plot.origin.y + cellHeight * row,
                                               CGRectGetMaxX(plot) - x, cellHeight - gutter));
@@ -334,7 +334,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     CGContextRestoreGState(context);
 }
 
-/// 密集网格按色阶批量填充。分段限制临时矩形数组，同一颜色保持完整的透明度。
+/// Batch dense cells by color. Limit temporary rectangle arrays by processing blocks and preserve the fill alpha.
 - (void)drawDenseCellsInPlot:(CGRect)plot width:(CGFloat)width height:(CGFloat)height gutter:(CGFloat)gutter
                        from:(JHHeatmapColor)lower to:(JHHeatmapColor)upper context:(CGContextRef)context {
     for (NSUInteger first = 0; first < _renderedRows.count; first += 16) {
@@ -387,7 +387,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
 }
 
-/// 按色阶绘制网格。同一行的相邻边缘使用相同表达式计算，防止累积舍入误差。
+/// Draw the grid using the color scale and calculate shared row edges consistently to avoid accumulating rounding error.
 - (void)drawRect:(CGRect)rect {
     if (!_renderedRows) return;
     CGRect plot = [self gridRect];
@@ -400,7 +400,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     if (_hasMissingTails) {
         [self drawMissingTailsInPlot:plot cellWidth:cellWidth cellHeight:cellHeight gutter:gutter context:context];
     }
-    // 只有相邻单元格之间至少隔一个设备像素时，重排填色才不会改变边缘混色。
+    // Reorder fills only when neighboring cells are at least one device pixel apart so edge blending stays equivalent.
     CGAffineTransform device = CGContextGetCTM(context);
     BOOL separatePixels = device.b == 0 && device.c == 0 && gutter * MIN(fabs(device.a), fabs(device.d)) >= 1;
     if (_renderedCellCount >= 2048 && separatePixels) {
@@ -412,7 +412,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     if (_showsColorScale) [self drawScaleBelowPlot:plot from:lower to:upper context:context];
 }
 
-/// 普通网格直接绘制每个单元格。
+/// Draw each cell directly in regular grids.
 - (void)drawCellsInPlot:(CGRect)plot width:(CGFloat)width height:(CGFloat)height gutter:(CGFloat)gutter
                   from:(JHHeatmapColor)lower to:(JHHeatmapColor)upper context:(CGContextRef)context {
     for (NSUInteger row = 0; row < _renderedRows.count; row++) {
@@ -432,7 +432,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
 }
 
-/// 为行列标题保留足够的字符空间，遇到密集日期时跳过重叠的月份标题。
+/// Reserve space for row and column titles and skip overlapping month labels in dense calendars.
 - (void)drawLabelsInPlot:(CGRect)plot cellWidth:(CGFloat)width cellHeight:(CGFloat)height context:(CGContextRef)context {
     UIFont *xFont = [UIFont systemFontOfSize:self.xDescTextFontSize];
     UIFont *yFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
@@ -463,7 +463,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
 }
 
-/// 图例与单元格共用渐变端点，展示实际用于颜色编码的数值范围。
+/// Use the same gradient endpoints for the legend and cells to show the encoded data range.
 - (void)drawScaleBelowPlot:(CGRect)plot from:(JHHeatmapColor)lower to:(JHHeatmapColor)upper context:(CGContextRef)context {
     UIFont *font = [UIFont systemFontOfSize:self.xDescTextFontSize];
     CGFloat fontHeight = ceil(font.lineHeight);
@@ -495,7 +495,7 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
 }
 
-/// 使用网格绘制的行列和间隔，缺失格保留坐标而不填入零值。
+/// Hit-test the rendered rows, columns, and gutters. Preserve missing positions without treating them as zero values.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     CGRect plot = [self gridRect];
     NSUInteger row = JHChartSlotAtPoint(point, plot, _rowCount, YES);

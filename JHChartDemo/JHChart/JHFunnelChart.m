@@ -1,7 +1,7 @@
 #import "JHFunnelChart.h"
 #import "JHChartRenderingInternal.h"
 
-/// 没有指定阶段配色时复用默认的可区分配色。
+/// Use the default distinct stage colors when none are specified.
 static NSArray<UIColor *> *JHFunnelPalette(void) {
     static NSArray<UIColor *> *colors;
     static dispatch_once_t onceToken;
@@ -24,19 +24,19 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 
 @implementation JHFunnelChart
 
-/// 初始化通过代码创建的漏斗图。
+/// Initialize a programmatically created funnel chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureFunnel];
     return self;
 }
 
-/// 归档后的漏斗图具有相同的默认样式。
+/// Restore the same defaults when decoding a funnel chart.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureFunnel];
     return self;
 }
 
-/// 默认显示阶段名称和从起始阶段计算的转化率。
+/// Show stage names and conversion rates from the first stage by default.
 - (void)configureFunnel {
     self.backgroundColor = UIColor.whiteColor;
     self.contentMode = UIViewContentModeRedraw;
@@ -46,7 +46,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     _showsConversion = YES;
 }
 
-/// 仅替换显示快照。缺测和负数不会影响其他阶段的宽度。
+/// Replace only the rendered snapshot. Missing and negative values do not affect other stage widths.
 - (void)showAnimation {
     NSMutableData *prepared = [NSMutableData dataWithLength:_values.count * sizeof(double)];
     double *values = prepared.mutableBytes;
@@ -71,14 +71,14 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     [self presentChartContent:_maximum > 0];
 }
 
-/// 只有阶段和影响显示的属性都相同时才复用现有画面。
+/// Reuse the rendered chart only when the stages and appearance inputs match.
 - (NSArray *)currentFunnelAppearance {
     return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
              @(self.contentScaleFactor), self.traitCollection, @(_showsLabels), @(_showsConversion),
              @(self.xDescTextFontSize), self.xAndYLineColor ?: NSNull.null, _stageColors ?: @[]];
 }
 
-/// 清除已显示的图形和阶段说明。
+/// Clear the rendered shapes and stage labels.
 - (void)clear {
     [super clear];
     _renderedValues = nil;
@@ -88,7 +88,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     [self setNeedsDisplay];
 }
 
-/// 在同一绘图区绘制连续梯形。后续阶段增长时相应拓宽，保留真实流程顺序。
+/// Draw adjacent trapezoids in one plot. Wider later stages preserve growth in the original process order.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     NSUInteger count = _renderedValues.length / sizeof(double);
@@ -103,7 +103,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     self.chartOrigin = CGPointMake(center, plot.origin.y);
     const double *values = _renderedValues.bytes;
     NSArray<UIColor *> *palette = JHFunnelPalette();
-    // 相邻梯形的边缘先累加覆盖率，再把整组图形与背景合成。
+    // Add pixel coverage along adjacent trapezoid edges before compositing the group onto the background.
     CGContextSaveGState(context);
     CGContextBeginTransparencyLayer(context, NULL);
     CGContextSetBlendMode(context, kCGBlendModePlusLighter);
@@ -136,7 +136,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     _renderedAppearance = [self currentFunnelAppearance];
 }
 
-/// 按阶段显示原始值，第一阶段没有有效分母时省略百分比。
+/// Show original values by stage and omit percentages when the first stage is not a valid denominator.
 - (void)drawStage:(NSUInteger)index value:(double)value firstValue:(double)first inRect:(CGRect)rect
              font:(UIFont *)font context:(CGContextRef)context {
     NSString *label = index < _renderedLabels.count ? _renderedLabels[index] : [@(index + 1) stringValue];
@@ -157,7 +157,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     }
 }
 
-/// 阶段行与画布共享划分，读数沿用本次提交的值和名称。
+/// Use the same row boundaries for drawing and hit testing, and report submitted values and names.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     NSUInteger index = JHChartSlotAtPoint(point, JHChartInsetPlot(self.bounds, self.contentInsets),
                                           _renderedValues.length / sizeof(double), YES);

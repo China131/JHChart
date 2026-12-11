@@ -4,7 +4,7 @@
 
 enum { JHMaximumPriceBins = 512 };
 
-/// 查找价格所在的左闭右开区间，最后一档包含上端点。
+/// Find the price bin with an inclusive lower edge and exclusive upper edge, except that the last bin includes its upper edge.
 static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price) {
     NSUInteger first = 0, last = count;
     while (last - first > 1) {
@@ -17,7 +17,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
 
 @implementation JHPriceVolumeSample
 
-/// 记录按价位聚合的成交量。
+/// Store traded volume aggregated by price.
 - (instancetype)initWithPrice:(double)price volume:(double)volume {
     if (!(self = [super init])) return nil;
     _price = price;
@@ -37,7 +37,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
 
 @implementation JHVolumeProfileChart
 
-/// 为代码和归档入口设置同一组默认值。
+/// Set the same defaults for programmatic and decoded volume profiles.
 - (void)configureProfile {
     _binCount = 24;
     _valueAreaFraction = 0.70;
@@ -55,7 +55,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
     return self;
 }
 
-/// 一次扫数据求范围，一次分箱，之后只遍历固定大小的价格网格。
+/// Scan data once for its range and once for binning, then traverse only the fixed-size price grid.
 - (void)showAnimation {
     double low = INFINITY, high = -INFINITY, unit = 0;
     BOOL explicit = _minimumPrice || _maximumPrice;
@@ -81,7 +81,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
         [self clear];
         return;
     }
-    // 二进制幂只移动指数，等量成交不会因为逐笔除以任意最大值而打破平局。
+    // Scale by a power of two to change only the exponent, preserving ties that arbitrary per-trade division could break.
     unit = scalbn(1.0, ilogb(unit));
     NSUInteger count = low == high ? 1 : MAX((NSUInteger)1, MIN(_binCount, (NSUInteger)JHMaximumPriceBins));
     double boundaries[JHMaximumPriceBins + 1], rawVolumes[JHMaximumPriceBins] = {0};
@@ -134,7 +134,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
     [self presentChartContent:_binVolumes.count > 0];
 }
 
-/// 清除图表数据和派生指标。
+/// Clear chart data and derived metrics.
 - (void)clear {
     [super clear];
     _binEdges = nil;
@@ -145,7 +145,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
     [self setNeedsDisplay];
 }
 
-/// 纵轴从低价到底部，高价在顶部。
+/// Place low prices at the bottom and high prices at the top.
 - (NSUInteger)binIndexAtPoint:(CGPoint)point {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_binVolumes.count || CGRectIsEmpty(plot) || !CGRectContainsPoint(plot, point)) return NSNotFound;
@@ -153,7 +153,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
     return MIN(_binVolumes.count - 1, (NSUInteger)(fraction * _binVolumes.count));
 }
 
-/// 画成交量横条、价值区和最长的控制点，按像素间距稀疏显示价格刻度。
+/// Draw volume bars, the value area, and the longest point-of-control bar, thinning price ticks by pixel spacing.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_normalizedVolumes.length || CGRectIsEmpty(plot) || _peakVolume <= 0) return;
@@ -180,7 +180,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
         }
     }
 }
-/// 复用实际分箱区间，提供成交量和价格端点。
+/// Use the rendered bin intervals to report volume and price bounds.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     NSUInteger index = [self binIndexAtPoint:point];
     if (index == NSNotFound) return nil;

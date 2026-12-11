@@ -1,7 +1,7 @@
 #import "JHIntervalChart.h"
 #import "JHChartRenderingInternal.h"
 
-/// 在排序后的样本之间线性插值，最小值和最大值分别对应 0 和 1。
+/// Interpolate linearly between sorted samples, mapping the minimum to 0 and the maximum to 1.
 static double JHIntervalQuantile(NSArray<NSNumber *> *sorted, double fraction) {
     double position = (sorted.count - 1) * fraction;
     NSUInteger index = (NSUInteger)floor(position);
@@ -12,7 +12,7 @@ static double JHIntervalQuantile(NSArray<NSNumber *> *sorted, double fraction) {
 
 @implementation JHIntervalSample
 
-/// 保存已经通过顺序检查的区间、中心点和离群值。
+/// Store the validated interval, center, and outliers.
 - (instancetype)initWithLower:(double)lower upper:(double)upper estimate:(double)estimate
                   lowQuartile:(double)low highQuartile:(double)high outliers:(NSArray<NSNumber *> *)outliers {
     if ((self = [super init])) {
@@ -26,19 +26,19 @@ static double JHIntervalQuantile(NSArray<NSNumber *> *sorted, double fraction) {
     return self;
 }
 
-/// 创建没有中心值的区间，支持两端相等。
+/// Create an interval without a center, allowing equal endpoints.
 + (instancetype)rangeFrom:(double)lower to:(double)upper {
     if (!isfinite(lower) || !isfinite(upper) || lower > upper) return nil;
     return [[self alloc] initWithLower:lower upper:upper estimate:NAN lowQuartile:NAN highQuartile:NAN outliers:@[]];
 }
 
-/// 将观测值与置信区间绑定，中心必须落在区间内。
+/// Pair an observation with its confidence interval and require the center to lie within it.
 + (instancetype)rangeFrom:(double)lower to:(double)upper estimate:(double)estimate {
     if (!isfinite(lower) || !isfinite(upper) || !isfinite(estimate) || lower > estimate || estimate > upper) return nil;
     return [[self alloc] initWithLower:lower upper:upper estimate:estimate lowQuartile:NAN highQuartile:NAN outliers:@[]];
 }
 
-/// 允许中位数、四分位数与胡须共用同一个值，过滤胡须内及非有限的离群值。
+/// Allow the median, quartiles, and whiskers to coincide. Discard nonfinite outliers and values inside the whiskers.
 + (instancetype)boxFrom:(double)lowerWhisker lowerQuartile:(double)lowerQuartile median:(double)median
            upperQuartile:(double)upperQuartile to:(double)upperWhisker outliers:(NSArray<NSNumber *> *)outliers {
     if (!isfinite(lowerWhisker) || !isfinite(lowerQuartile) || !isfinite(median) || !isfinite(upperQuartile) ||
@@ -54,7 +54,7 @@ static double JHIntervalQuantile(NSArray<NSNumber *> *sorted, double fraction) {
                          lowQuartile:lowerQuartile highQuartile:upperQuartile outliers:validOutliers];
 }
 
-/// 从原始样本计算 Tukey 胡须及离群值，跳过缺失与非有限样本。
+/// Compute Tukey whiskers and outliers from raw samples, skipping missing and nonfinite values.
 + (instancetype)boxWithValues:(NSArray<NSNumber *> *)values {
     NSMutableArray<NSNumber *> *valid = [NSMutableArray array];
     for (NSNumber *number in values) {
@@ -79,13 +79,13 @@ static double JHIntervalQuantile(NSArray<NSNumber *> *sorted, double fraction) {
 
 @end
 
-/// 把区间值映射到可用的高度，异号的极端值先缩小再计算跨度。
+/// Map values into the available height, scaling opposite-signed extremes before calculating the span.
 static double JHIntervalFraction(double value, double lower, double upper) {
     double length = upper - lower;
     return isfinite(length) ? (value - lower) / length : (value / 2 - lower / 2) / (upper / 2 - lower / 2);
 }
 
-/// 用新的子路径添加区间边界线，避免不同数据项被连接。
+/// Add interval outlines as separate subpaths to keep distinct items disconnected.
 static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2) {
     [path moveToPoint:CGPointMake(x1, y1)];
     [path addLineToPoint:CGPointMake(x2, y2)];
@@ -108,7 +108,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 
 @implementation JHIntervalGeometryLayer
 
-/// 相邻块共享边缘附近的几何，但每个像素只在所属块内填充或描边一次。
+/// Share geometry near tile boundaries, filling or stroking each pixel only in its own tile.
 - (void)drawInContext:(CGContextRef)context {
     if (!_color) return;
     if (_drawsOutline) {
@@ -145,26 +145,26 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 
 @implementation JHIntervalChart
 
-/// 配置通过代码初始化的区间图。
+/// Configure a programmatically created interval chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureIntervalChart];
     return self;
 }
 
-/// 通过归档初始化时也应用默认边距和颜色。
+/// Apply default insets and colors when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureIntervalChart];
     return self;
 }
 
-/// 统一设置四种区间样式的坐标轴边距。
+/// Share axis insets across all four interval styles.
 - (void)configureIntervalChart {
     self.contentInsets = UIEdgeInsetsMake(14, 44, 24, 14);
     self.backgroundColor = UIColor.whiteColor;
     _lineColor = [UIColor colorWithRed:0.11 green:0.41 blue:0.69 alpha:1];
 }
 
-/// 清除本轮几何及其缓存。
+/// Clear the current geometry and its cache.
 - (void)removeGeometryLayers {
     [_fillLayer removeFromSuperlayer];
     [_lineLayer removeFromSuperlayer];
@@ -172,7 +172,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     _lineLayer = nil;
 }
 
-/// 清理已提交的数据及图层，保留调用方配置。
+/// Clear submitted data and layers while retaining caller settings.
 - (void)clear {
     [super clear];
     [self removeGeometryLayers];
@@ -181,7 +181,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     [self setNeedsDisplay];
 }
 
-/// 取可绘制的模型。箱线图需要完整的四分位数，非法位置按缺测处理。
+/// Resolve drawable models. Box plots require complete quartiles and treat invalid entries as missing.
 - (JHIntervalSample *)sampleAtIndex:(NSUInteger)index {
     id value = _renderedSamples[index];
     if (![value isKindOfClass:JHIntervalSample.class]) return nil;
@@ -189,7 +189,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     return _renderedStyle == JHIntervalChartStyleBoxPlot && !isfinite(sample.lowerQuartile) ? nil : sample;
 }
 
-/// 一次性计算可见数据的轴域。箱线图的轴同时包含胡须和离群点。
+/// Compute the visible value domain once, including whiskers and outliers for box plots.
 - (void)showAnimation {
     [self clearDataSelection];
     _renderedSamples = [_samples copy];
@@ -226,7 +226,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     [self renderWithDuration:[self effectiveAnimationDuration]];
 }
 
-/// 容器在零尺寸时也可接受数据，待布局后生成同一份数据的几何。
+/// Accept data at zero size and project that same data after layout.
 - (CGRect)plotRect {
     CGRect bounds = self.bounds;
     UIEdgeInsets insets = self.contentInsets;
@@ -235,17 +235,17 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
                       MAX(0, bounds.size.height - insets.top - insets.bottom));
 }
 
-/// 所有类型都使用类别中心与同一套数值坐标。
+/// Use category centers and one shared value scale across all styles.
 - (CGFloat)xAtIndex:(NSUInteger)index {
     return _renderedPlot.origin.x + (index + 0.5) * _renderedPlot.size.width / _renderedSamples.count;
 }
 
-/// 根据数值轴域计算视图上的纵坐标。
+/// Project each value to a vertical coordinate using the value domain.
 - (CGFloat)yForValue:(double)value {
     return CGRectGetMaxY(_renderedPlot) - JHIntervalFraction(value, _yMinimum, _yMaximum) * _renderedPlot.size.height;
 }
 
-/// 每段连续区间由上界正序和下界逆序闭合。可选的中心曲线单独处理缺测。
+/// Close each continuous band along ascending upper bounds and reversed lower bounds. Handle gaps in the optional center line separately.
 - (void)appendAreaToFill:(UIBezierPath *)fill lines:(UIBezierPath *)lines range:(NSRange)range {
     NSUInteger limit = NSMaxRange(range);
     for (NSUInteger i = range.location; i < limit;) {
@@ -280,7 +280,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     }
 }
 
-/// 生成独立类别的浮动柱、误差棒或箱体，以及各自的端点标记。
+/// Build floating bars, error bars, or boxes and their endpoints independently for each category.
 - (void)appendMarksToFill:(UIBezierPath *)fill lines:(UIBezierPath *)lines range:(NSRange)range {
     CGFloat halfWidth = MIN(24, _renderedPlot.size.width / _renderedSamples.count * 0.30);
     for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
@@ -326,7 +326,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     }
 }
 
-/// 按原始类别范围构建填充与描边，普通尺寸与密集尺寸共用同一套几何。
+/// Build fills and strokes from original category ranges, sharing geometry across regular and dense layouts.
 - (JHIntervalTile *)geometryForRange:(NSRange)range clip:(CGRect)clip {
     JHIntervalTile *tile = [JHIntervalTile new];
     tile.clip = clip;
@@ -340,7 +340,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     return tile;
 }
 
-/// 用物理像素对齐裁剪边界，给描边接合和连续区间填充留出邻域。
+/// Align tile clips to device pixels and include neighboring geometry for stroke joins and continuous bands.
 - (NSArray<JHIntervalTile *> *)geometryTilesWithSlotWidth:(CGFloat)slotWidth scale:(CGFloat)scale {
     CGRect bounds = self.bounds;
     CGFloat plotStart = CGRectGetMinX(_renderedPlot);
@@ -364,7 +364,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     return tiles;
 }
 
-/// 两层分别存储区间色带和轮廓，数据刷新不会累积旧图层。
+/// Keep band fills and outlines on separate layers, reusing them on refresh.
 - (void)renderWithDuration:(NSTimeInterval)duration {
     _renderedPlot = [self plotRect];
     self.chartOrigin = CGPointMake(CGRectGetMinX(_renderedPlot), CGRectGetMaxY(_renderedPlot));
@@ -425,7 +425,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     }
 }
 
-/// 宽度变化时重新投影已提交的数据和样式。
+/// Reproject submitted data and styling when the width changes.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_renderedSamples && (!CGRectEqualToRect(_renderedPlot, [self plotRect]) ||
@@ -434,7 +434,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     }
 }
 
-/// 使用与区间数据同一套坐标绘制刻度。
+/// Draw ticks in the same coordinates as the interval data.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = _renderedPlot;
     if (!_renderedSamples.count || CGRectIsEmpty(plot)) return;
@@ -458,7 +458,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     } context:context];
 }
 
-/// 区间图统一按类别交付上下界及可用统计量。
+/// Report each category's bounds and available statistics.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     NSUInteger index = JHChartSlotAtPoint(point, [self plotRect], _renderedSamples.count, NO);
     if (index == NSNotFound) return nil;

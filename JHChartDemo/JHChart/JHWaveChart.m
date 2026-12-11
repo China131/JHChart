@@ -2,8 +2,8 @@
 //  JHWaveChart.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/4/13.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/13.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHWaveChart.h"
@@ -18,7 +18,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 @end
 
 @implementation JHWaveCanvas
-/// 使用同一条路径和圆端点描边，将密集静态波形直接绘制到画布。
+/// Draw dense static waveforms directly on the canvas with the same path and round caps.
 - (void)drawInContext:(CGContextRef)context {
     if (!_stroke.path || !_stroke.strokeColor) return;
     CGContextSetLineWidth(context, _stroke.lineWidth);
@@ -43,12 +43,12 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 
 @implementation JHWaveChart
 
-/// 默认绘制位于 X 轴上方的波形。
+/// Default to a waveform above the X axis.
 - (instancetype)initWithFrame:(CGRect)frame {
     return [self initWithFrame:frame andType:JHWaveChartUpType];
 }
 
-/// 为指定的波形模式设置初始样式。
+/// Set the initial style for the requested waveform mode.
 - (instancetype)initWithFrame:(CGRect)frame andType:(JHWaveChartType)waveChartType {
     if ((self = [super initWithFrame:frame])) {
         [self configureWaveDefaults];
@@ -57,13 +57,13 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     return self;
 }
 
-/// 归档加载采用默认波形模式。
+/// Use the default waveform mode when decoding.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureWaveDefaults];
     return self;
 }
 
-/// 设置 X 轴默认刻度和边距。
+/// Set default X ticks and insets.
 - (void)configureWaveDefaults {
     self.backgroundColor = UIColor.whiteColor;
     self.contentInsets = UIEdgeInsetsMake(10, 10, 10, 10);
@@ -71,13 +71,13 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     self.contentMode = UIViewContentModeRedraw;
 }
 
-/// 设置数据后刷新当前波形。
+/// Refresh the waveform when data is assigned.
 - (void)setValueDataArr:(NSArray *)valueDataArr {
     _valueDataArr = [valueDataArr copy];
     [self renderWaveWithAnimation:NO];
 }
 
-/// 修改 X 刻度后重新对齐波形与标签。
+/// Realign the waveform and labels when X ticks change.
 - (void)setXLineDataArr:(NSArray *)xLineDataArr {
     if (![_xLineDataArr isEqualToArray:xLineDataArr]) [self clearDataSelection];
     NSUInteger oldCount = MAX(_valueDataArr.count, _xLineDataArr.count);
@@ -90,7 +90,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     }
 }
 
-/// 布局确定尺寸后按新尺寸绘图。
+/// Redraw at the new size after layout.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (!CGRectEqualToRect(_drawnBounds, self.bounds) || _drawnScale != self.contentScaleFactor) {
@@ -98,25 +98,25 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     }
 }
 
-/// 以边距和模式确定波形画布与零线。
+/// Derive plot bounds and the zero baseline from insets and waveform mode.
 - (CGRect)plotBounds {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (plot.size.width <= 0 || plot.size.height <= 0) return CGRectZero;
     return plot;
 }
 
-/// 正值模式以底部为零线，正负模式以中线为零线。
+/// Use the bottom baseline for positive-only waves and the center baseline for signed waves.
 - (CGFloat)baselineForPlot:(CGRect)plot {
     return _waveChartType == JHWaveChartUpAndDownType ? CGRectGetMidY(plot) : CGRectGetMaxY(plot);
 }
 
-/// 数据与 X 刻度按相同的下标间距布局。
+/// Space data and X ticks by the same index interval.
 - (CGFloat)xStepForPlot:(CGRect)plot {
     NSUInteger count = MAX(_valueDataArr.count, _xLineDataArr.count);
     return count > 1 ? CGRectGetWidth(plot) / (count - 1) : 0;
 }
 
-/// 绘制零线与对应的 X 轴标签。
+/// Draw the zero baseline and its X-axis labels.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self plotBounds];
     if (CGRectIsEmpty(plot)) return;
@@ -130,7 +130,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
                      position:^CGFloat(NSUInteger index) { return origin.x + index * step; } context:context];
 }
 
-/// 将相邻采样点连成曲线，缺失数值开始新的线段。
+/// Connect successive samples with curves and break the path at missing values.
 - (void)renderWaveWithAnimation:(BOOL)animated {
     _drawnBounds = self.bounds;
     _drawnScale = self.contentScaleFactor;
@@ -224,7 +224,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     if (animated) [self animateWave];
 }
 
-/// 静态密集波形使用定尺寸缓冲，显式描边动画直接使用原矢量图层。
+/// Use a fixed-size buffer for dense static waves and keep the original vector layer for explicit stroke animation.
 - (void)presentWaveAnimated:(BOOL)animated {
     if (!animated && _valueDataArr.count >= JHWaveCanvasThreshold) {
         CGFloat margin = _waveLayer.lineWidth * _waveLayer.miterLimit;
@@ -251,7 +251,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     if (!_waveLayer.superlayer) [self.layer addSublayer:_waveLayer];
 }
 
-/// 空数据时合并清理路径与画布。
+/// Clear the path and canvas together when data is empty.
 - (void)removeWaveLayers {
     [_waveCanvas removeFromSuperlayer];
     [_waveLayer removeFromSuperlayer];
@@ -259,7 +259,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     _waveLayer = nil;
 }
 
-/// 对已生成的路径执行显式动画。
+/// Animate the generated path explicitly.
 - (void)animateWave {
     if ([self effectiveAnimationDuration] > 0) {
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
@@ -270,7 +270,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     }
 }
 
-/// 开始绘制数据曲线。
+/// Start drawing the waveform.
 - (void)showAnimation {
     if (!_waveLayer || !CGRectEqualToRect(_drawnBounds, self.bounds) ||
         !CGRectEqualToRect(_drawnPlot, [self plotBounds]) || _drawnScale != self.contentScaleFactor) {
@@ -287,12 +287,12 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     [self setNeedsDisplay];
 }
 
-/// 清空波形数据并移除曲线。
+/// Clear waveform data and remove the curve.
 - (void)clear {
     [super clear];
     self.valueDataArr = nil;
 }
-/// 以水平位置选中原始波形样本，空值仍视为缺测。
+/// Select the original sample by horizontal position and keep missing values absent.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     CGRect plot = [self plotBounds];
     NSUInteger count = _inspectionSamples.length / sizeof(double);

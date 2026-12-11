@@ -2,8 +2,8 @@
 //  JHColumnChart.h
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/5/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/5/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHChart.h"
@@ -24,10 +24,10 @@ typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
 
 @interface JHColumnChart : JHChart
 
-/// 默认为竖向。横向复用分组、堆叠、颜色和点击配置，支持零点左侧的负值。
+/// Defaults to vertical columns. Horizontal bars reuse grouping, stacking, colors, and tap handling, and show negative values left of zero.
 @property (nonatomic, assign) JHColumnChartOrientation orientation;
 
-/// 数值方向的辅助线数量，默认 5，设为 0 时隐藏辅助线与对应刻度。
+/// Number of value-axis grid lines. The default is 5. Set to 0 to hide the grid lines and corresponding ticks.
 @property (nonatomic, assign) NSUInteger gridLineCount;
 
 
@@ -38,7 +38,7 @@ typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
  */
 @property (nonatomic, strong) NSArray * columnBGcolorsArr;
 
-/// JHColumnDelegate的代理，用以监听柱状图某一项的点击事件
+/// Delegate that receives taps on individual chart items.
 @property (nonatomic , weak)id <JHColumnChartDelegate> delegate;
 
 /**

@@ -2,8 +2,8 @@
 //  JHChart.h
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/4/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 
@@ -39,7 +39,7 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
 
 /**
  *  The margin value of the content view chart view
- *  图表的边界值
+ *  Chart bounds.
  */
 @property (nonatomic, assign) UIEdgeInsets contentInsets;
 
@@ -47,14 +47,14 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
 /**
  *  The origin of the chart is different from the meaning of the origin of the chart. 
     As a pie chart and graph center ring. The line graph represents the origin.
- *  图表的原点值（如果需要）
+ *  Chart origin, when applicable.
  */
 @property (assign, nonatomic)  CGPoint chartOrigin;
 
 
 /**
  *  Name of chart. The name is generally not displayed, just reserved fields
- *  图表名称
+ *  Chart name.
  */
 @property (copy, nonatomic) NSString * chartTitle;
 
@@ -181,7 +181,7 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
                          textFont:(CGFloat)fontSize
                         aimString:(NSString *)aimString;
 
-/// 按可用宽度绘制水平刻度。position 返回原始下标对应的视图 X 坐标。
+/// Draw horizontal ticks to fit the available width. The position block maps each original index to its X coordinate in the view.
 - (void)drawHorizontalTicks:(NSArray *)ticks
                      origin:(CGPoint)origin
                       width:(CGFloat)width

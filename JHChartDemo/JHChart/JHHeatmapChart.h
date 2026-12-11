@@ -4,26 +4,26 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface JHHeatmapChart : JHChart
 
-/// 第一维为行，第二维为列。NSNull、非有限值和缺失位置使用 missingColor。
+/// The first dimension is rows and the second is columns. NSNull, nonfinite values, and missing cells use missingColor.
 @property (nonatomic, copy, nullable) NSArray<NSArray *> *values;
 @property (nonatomic, copy, nullable) NSArray<NSString *> *xLabels;
 @property (nonatomic, copy, nullable) NSArray<NSString *> *yLabels;
 
-/// 可选的最小值与最大值。超出区间的值使用最接近的端点颜色，nil 时使用数据范围。
+/// Optional minimum and maximum. Values outside the domain use the nearest endpoint color. Pass nil to use the data range.
 @property (nonatomic, copy, nullable) NSArray<NSNumber *> *colorDomain;
 @property (nonatomic, strong) UIColor *minimumColor;
 @property (nonatomic, strong) UIColor *maximumColor;
 @property (nonatomic, strong) UIColor *missingColor;
 @property (nonatomic, assign) BOOL showsColorScale;
 
-/// 将日期按 calendar 的时区和每周起始日分到周列。区间包含首尾，当天多项数据取最新一项。
-/// 完成配置后调用 showAnimation。直接设置 values 可切回普通矩阵，自动生成的日期标签会被清除。
+/// Group dates into week columns using the calendar's time zone and first weekday. Both endpoints are included. The latest entry wins for a day.
+/// Call showAnimation after configuration. Set values directly to return to a matrix and clear generated date labels.
 - (void)setCalendarValues:(NSDictionary<NSDate *, NSNumber *> *)values
                  fromDate:(NSDate *)startDate
               throughDate:(NSDate *)endDate
                  calendar:(NSCalendar *)calendar;
 
-/// 日历样式中的有效日期按行、列返回当天起点。范围外与普通矩阵返回 nil。
+/// Return the start of the calendar day at the indicated row and column. Out-of-range positions and regular matrices return nil.
 - (nullable NSDate *)dateForRow:(NSUInteger)row column:(NSUInteger)column;
 
 @end

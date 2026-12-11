@@ -2,8 +2,8 @@
 //  JHChart.m
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/4/10.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/10.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHChartAccessibilityInternal.h"
@@ -14,7 +14,7 @@ typedef struct {
     CGFloat x;
 } JHHorizontalTick;
 
-/// 根据实际字形宽度和视图边界分配单行刻度空间。
+/// Size one-line tick labels from their glyph widths and the view bounds.
 static CGRect JHHorizontalLabelFrame(NSString *text, UIFont *font, CGPoint anchor, CGRect bounds) {
     CGFloat width = MIN(CGRectGetWidth(bounds), ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width));
     return JHChartFrameInsideBounds(CGRectMake(anchor.x - width / 2, anchor.y, width, ceil(font.lineHeight)), bounds);
@@ -24,7 +24,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 @implementation JHChartDataSelection
 
-/// 保存业务索引及原始读数，外部回调可长期持有结果。
+/// Store the original data indexes and readings so callers can retain the result.
 - (instancetype)initWithIndex:(NSUInteger)index secondaryIndex:(NSUInteger)secondaryIndex
                          title:(NSString *)title readings:(NSDictionary<NSString *,NSNumber *> *)readings {
     if ((self = [super init])) {
@@ -51,19 +51,19 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 @synthesize accessibilityChartDescriptor = _accessibilityChartDescriptor;
 
-/// 为程序创建的图表设置共同的绘图默认值。
+/// Set common rendering defaults for programmatically created charts.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureChartDefaults];
     return self;
 }
 
-/// 解档后的图表同样具备字体、颜色与边距。
+/// Restore the default font, colors, and insets when decoding a chart.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureChartDefaults];
     return self;
 }
 
-/// 两种初始化入口共用的绘图配置。
+/// Configure rendering defaults for both initializers.
 - (void)configureChartDefaults {
     _xDescTextFontSize = _yDescTextFontSize = 8;
     _xAndYLineColor = UIColor.darkGrayColor;
@@ -72,7 +72,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     _animationDuration = 2;
 }
 
-/// 按 X 坐标筛选刻线，再为标签分配不重叠的空间。
+/// Filter ticks by X coordinate and allocate nonoverlapping space for their labels.
 - (void)drawHorizontalTicks:(NSArray *)ticks
                      origin:(CGPoint)origin
                       width:(CGFloat)width
@@ -135,7 +135,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     }
 }
 
-/// 足够宽时沿用原来的单行绘制，超宽文本在完整字形边界截断。
+/// Draw one line when it fits and truncate long labels at a glyph boundary.
 - (void)drawBoundedAxisLabel:(NSString *)text frame:(CGRect)frame color:(UIColor *)color
                         font:(UIFont *)font context:(CGContextRef)context {
     if (frame.size.height < font.lineHeight || CGRectIsEmpty(frame)) return;
@@ -151,23 +151,23 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 #pragma mark - Rendering lifecycle
 
-/// 子类提交自己的绘制内容。
+/// Subclasses submit their own chart content.
 - (void)showAnimation {}
 
-/// 取消框架自有的动画和读数，保留调用方的图层与动画。
+/// Cancel the framework's animations and readouts while preserving caller-owned layers and animations.
 - (void)clear {
     _presentationPending = NO;
     [self cancelChartAppearanceOnLayer:self.layer];
     [self clearDataSelection];
 }
 
-/// 统一尊重 UIKit 的「减弱动态效果」和禁用动画事务。
+/// Respect UIKit's Reduce Motion setting and disabled animation transactions.
 - (NSTimeInterval)effectiveAnimationDuration {
     return isfinite(_animationDuration) && _animationDuration > 0 && !UIAccessibilityIsReduceMotionEnabled() &&
         UIView.areAnimationsEnabled ? _animationDuration : 0;
 }
 
-/// 绘制内容已提交，清空旧命中结果后开始入场。
+/// Clear the previous selection and start the entrance animation once content is submitted.
 - (void)presentChartContent:(BOOL)hasContent {
     [self clearDataSelection];
     _presentationPending = hasContent && CGRectIsEmpty(self.bounds) && [self effectiveAnimationDuration] > 0;
@@ -175,7 +175,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     else [self cancelChartAppearanceOnLayer:self.layer];
 }
 
-/// Auto Layout 在提交数据后才给出尺寸时，保留一次入场动画。
+/// Defer the entrance animation until Auto Layout supplies the chart size.
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_selectedData && !CGRectEqualToRect(_inspectionBounds, self.bounds)) [self clearDataSelection];
@@ -185,7 +185,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     }
 }
 
-/// 只改变表现层的透明度，模型状态和命中坐标保持不变。
+/// Fade the presentation layer while preserving model state and hit coordinates.
 - (void)animateChartLayer:(CALayer *)layer {
     NSTimeInterval duration = [self effectiveAnimationDuration];
     [self cancelChartAppearanceOnLayer:layer];
@@ -198,14 +198,14 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     [layer addAnimation:animation forKey:JHChartAppearanceAnimation];
 }
 
-/// 只取消指定图层的框架淡入动画。
+/// Cancel the framework's fade-in on the specified layer.
 - (void)cancelChartAppearanceOnLayer:(CALayer *)layer {
     [layer removeAnimationForKey:JHChartAppearanceAnimation];
 }
 
 #pragma mark - Data inspection
 
-/// 识别器只在调用方启用通用读数时安装。
+/// Install the recognizers when the caller enables data readouts.
 - (void)setDataInspectionEnabled:(BOOL)enabled {
     if (enabled == _dataInspectionEnabled) return;
     _dataInspectionEnabled = enabled;
@@ -226,7 +226,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     }
 }
 
-/// 长按开始或移动时读取数据，普通点击在手势结束后读取。
+/// Read data when a long press starts or moves, or when a tap ends.
 - (void)inspectChartData:(UIGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateCancelled) {
         [self clearDataSelection];
@@ -236,10 +236,10 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     }
 }
 
-/// 无通用读数的子类可继续提供自己的选择协议。
+/// Subclasses without a common readout can provide their own selection API.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point { return nil; }
 
-/// 命中查询和手势共享同一个高亮读数入口。
+/// Use the same highlighted readout for hit tests and gestures.
 - (BOOL)selectDataAtPoint:(CGPoint)point {
     JHChartDataSelection *selection = [self dataSelectionAtPoint:point];
     if (!selection) {
@@ -254,7 +254,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     return YES;
 }
 
-/// 将祖先视图的裁剪范围映射到图表坐标，包含滚动和缩放后的可见区域。
+/// Convert ancestor clipping bounds to chart coordinates to account for scrolling and zooming.
 - (CGRect)visibleReadoutBounds {
     CGRect bounds = self.bounds;
     for (UIView *view = self.superview; view && !CGRectIsEmpty(bounds); view = view.superview) {
@@ -263,7 +263,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     return bounds;
 }
 
-/// 创建通用读数标签，后续选择沿用同一视图。
+/// Create the readout label and reuse it across selections.
 - (UILabel *)makeInspectionLabel {
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
     label.backgroundColor = [UIColor colorWithWhite:0.15 alpha:0.94];
@@ -278,7 +278,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     return label;
 }
 
-/// 以稳定的字段顺序格式化本地化读数。
+/// Format localized readings in a stable field order.
 static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     if (selection.title.length) [lines addObject:selection.title];
@@ -289,7 +289,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
-/// 优先在触点上方展示读数，并把整个读数限制在可见区域内。
+/// Prefer placing the readout above the touch and keep it inside the visible area.
 - (void)displayDataSelection:(JHChartDataSelection *)selection nearPoint:(CGPoint)point {
     if (!_inspectionLabel) {
         _inspectionLabel = [self makeInspectionLabel];
@@ -313,7 +313,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     _inspectionLabel.hidden = NO;
 }
 
-/// 清除读数，不影响原始数据。
+/// Clear the readout without changing the source data.
 - (void)clearDataSelection {
     _selectedData = nil;
     _inspectionLabel.hidden = YES;
@@ -321,12 +321,12 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 
 #pragma mark - Drawing helpers
 
-/// 通用辅助线的默认线宽，折线图可在绘制坐标轴时提供单独设置。
+/// Use a default guide line width. Line charts can supply a separate axis width.
 - (CGFloat)chartStrokeWidth {
     return 0.3;
 }
 
-/// 以图表线宽绘制线段，并恢复调用方的描边状态。
+/// Draw a segment at the chart's stroke width and restore the caller's stroke state.
 - (void)drawLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
             andIsDottedLine:(BOOL)isDotted andColor:(UIColor *)color {
     CGContextSaveGState(context);
@@ -345,7 +345,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     CGContextRestoreGState(context);
 }
 
-/// 使用指定字号和颜色在起点绘制单行文字。
+/// Draw a single line of text at the origin with the specified font size and color.
 - (void)drawText:(NSString *)text andContext:(CGContextRef)context atPoint:(CGPoint)point
        WithColor:(UIColor *)color andFontSize:(CGFloat)fontSize {
     NSDictionary *attributes = @{NSFontAttributeName:[UIFont systemFontOfSize:fontSize],
@@ -355,7 +355,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     CGContextDrawPath(context, kCGPathFill);
 }
 
-/// 使用给定字体在矩形区域绘制文字。
+/// Draw text in a rectangle using the given font.
 - (void)drawText:(NSString *)text context:(CGContextRef)context atPoint:(CGRect)rect
        WithColor:(UIColor *)color font:(UIFont *)font {
     NSDictionary *attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:color};
@@ -364,7 +364,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     CGContextDrawPath(context, kCGPathFill);
 }
 
-/// 使用兼容接口的默认字号和尺寸限制测量文本宽度。
+/// Measure text with the legacy API's default font size and size constraints.
 - (CGFloat)getTextWithWhenDrawWithText:(NSString *)text {
     NSDictionary *attributes = @{NSFontAttributeName:[UIFont systemFontOfSize:7]};
     CGRect bounds = [[NSString stringWithFormat:@"%@", text] boundingRectWithSize:CGSizeMake(100, 15)
@@ -373,7 +373,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     return bounds.size.width;
 }
 
-/// 从给定起点绘制兼容接口使用的固定尺寸色块。
+/// Draw the legacy API's fixed-size color swatch at the given origin.
 - (void)drawQuartWithColor:(UIColor *)color andBeginPoint:(CGPoint)point andContext:(CGContextRef)context {
     CGContextAddRect(context, CGRectMake(point.x, point.y, 10, 10));
     [color setFill];
@@ -381,7 +381,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     CGContextDrawPath(context, kCGPathFillStroke);
 }
 
-/// 以指定半径绘制圆形标记。
+/// Draw a circular marker with the specified radius.
 - (void)drawPointWithRedius:(CGFloat)radius andColor:(UIColor *)color andPoint:(CGPoint)point
                   andContext:(CGContextRef)context {
     CGContextAddArc(context, point.x, point.y, radius, 0, M_PI * 2, YES);
@@ -389,7 +389,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     CGContextDrawPath(context, kCGPathFill);
 }
 
-/// 按字号与可用空间测量文字，保留换行及末行截断规则。
+/// Measure text for the given font size and space, including wrapping and last-line truncation.
 - (CGSize)sizeOfStringWithMaxSize:(CGSize)maxSize textFont:(CGFloat)fontSize aimString:(NSString *)text {
     NSStringDrawingOptions options = NSStringDrawingUsesFontLeading | NSStringDrawingUsesLineFragmentOrigin |
         NSStringDrawingTruncatesLastVisibleLine;
@@ -398,7 +398,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
                                               options:options attributes:attributes context:nil].size;
 }
 
-/// 调试构建记录图表视图的释放。
+/// Log chart view deallocation in debug builds.
 - (void)dealloc {
 #if DEBUG
     NSLog(@"%@ has dealloc", NSStringFromClass([self class]));
@@ -407,48 +407,48 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 
 #pragma mark - Accessibility
 
-/// 标题或数据变化后，在无障碍系统下次查询时重建描述。
+/// Invalidate the accessibility descriptor after the title or data changes.
 - (void)invalidateGeneratedDescriptor {
     if (@available(iOS 15.0, macCatalyst 15.0, *)) _generatedChartDescriptor = nil;
 }
 
-/// 提交新数据或摘要后将逐项朗读的位置复位到摘要。
+/// Reset VoiceOver navigation to the summary when data or the summary changes.
 - (void)invalidateChartAccessibility {
     [self invalidateGeneratedDescriptor];
     if (self.isAccessibilityElement) self.accessibilityValue = _chartAccessibilitySummary;
 }
 
-/// 更新图表标题后使自动生成的音频描述同步刷新。
+/// Refresh the generated audio graph descriptor when the chart title changes.
 - (void)setChartTitle:(NSString *)title {
     _chartTitle = [title copy];
     [self invalidateGeneratedDescriptor];
 }
 
-/// 新摘要同时供标准朗读和音频图表使用。
+/// Use the new summary for both standard announcements and audio graphs.
 - (void)setChartAccessibilitySummary:(NSString *)summary {
     _chartAccessibilitySummary = [summary copy];
     [self invalidateChartAccessibility];
 }
 
-/// 替换横轴标题时重新生成轴描述。
+/// Regenerate the X-axis descriptor when its title changes.
 - (void)setChartAccessibilityXTitle:(NSString *)title {
     _chartAccessibilityXTitle = [title copy];
     [self invalidateGeneratedDescriptor];
 }
 
-/// 替换纵轴标题时重新生成轴描述。
+/// Regenerate the Y-axis descriptor when its title changes.
 - (void)setChartAccessibilityYTitle:(NSString *)title {
     _chartAccessibilityYTitle = [title copy];
     [self invalidateGeneratedDescriptor];
 }
 
-/// 保存系列名字，使后续朗读与图表描述使用同一套名称。
+/// Store the series names for both spoken readouts and chart descriptions.
 - (void)setChartAccessibilitySeriesNames:(NSArray<NSString *> *)names {
     _chartAccessibilitySeriesNames = [names copy];
     [self invalidateGeneratedDescriptor];
 }
 
-/// 优先返回调用方设置的描述。
+/// Prefer the descriptor provided by the caller.
 - (AXChartDescriptor *)accessibilityChartDescriptor {
     if (_accessibilityChartDescriptor) return _accessibilityChartDescriptor;
     if (!_generatedChartDescriptor) _generatedChartDescriptor = [self makeChartAccessibilityDescriptor];
@@ -456,18 +456,18 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     return _generatedChartDescriptor;
 }
 
-/// 没有默认数据表示的图表仍可提供自定义描述。
+/// Charts without a default data representation can still supply a custom descriptor.
 - (AXChartDescriptor *)makeChartAccessibilityDescriptor {
     return nil;
 }
 
-/// 优先使用调用方提供的语音系列名。
+/// Prefer caller-supplied series names for spoken output.
 - (NSString *)accessibilityNameForSeries:(NSUInteger)series {
     return series < _chartAccessibilitySeriesNames.count ? _chartAccessibilitySeriesNames[series] :
         [NSString localizedStringWithFormat:NSLocalizedString(@"Series %lu", nil), (unsigned long)series + 1];
 }
 
-/// 为音频图表逐桶保留有序极值，限制大数据集的无障碍对象数。
+/// Keep ordered extrema in each audio graph bucket to limit accessibility objects for large datasets.
 - (AXChartDescriptor *)descriptorWithXValues:(NSArray *)xValues
                                    direction:(AXChartDescriptorContentDirection)direction
                                  seriesCount:(NSUInteger)seriesCount continuous:(BOOL)continuous
@@ -493,7 +493,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
                 double value = values(m, cursor);
                 if (!isfinite(value)) {
                     if (!continuous) continue;
-                    // 先输出缺口前的极值，再在下一轮记录断点，避免跨缺口合并。
+                    // Emit extrema before the gap, then record the break on the next pass so buckets stay on one side of the gap.
                     if (low != NSNotFound) break;
                     if (!inGap) {
                         AXDataPointValue *x = [self accessibilityXValue:xValues[cursor] numeric:numeric dates:dates index:cursor];
@@ -555,7 +555,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     return descriptor;
 }
 
-/// 按坐标轴类型转换单个无障碍采样坐标。
+/// Convert an accessibility sample coordinate for the axis type.
 - (AXDataPointValue *)accessibilityXValue:(id)value numeric:(BOOL)numeric dates:(BOOL)dates index:(NSUInteger)index
     API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
     if (!numeric) return [AXDataPointValue valueWithCategory:[value description]];

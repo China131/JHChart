@@ -16,10 +16,10 @@ typedef NS_ENUM(NSInteger, JHHierarchyChartStyle) {
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
-/// 叶子权重为有限非负值。零权重可作为数据保留，但不产生图形。
+/// Leaf weights must be finite and nonnegative. Zero weights are retained as data but have no shape.
 - (nullable instancetype)initWithTitle:(NSString *)title weight:(double)weight;
 
-/// 分支权重为子节点之和。和超出 double 表示范围时返回 nil。
+/// A branch weight is the sum of its children's weights. Return nil if it exceeds the double range.
 - (nullable instancetype)initWithTitle:(NSString *)title children:(NSArray<JHHierarchyNode *> *)children;
 
 @end
@@ -38,11 +38,11 @@ typedef NS_ENUM(NSInteger, JHHierarchyChartStyle) {
 @property (nonatomic, assign) BOOL showsLabels;
 @property (nonatomic, copy, nullable) NSArray<UIColor *> *groupColors;
 
-/// 从根的直接子节点起计算的最大展示层数，0 表示由数据层级决定。
+/// Maximum display depth starting at the root's direct children. Zero uses the data depth.
 @property (nonatomic, assign) NSUInteger maximumDepth;
 @property (nonatomic, weak, nullable) id<JHHierarchyChartDelegate> delegate;
 
-/// 命中多个层级时返回最深的节点。旭日图的中心返回根节点。
+/// Return the deepest matching node. The center of a sunburst returns the root.
 - (nullable JHHierarchyNode *)nodeAtPoint:(CGPoint)point;
 
 @end

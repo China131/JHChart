@@ -3,13 +3,13 @@
 #import "JHChartAccessibilityInternal.h"
 #import "JHFinancialIndicatorsInternal.h"
 
-// 小批量同步更新，长历史的递推计算与行情摘要交给后台。
+// Process small batches synchronously and send long-history calculations and summaries to the background.
 static const NSUInteger JHFinancialBackgroundThreshold = 4096;
 static const NSUInteger JHFinancialBarSummarySize = 16;
 
 @implementation JHFinancialSample
 
-/// 保存不可变的行情采样，非法价格区间不进入图表。
+/// Store an immutable quote sample and reject invalid price ranges.
 - (instancetype)initWithDate:(NSDate *)date open:(double)open high:(double)high low:(double)low
                         close:(double)close volume:(double)volume {
     if (!date || !isfinite(date.timeIntervalSinceReferenceDate) || !isfinite(open) || !isfinite(high) || !isfinite(low) || !isfinite(close) || !isfinite(volume) ||
@@ -29,7 +29,7 @@ static const NSUInteger JHFinancialBarSummarySize = 16;
 
 @implementation JHFinancialPriceLine
 
-/// 将原始价格和样式保存为不可变标注。
+/// Store the original price and style as an immutable annotation.
 - (instancetype)initWithPrice:(double)price title:(NSString *)title color:(UIColor *)color {
     if (!isfinite(price) || !color) return nil;
     if ((self = [super init])) {
@@ -44,7 +44,7 @@ static const NSUInteger JHFinancialBarSummarySize = 16;
 
 @implementation JHFinancialMarker
 
-/// 只接受有效开盘时间、价格和可绘制的标记类型。
+/// Accept only a valid opening time, price, and drawable marker style.
 - (instancetype)initWithCandleDate:(NSDate *)date price:(double)price style:(JHFinancialMarkerStyle)style
                             title:(NSString *)title color:(UIColor *)color {
     if (!date || !isfinite(date.timeIntervalSinceReferenceDate) || !isfinite(price) ||
@@ -61,7 +61,7 @@ static const NSUInteger JHFinancialBarSummarySize = 16;
 
 @end
 
-/// 将需要显示的窗口约束在有效采样范围内。
+/// Clamp the requested display window to the valid sample range.
 static NSRange JHFinancialWindow(NSRange requested, NSUInteger count) {
     NSUInteger length = requested.length ? MIN(count, requested.length) : count;
     NSUInteger limit = count - length;
@@ -69,32 +69,32 @@ static NSRange JHFinancialWindow(NSRange requested, NSUInteger count) {
     return NSMakeRange(start, length);
 }
 
-/// 把数值按完整的价格域映射，跨度超出 double 范围时先缩放。
+/// Map values across the full price domain, scaling first if the span would overflow a double.
 static double JHFinancialFraction(double value, double lower, double upper) {
     double span = upper - lower;
     return isfinite(span) ? (value - lower) / span : (value / 2 - lower / 2) / (upper / 2 - lower / 2);
 }
 
-/// 轴外的点交给绘图区裁剪，先限制投影坐标，避免手动轴域产生极大的路径。
+/// Limit projected coordinates for manual axis ranges and let the plot clip off-axis points.
 static CGFloat JHFinancialY(double value, double lower, double upper, CGRect plot) {
     double fraction = fmin(8, fmax(-7, JHFinancialFraction(value, lower, upper)));
     return CGRectGetMaxY(plot) - fraction * plot.size.height;
 }
 
-/// 为同一颜色的一根价格标记绘制互相独立的线段。
+/// Draw the separate strokes of a price marker that share one color.
 static void JHFinancialStroke(CGContextRef context, CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2) {
     CGContextMoveToPoint(context, x1, y1);
     CGContextAddLineToPoint(context, x2, y2);
 }
 
-/// 保留旧数据源中可跳过空位的行为，实时接口只接受有效样本。
+/// Preserve gaps in legacy data. The live API accepts only valid samples.
 static JHFinancialSample *JHFinancialSampleAt(NSArray *samples, NSUInteger index) {
     if (index >= samples.count) return nil;
     id sample = samples[index];
     return [sample isKindOfClass:JHFinancialSample.class] ? sample : nil;
 }
 
-/// 查找日期下界或上界，兼容旧数据源中的空位。
+/// Find a date's lower or upper bound, allowing gaps in legacy data.
 static NSUInteger JHFinancialDateBound(NSArray *samples, NSDate *date, BOOL exclusive) {
     NSUInteger first = 0, end = samples.count, result = samples.count;
     while (first < end) {
@@ -117,7 +117,7 @@ static NSUInteger JHFinancialDateBound(NSArray *samples, NSDate *date, BOOL excl
     return result;
 }
 
-/// 对按类型排序的标记二分定位，跳过画面外或同一个密集分组的标记。
+/// Search markers sorted by style, skipping offscreen markers and duplicates in a dense bucket.
 static NSUInteger JHFinancialMarkerBound(NSArray<JHFinancialMarker *> *markers, NSUInteger start, NSDate *date) {
     NSUInteger end = markers.count;
     while (start < end) {
@@ -133,14 +133,14 @@ typedef struct {
     NSUInteger index;
 } JHFinancialMarkerOrder;
 
-/// 先按开盘时间排序，同一时刻沿用提交顺序。
+/// Sort by opening time and preserve submission order for equal times.
 static int JHFinancialCompareMarkers(const void *left, const void *right) {
     const JHFinancialMarkerOrder *a = left, *b = right;
     if (a->time != b->time) return a->time < b->time ? -1 : 1;
     return (a->index > b->index) - (a->index < b->index);
 }
 
-/// 乱序输入只提取一次时间，排序过程不再向对象查询日期。
+/// Read timestamps from unsorted input once so sorting does not query dates again.
 static NSArray<JHFinancialMarker *> *JHFinancialSortMarkers(NSArray<JHFinancialMarker *> *group) {
     NSMutableData *data = [NSMutableData dataWithLength:group.count * sizeof(JHFinancialMarkerOrder)];
     JHFinancialMarkerOrder *order = data.mutableBytes;
@@ -155,7 +155,7 @@ static NSArray<JHFinancialMarker *> *JHFinancialSortMarkers(NSArray<JHFinancialM
     return sorted;
 }
 
-/// 批量比较标记引用，识别内容未变的可变输入，同时保留快照隔离。
+/// Compare marker references in bulk to recognize unchanged mutable input without sharing its snapshot.
 static BOOL JHFinancialSameMarkers(NSArray *input, NSArray *snapshot) {
     if (input == snapshot) return YES;
     if (input.count != snapshot.count) return NO;
@@ -173,7 +173,7 @@ typedef struct {
     double open, high, low, close, volume;
 } JHFinancialBar;
 
-/// 合并有序摘要，保留最早的开盘和最后的收盘。
+/// Merge ordered summaries while keeping the earliest open and the latest close.
 static inline void JHFinancialMergeBar(JHFinancialBar *bar, JHFinancialBar later) {
     if (!isfinite(later.open)) return;
     if (!isfinite(bar->open)) bar->open = later.open;
@@ -183,7 +183,7 @@ static inline void JHFinancialMergeBar(JHFinancialBar *bar, JHFinancialBar later
     bar->volume = fmax(bar->volume, later.volume);
 }
 
-/// 蜡烛窄到无法分辨时按显示宽度合并。保留首开末收、最高最低和单根成交量峰值。
+/// Combine candles that are too narrow to distinguish, keeping the first open, last close, high, low, and peak individual volume.
 static JHFinancialBar JHFinancialBarInRange(NSArray *samples, NSRange range, const JHFinancialBar *summaries) {
     JHFinancialBar bar = {NAN, -INFINITY, INFINITY, NAN, 0};
     NSUInteger i = range.location, end = NSMaxRange(range);
@@ -207,7 +207,7 @@ static JHFinancialBar JHFinancialBarInRange(NSArray *samples, NSRange range, con
     return bar;
 }
 
-/// 全量构建摘要，或者只更新发生替换和追加的末端分块。
+/// Rebuild all summaries or update only the trailing blocks affected by replacements and appends.
 static void JHFinancialRefreshBarSummaries(NSMutableData *data, NSArray *samples, NSUInteger firstChanged) {
     NSUInteger count = samples.count;
     NSUInteger blocks = (count + JHFinancialBarSummarySize - 1) / JHFinancialBarSummarySize;
@@ -236,7 +236,7 @@ typedef struct {
     double volume;
 } JHFinancialAverageInput;
 
-/// 先按周期缩放，再用补偿求和减少滚动加减产生的误差和溢出。
+/// Scale by the period first, then use compensated summation to reduce rolling error and overflow.
 static inline void JHFinancialAdjustAverage(JHFinancialAverageWindow *window, double value, double scale, BOOL adding) {
     if (!isfinite(value)) return;
     value *= adding ? scale : -scale;
@@ -250,13 +250,13 @@ static inline void JHFinancialAdjustAverage(JHFinancialAverageWindow *window, do
     if (adding) window->count++; else window->count--;
 }
 
-/// 缺少完整周期时留空，已缩放的平均值还原后保持有限。
+/// Omit incomplete windows and keep the unscaled average finite.
 static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NSUInteger period) {
     if (window.count != period) return NAN;
     return 2 * fmax(-DBL_MAX * 0.5, fmin(DBL_MAX * 0.5, window.sum + window.correction));
 }
 
-/// 每条均线以连续 double 缓存数值，末根更新只写末尾。
+/// Store each moving average in a contiguous double buffer so quote updates write only at the end.
 @interface JHFinancialAverage : NSObject
 @property (nonatomic) NSUInteger period;
 @property (nonatomic) BOOL volume;
@@ -270,12 +270,12 @@ static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NS
 
 @implementation JHFinancialAverage
 
-/// 保留数据访问供读数和滚动窗口复用。
+/// Keep data available to both readouts and the rolling window.
 - (NSMutableData *)values {
     return _series.values;
 }
 
-/// 初次计算全序列，或仅重算前插历史后受影响的前缀。
+/// Calculate the full series initially or recalculate only the prefix affected by prepended history.
 - (void)rebuildPrefix:(NSUInteger)end inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count {
     _series.values.length = count * sizeof(double);
     double *values = _series.values.mutableBytes;
@@ -296,7 +296,7 @@ static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NS
     [_series rebuildSummaries];
 }
 
-/// 同周期替换末根，或移走过期值后把新样本计入滚动窗口。
+/// Replace the last candle in the same period, or advance the rolling window by dropping the expired value and adding the new sample.
 - (void)updateAtIndex:(NSUInteger)index samples:(NSArray *)samples replacing:(JHFinancialSample *)previous {
     JHFinancialSample *outgoing = previous ?: (index >= _period ? JHFinancialSampleAt(samples, index - _period) : nil);
     JHFinancialSample *incoming = JHFinancialSampleAt(samples, index);
@@ -306,7 +306,7 @@ static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NS
     [_series updateTail:JHFinancialAverageValue(_tail, _period) replacing:previous != nil];
 }
 
-/// 既有完整窗口的值随索引平移，只补算新页及最早的 period - 1 个旧点。
+/// Shift existing full-window values and compute only the new page and the earliest period - 1 old points.
 - (void)prependCount:(NSUInteger)added inputs:(const JHFinancialAverageInput *)inputs count:(NSUInteger)count {
     NSUInteger length = _series.values.length;
     _series.values.length = count * sizeof(double);
@@ -317,7 +317,7 @@ static inline double JHFinancialAverageValue(JHFinancialAverageWindow window, NS
 
 @end
 
-/// 保留有效周期的顺序，同一周期只创建一条均线。
+/// Preserve valid period order and create one moving average per distinct period.
 static NSArray<JHFinancialAverage *> *JHFinancialAveragesForPeriods(NSArray<NSNumber *> *periods, BOOL volume) {
     NSMutableArray<JHFinancialAverage *> *averages = [NSMutableArray array];
     NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
@@ -338,7 +338,7 @@ static NSArray<JHFinancialAverage *> *JHFinancialAveragesForPeriods(NSArray<NSNu
     return averages;
 }
 
-/// 对象行情只读取一遍，价格和成交量均线共用连续输入。
+/// Read sample objects once and share contiguous inputs across price and volume averages.
 static void JHFinancialRebuildAverages(NSArray<JHFinancialAverage *> *averages, NSArray *samples, NSUInteger added) {
     if (!averages.count) return;
     NSUInteger count = samples.count, length = count;
@@ -380,7 +380,7 @@ enum { JHFinancialPanelCount = sizeof(JHFinancialPanelDefinitions) / sizeof(JHFi
 
 typedef struct { CGRect price, volume, studies[JHFinancialPanelCount]; } JHFinancialPanels;
 
-/// 副图设置仅接受一个独立的副图指标。
+/// Accept a single indicator when configuring a study panel.
 static NSUInteger JHFinancialPanelIndex(JHFinancialIndicators indicator) {
     for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) {
         if (JHFinancialPanelDefinitions[i].indicator == indicator) return i;
@@ -480,14 +480,14 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @end
 
 @implementation JHFinancialAnnotationView
-/// 标注可独立刷新，十字线和提示文字位于标注之上。
+/// Refresh annotations independently, with the crosshair and readout drawn above them.
 - (void)drawRect:(CGRect)rect {
     [self.chart drawAnnotations];
 }
 @end
 
 @implementation JHFinancialReadoutView
-/// 以独立图层更新十字线和图例，移动手指时无需重画蜡烛和指标曲线。
+/// Update crosshairs and legends in a separate layer so tracking a touch does not redraw candles and indicator curves.
 - (void)drawRect:(CGRect)rect {
     [self.chart drawReadout];
 }
@@ -499,19 +499,19 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 
 @synthesize visibleRange = _visibleRange;
 
-/// 初始化程序创建的行情图。
+/// Initialize a programmatically created financial chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureFinancialChart];
     return self;
 }
 
-/// 归档后的行情图具有相同的窗口、配色和手势。
+/// Restore the same viewport, colors, and gestures when decoding a financial chart.
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [super initWithCoder:coder])) [self configureFinancialChart];
     return self;
 }
 
-/// 配置默认窗口、导航手势和独立的读数层。
+/// Configure the default viewport, navigation gestures, and separate readout layer.
 - (void)configureFinancialChart {
     self.contentInsets = UIEdgeInsetsMake(24, 46, 22, 12);
     self.backgroundColor = UIColor.whiteColor;
@@ -568,42 +568,42 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self addSubview:_readout];
 }
 
-/// 保留提交前的原始属性行为，并按需生成已经增量更新的数据快照。
+/// Keep the original property behavior before submission and build an up-to-date snapshot from incremental data on demand.
 - (NSArray<JHFinancialSample *> *)samples {
     return _hasPendingSamples ? _pendingSamples : [_renderedSamples copy];
 }
 
-/// 新数据在 showAnimation 时一次提交，避免此时改变屏幕中的视口。
+/// Submit new data in showAnimation so assigning the data alone does not move the visible viewport.
 - (void)setSamples:(NSArray<JHFinancialSample *> *)samples {
     _pendingSamples = [samples copy];
     _hasPendingSamples = YES;
 }
 
-/// 显示设置改变后重新排布价格轴。
+/// Recalculate price-axis layout after display settings change.
 - (void)setShowsLatestPrice:(BOOL)showsLatestPrice {
     _showsLatestPrice = showsLatestPrice;
     [self setNeedsDisplay];
 }
 
-/// 开关成交量时重新分配各面板的空间。
+/// Reallocate panel space when volume is toggled.
 - (void)setShowsVolume:(BOOL)showsVolume {
     _showsVolume = showsVolume;
     [self setNeedsDisplay];
 }
 
-/// 轴标签与读数层共享同一布局。
+/// Use the same layout for axis labels and the readout layer.
 - (void)setShowsCrosshairLabels:(BOOL)showsCrosshairLabels {
     _showsCrosshairLabels = showsCrosshairLabels;
     [self setNeedsDisplay];
 }
 
-/// 设置价格精度，-1 继续使用已有的有效数字格式。
+/// Set price precision, keeping significant-digit formatting when the value is -1.
 - (void)setPriceDecimalPlaces:(NSInteger)priceDecimalPlaces {
     _priceDecimalPlaces = MAX(-1, MIN(18, priceDecimalPlaces));
     [self setNeedsDisplay];
 }
 
-/// 修改价格轴模式只更新投影，继续复用蜡烛和指标的缓存。
+/// Reproject prices when the axis mode changes while reusing candle and indicator caches.
 - (void)setPriceScaleMode:(JHFinancialPriceScaleMode)mode {
     if (mode < JHFinancialPriceScaleModeLinear || mode > JHFinancialPriceScaleModePercentage) return;
     if (_priceScaleMode == mode) return;
@@ -613,7 +613,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 改变可用于数据的宽度，保留窗口的原始索引和跟随状态。
+/// Change the available data width while preserving the window's source indexes and follow state.
 - (void)setRightMargin:(CGFloat)rightMargin {
     CGFloat margin = isfinite(rightMargin) ? MAX(0, rightMargin) : 0;
     if (_rightMargin == margin) return;
@@ -621,7 +621,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 手动范围按原始价格保存，切换价格轴模式时沿用。
+/// Store manual bounds in raw prices and reuse them when the price axis mode changes.
 - (BOOL)setPriceRangeFrom:(double)minimum to:(double)maximum {
     if (!isfinite(minimum) || !isfinite(maximum) || minimum >= maximum) return NO;
     if (_fixedPriceRange && minimum == _fixedPriceMinimum && maximum == _fixedPriceMaximum) return YES;
@@ -633,7 +633,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return YES;
 }
 
-/// 恢复已有的自动价格范围，不改变水平视口。
+/// Restore automatic price bounds without changing the horizontal viewport.
 - (void)resetPriceRange {
     if (!_fixedPriceRange) return;
     _fixedPriceRange = NO;
@@ -641,7 +641,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 由自动或手动范围生成可复用的投影。非正行情保持可见。
+/// Build a reusable projection from automatic or manual bounds and keep nonpositive quotes visible.
 - (void)updatePriceProjection {
     _priceMinimum = _fixedPriceRange ? _fixedPriceMinimum : _automaticPriceMinimum;
     _priceMaximum = _fixedPriceRange ? _fixedPriceMaximum : _automaticPriceMaximum;
@@ -667,7 +667,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
 }
 
-/// 小批量同步计算，大批量先显示蜡烛并在后台重建指标。
+/// Compute small updates synchronously. On large updates, show candles first and rebuild indicators in the background.
 - (void)rebuildIndicators {
     _indicatorRebuildRequest = nil;
     _indicatorValues = nil;
@@ -675,7 +675,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self rebuildIndicatorParameters:_indicators];
 }
 
-/// 原行情未变化时只为受参数影响的指标生成新序列。
+/// Recompute only indicators affected by parameter changes when the source data is unchanged.
 - (void)rebuildIndicatorParameters:(JHFinancialIndicators)changes {
     changes &= _indicators;
     if (_renderedSamples.count >= JHFinancialBackgroundThreshold) {
@@ -695,7 +695,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 一个后台任务共用行情快照，重建当前缺少的均线、指标和蜡烛摘要。
+/// Use one background task and one snapshot to rebuild missing moving averages, indicators, and candle summaries.
 - (void)startPendingIndicatorRebuild {
     NSObject *request = _indicatorRebuildRequest;
     if (!request || _indicatorRebuildRunning) return;
@@ -730,7 +730,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         }
         if (summaries) [work addObject:[^{ JHFinancialRefreshBarSummaries(summaries, snapshot, 0); } copy]];
         if (values) [work addObject:[^{ [values rebuildWithSamples:snapshot]; } copy]];
-        // 三组作业只共享只读的行情，完成后一起交回主线程处理续写。
+        // Share read-only quotes among three jobs and return their results together to the main thread for catch-up updates.
         if (snapshot.count >= 16384 && work.count > 1) {
             dispatch_apply(work.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t index) {
                 work[index]();
@@ -757,7 +757,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     });
 }
 
-/// 接续计算期间的末根修订和追加，再发布均线和对应的蜡烛摘要。
+/// Apply trailing revisions and appends received during computation before publishing averages and candle summaries.
 - (void)applyRebuiltPriceAverages:(NSArray<JHFinancialAverage *> *)price
                   volumeAverages:(NSArray<JHFinancialAverage *> *)volume
                     barSummaries:(NSMutableData *)summaries
@@ -781,7 +781,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 发布前补上后台计算期间的末根修订和新蜡烛，保留递推状态的连续性。
+/// Replay trailing revisions and new candles before publishing to preserve recursive state.
 - (void)applyRebuiltIndicatorValues:(JHFinancialIndicatorValues *)values
                             snapshot:(NSArray<JHFinancialSample *> *)snapshot {
     NSUInteger count = snapshot.count;
@@ -797,12 +797,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 当前请求的 MACD 周期，后台计算完成后更新对应的输出。
+/// Return the requested MACD periods. Their output updates when background work completes.
 - (NSUInteger)macdFastPeriod { return _indicatorParameters.macdFast; }
 - (NSUInteger)macdSlowPeriod { return _indicatorParameters.macdSlow; }
 - (NSUInteger)macdSignalPeriod { return _indicatorParameters.macdSignal; }
 
-/// 同时提交三个周期，保证不会出现只更新一半的 MACD 参数。
+/// Submit all three MACD periods together to avoid partial parameter updates.
 - (BOOL)setMACDFastPeriod:(NSUInteger)fast slowPeriod:(NSUInteger)slow signalPeriod:(NSUInteger)signal {
     if (!fast || fast >= slow || !signal) return NO;
     if (fast == self.macdFastPeriod && slow == self.macdSlowPeriod && signal == self.macdSignalPeriod) return YES;
@@ -813,7 +813,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return YES;
 }
 
-/// RSI 周期只影响自身的 Wilder 平滑。
+/// A change to the RSI period affects only its Wilder smoothing.
 - (NSUInteger)rsiPeriod { return _indicatorParameters.rsi; }
 
 - (void)setRsiPeriod:(NSUInteger)period {
@@ -822,7 +822,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self rebuildIndicatorParameters:JHFinancialIndicatorRSI];
 }
 
-/// 保持有效周期的输入顺序，一次生成所有配置的 EMA 叠加线。
+/// Preserve valid period order and build all configured EMA overlays together.
 - (void)setEmaPeriods:(NSArray<NSNumber *> *)periods {
     NSMutableOrderedSet<NSNumber *> *valid = [NSMutableOrderedSet orderedSet];
     for (NSNumber *period in periods) {
@@ -839,11 +839,11 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self rebuildIndicatorParameters:JHFinancialIndicatorEMA];
 }
 
-/// 当前请求的布林带窗口和标准差倍数。
+/// Return the requested Bollinger window and standard deviation multiplier.
 - (NSUInteger)bollingerPeriod { return _indicatorParameters.bollinger; }
 - (double)bollingerDeviationMultiplier { return _indicatorParameters.bollingerMultiplier; }
 
-/// 修改布林带的窗口和带宽，其他主图叠加线继续复用。
+/// Update the Bollinger window and bandwidth while reusing other price overlays.
 - (BOOL)setBollingerPeriod:(NSUInteger)period deviationMultiplier:(double)multiplier {
     if (period < 2 || period > JHFinancialBollingerLimit || !isfinite(multiplier) || multiplier <= 0) return NO;
     if (period == self.bollingerPeriod && multiplier == self.bollingerDeviationMultiplier) return YES;
@@ -853,7 +853,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return YES;
 }
 
-/// 开关指标只在设置改变时重建。
+/// Rebuild the indicator set only when its configuration changes.
 - (void)setIndicators:(JHFinancialIndicators)indicators {
     indicators &= JHFinancialOverlayFlags | JHFinancialIndicatorMACD | JHFinancialIndicatorRSI |
                   JHFinancialIndicatorKDJ | JHFinancialIndicatorATR | JHFinancialIndicatorOBV | JHFinancialIndicatorDMI;
@@ -862,7 +862,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self rebuildIndicators];
 }
 
-/// 改变 VWAP 日界时重新计算已加载的日内序列。
+/// Recalculate loaded intraday values when the VWAP day boundary changes.
 - (void)setVwapTimeZone:(NSTimeZone *)vwapTimeZone {
     NSTimeZone *timeZone = vwapTimeZone ?: [NSTimeZone timeZoneForSecondsFromGMT:0];
     if ([_vwapTimeZone isEqual:timeZone]) return;
@@ -870,14 +870,14 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     if (_indicators & JHFinancialIndicatorVWAP) [self rebuildIndicators];
 }
 
-/// 主图重绘时同步更新图例，单纯移动十字线时只标记读数层。
+/// Update the legend when the price panel redraws and invalidate only the readout layer when the crosshair moves.
 - (void)setNeedsDisplay {
     [super setNeedsDisplay];
     [_annotationView setNeedsDisplay];
     [_readout setNeedsDisplay];
 }
 
-/// 读数层使用与主图一致的坐标系，包括旋转和自定义 bounds 原点。
+/// Keep the readout layer in the main panel's coordinate system, including rotation and custom bounds origins.
 - (void)layoutSubviews {
     [super layoutSubviews];
     _readout.bounds = self.bounds;
@@ -886,7 +886,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _annotationView.frame = self.bounds;
 }
 
-/// 提交水平线，只刷新标注画布。
+/// Submit price lines and refresh only the annotation canvas.
 - (void)setPriceLines:(NSArray<JHFinancialPriceLine *> *)priceLines {
     NSMutableArray *lines = [NSMutableArray array];
     for (id line in priceLines) {
@@ -896,7 +896,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self refreshAnnotationView];
 }
 
-/// 一次按类型和时间索引标记，平移时只查询可见日期。
+/// Index markers by style and time once, then query only visible dates during panning.
 - (void)setMarkers:(NSArray<JHFinancialMarker *> *)markers {
     if (JHFinancialSameMarkers(markers, _markers)) return;
     NSArray<NSMutableArray<JHFinancialMarker *> *> *groups = @[
@@ -928,7 +928,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self refreshAnnotationView];
 }
 
-/// 无标注时释放独立画布，设置标注后保留原有十字线的触摸语义。
+/// Release the annotation canvas when empty and preserve existing crosshair gesture behavior when annotations are present.
 - (void)refreshAnnotationView {
     if (!_priceLines.count && !_markers.count) {
         [_annotationView removeFromSuperview];
@@ -947,21 +947,21 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [_annotationView setNeedsDisplay];
 }
 
-/// 只在主图均线配置实际变化时重建对应缓存。
+/// Rebuild price average caches only when the corresponding settings change.
 - (void)setPriceMovingAveragePeriods:(NSArray<NSNumber *> *)periods {
     if ([_priceMovingAveragePeriods isEqualToArray:periods]) return;
     _priceMovingAveragePeriods = [periods copy] ?: @[];
     [self rebuildMovingAveragesForVolume:NO];
 }
 
-/// 成交量均线可独立于价格均线配置。
+/// Configure volume moving averages independently of price averages.
 - (void)setVolumeMovingAveragePeriods:(NSArray<NSNumber *> *)periods {
     if ([_volumeMovingAveragePeriods isEqualToArray:periods]) return;
     _volumeMovingAveragePeriods = [periods copy] ?: @[];
     [self rebuildMovingAveragesForVolume:YES];
 }
 
-/// 长历史的周期切换与其他计算共用任务，未修改的均线保留。
+/// Share long-history period changes with other background work and retain unchanged averages.
 - (void)rebuildMovingAveragesForVolume:(BOOL)volume {
     NSArray<NSNumber *> *periods = volume ? _volumeMovingAveragePeriods : _priceMovingAveragePeriods;
     NSArray<JHFinancialAverage *> *averages = nil;
@@ -978,7 +978,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self rebuildIndicatorParameters:0];
 }
 
-/// 全量切换或前插历史时更新行情派生数据。短历史保留均线前缀的增量更新。
+/// Update derived quote data on reset or history prepend. Keep incremental average updates for short histories.
 - (void)rebuildDatasetsAfterPrepending:(NSUInteger)count {
     _denseBars = nil;
     _barSummaries = nil;
@@ -990,7 +990,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     if (_pendingBarSummaries) {
         if (_priceMovingAveragePeriods.count) _pendingAverageChanges |= JHFinancialAverageChangePrice;
         if (_volumeMovingAveragePeriods.count) _pendingAverageChanges |= JHFinancialAverageChangeVolume;
-        // 把旧序列交给后台一次性续算，主线程在发布前不再读取或修改它们。
+        // Transfer old series to the background for one catch-up pass and leave them untouched on the main thread until publication.
         if (count) {
             _prependedPriceAverages = _priceAverages;
             _prependedVolumeAverages = _volumeAverages;
@@ -1008,7 +1008,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self rebuildIndicators];
 }
 
-/// 关闭内置手势时仍可通过 visibleRange 和 selectSampleAtIndex: 控制图表。
+/// When built-in gestures are disabled, use visibleRange and selectSampleAtIndex: to control the chart.
 - (void)setGesturesEnabled:(BOOL)gesturesEnabled {
     if (_gesturesEnabled == gesturesEnabled) return;
     _gesturesEnabled = gesturesEnabled;
@@ -1020,12 +1020,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 读取有效的快照成员，索引在刷新与点击之间保持不变。
+/// Read valid snapshot entries while keeping indexes stable between refreshes and taps.
 - (JHFinancialSample *)sampleAtIndex:(NSUInteger)index {
     return JHFinancialSampleAt(_renderedSamples, index);
 }
 
-/// 最新窗口会跟随新增数据，历史窗口保持位置。
+/// Follow appended data in the latest window and preserve position when browsing history.
 - (void)showAnimation {
     if (_hasPendingSamples) {
         NSDate *selectionDate = [self sampleAtIndex:_selectedSampleIndex].date;
@@ -1042,7 +1042,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self presentChartContent:_visibleRange.length > 0];
 }
 
-/// 切换周期后重置选中、历史请求以及当前手势起点。
+/// Reset selection, history requests, and the gesture anchor when switching periods.
 - (void)resetWithSamples:(NSArray<JHFinancialSample *> *)samples {
     self.samples = samples;
     _requestedRange = NSMakeRange(NSNotFound, 60);
@@ -1056,7 +1056,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self showAnimation];
 }
 
-/// 末根按时间就地更新；浏览历史时跳过无关的重绘。
+/// Update the last candle at the same time in place and skip unrelated redraws while browsing history.
 - (BOOL)upsertSample:(JHFinancialSample *)sample {
     if (!sample || !_showingSamples || _hasPendingSamples) return NO;
     NSUInteger count = _renderedSamples.count;
@@ -1068,7 +1068,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     JHFinancialSample *previous = order == NSOrderedSame ? last : nil;
     if (previous) _renderedSamples[count - 1] = sample;
     else [_renderedSamples addObject:sample];
-    // 尚未取得快照的前插任务须重算整条均线，才能包含这次末根变动。
+    // A prepend task that has not captured its snapshot must rebuild the entire average to include the revised last candle.
     _prependedAverageCount = 0;
     NSUInteger tail = _renderedSamples.count - 1;
     _denseBarDirtyFrom = MIN(_denseBarDirtyFrom, tail);
@@ -1085,7 +1085,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return YES;
 }
 
-/// 前插升序页面，校验完成后才变更数据与所有索引。
+/// Validate the ascending history page before prepending it and shifting indexes.
 - (NSUInteger)prependSamples:(NSArray<JHFinancialSample *> *)samples {
     if (!samples.count || !_showingSamples || _hasPendingSamples) return 0;
     NSDate *boundary = [self sampleAtIndex:0].date;
@@ -1117,12 +1117,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return count;
 }
 
-/// 回到右端并保留放大或缩小后的窗口大小。
+/// Return to the right edge without changing the zoomed window size.
 - (void)scrollToLatest {
     [self setVisibleRange:NSMakeRange(NSNotFound, _requestedRange.length)];
 }
 
-/// 在已提交的行情中按日期定位，保留当前缩放并选中找到的原始样本。
+/// Locate the date in submitted data, retaining zoom and selecting the original sample.
 - (BOOL)scrollToDate:(NSDate *)date {
     if (!_showingSamples || !_visibleRange.length || !date || !isfinite(date.timeIntervalSinceReferenceDate)) return NO;
     NSUInteger index = JHFinancialDateBound(_renderedSamples, date, NO);
@@ -1137,7 +1137,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return YES;
 }
 
-/// 时间范围只含已加载的 K 线，并且包含正好位于两个日期端点的样本。
+/// Use only loaded candles in the time interval, including samples at either endpoint.
 - (BOOL)showDateRangeFrom:(NSDate *)startDate through:(NSDate *)endDate {
     if (!_showingSamples || !startDate || !endDate ||
         !isfinite(startDate.timeIntervalSinceReferenceDate) || !isfinite(endDate.timeIntervalSinceReferenceDate) ||
@@ -1150,13 +1150,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return YES;
 }
 
-/// 先更新交互可见窗口，连续行情更新的轴域计算延迟到下一次绘制。
+/// Update the interactive window immediately and defer axis range calculations for live updates until the next draw.
 - (void)setVisibleRange:(NSRange)visibleRange {
     _requestedRange = visibleRange;
     [self applyVisibleRange:JHFinancialWindow(visibleRange, _showingSamples ? _renderedSamples.count : 0)];
 }
 
-/// 提交已经裁剪过的窗口，不改变跟随、全量或缩放设置。
+/// Submit the clamped window without changing following, full-range, or zoom settings.
 - (void)applyVisibleRange:(NSRange)range {
     _visibleRange = range;
     if (!NSLocationInRange(_selectedSampleIndex, _visibleRange)) _selectedSampleIndex = NSNotFound;
@@ -1165,13 +1165,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 蜡烛窄于可辨认宽度时才合并绘制。
+/// Aggregate candles for drawing only when they are too narrow to distinguish.
 - (NSUInteger)strideForPlot:(CGRect)plot {
     CGFloat slotWidth = [self dataWidthInPlot:plot] / _visibleRange.length;
     return (NSUInteger)MIN(_visibleRange.length, MAX(1, ceil(1.2 / slotWidth)));
 }
 
-/// 蜡烛按完整数据源的索引分组，平移时保留仍在视口内的聚合。
+/// Bucket candles by full data indexes and reuse aggregates that remain visible during panning.
 - (const JHFinancialBar *)denseBarsForStride:(NSUInteger)stride {
     if (stride <= 1) return NULL;
     NSRange previous = _denseBars && _denseBarStride == stride ? _denseBarRange : NSMakeRange(0, 0);
@@ -1191,7 +1191,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return bars;
 }
 
-/// 扫描可见窗口的蜡烛与均线。密集视图直接读取聚合后的高低点与峰值。
+/// Scan visible candles and moving averages. Dense views read aggregated highs, lows, and peaks directly.
 - (void)updateVisibleScaleInPlot:(CGRect)plot {
     if (!_needsScale) return;
     _needsScale = NO;
@@ -1237,7 +1237,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self updatePercentageBase];
 }
 
-/// 百分比标签共享窗口首个有效收盘价。线性及对数模式无需查找。
+/// Use the window's first valid close as the percentage base. Linear and logarithmic modes need no lookup.
 - (void)updatePercentageBase {
     _percentageBase = 0;
     if (_priceScaleMode == JHFinancialPriceScaleModePercentage) {
@@ -1250,7 +1250,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
 }
 
-/// 清空画面与选中，保留输入和请求的窗口。
+/// Clear rendered content and selection while retaining input and the requested window.
 - (void)clear {
     [super clear];
     _showingSamples = NO;
@@ -1264,7 +1264,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
-/// 可见范围内的原始索引是十字光标唯一的数据来源。
+/// Drive the crosshair solely from the original index within the visible range.
 - (void)selectSampleAtIndex:(NSUInteger)index {
     JHFinancialSample *sample = NSLocationInRange(index, _visibleRange) ? [self sampleAtIndex:index] : nil;
     NSUInteger selection = sample ? index : NSNotFound;
@@ -1277,7 +1277,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
 }
 
-/// 价格与所有副图共用横轴，开启完整读数时为两行文字和轴标签留空间。
+/// Share the time axis across price and study panels. Reserve space for two lines of text and axis labels when full readouts are enabled.
 - (CGRect)plotRect {
     CGRect bounds = self.bounds;
     UIEdgeInsets insets = self.contentInsets;
@@ -1294,12 +1294,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
                       MAX(0, bounds.size.height - insets.top - insets.bottom));
 }
 
-/// 留白与数据共用画布，所有面板和触摸计算使用同一数据宽度。
+/// Include the padding in the plot and use the same data width for every panel and touch calculation.
 - (CGFloat)dataWidthInPlot:(CGRect)plot {
     return plot.size.width - MIN(_rightMargin, plot.size.width * 0.5);
 }
 
-/// 窄屏同时开启多个主图指标时，为图例多留一行。
+/// Reserve an extra legend row when several price overlays are active on a narrow screen.
 - (NSUInteger)overlayLegendRows {
     if (!(_indicators & JHFinancialOverlayFlags)) return 0;
     NSUInteger rows = self.bounds.size.width < 320 && (_indicators & JHFinancialIndicatorEMA) &&
@@ -1309,7 +1309,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return rows;
 }
 
-/// 保持默认布局，手动高度与成交量共用最多六成绘图高度。
+/// Keep the default layout and limit custom heights plus volume to 60 percent of the plot.
 - (JHFinancialPanels)panelsInPlot:(CGRect)plot {
     NSUInteger count = (NSUInteger)_showsVolume;
     BOOL custom = NO;
@@ -1353,7 +1353,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return panels;
 }
 
-/// 保存副图偏好高度。折叠仅影响布局，指标继续随行情维护。
+/// Store the preferred indicator pane height. The indicator keeps updating when the pane is collapsed.
 - (BOOL)setPanelHeight:(CGFloat)height forIndicator:(JHFinancialIndicators)indicator {
     NSUInteger index = JHFinancialPanelIndex(indicator);
     if (index == NSNotFound || !isfinite(height) || height < 0) return NO;
@@ -1363,14 +1363,14 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return YES;
 }
 
-/// 以原来的分配策略恢复所有副图。
+/// Restore the original height allocation for all studies.
 - (void)resetIndicatorPanelHeights {
     _resizingIndicatorPanel = JHFinancialIndicatorNone;
     for (NSUInteger i = 0; i < JHFinancialPanelCount; i++) _indicatorPanelHeights[i] = -1;
     [self setNeedsDisplay];
 }
 
-/// 在同一横轴上定位原始样本。按住后滑出图边时继续选中最近的边缘 K 线。
+/// Locate the original sample on the shared time axis. Clamp a held drag that leaves the plot to the nearest end candle.
 - (void)selectSampleAtX:(CGFloat)x plot:(CGRect)plot {
     if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
     double relative = fmax(0, fmin(1, (x - plot.origin.x) / [self dataWidthInPlot:plot]));
@@ -1378,7 +1378,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self selectSampleAtIndex:_visibleRange.location + offset];
 }
 
-/// 点击图外清除读数，点击任意副图定位同一根 K 线。
+/// Tap outside the plot to clear the readout. Taps in any study panel select the same candle.
 - (void)selectSampleAtPoint:(CGPoint)point {
     CGRect plot = [self plotRect];
     if (!_visibleRange.length || !CGRectContainsPoint(plot, point) ||
@@ -1389,26 +1389,26 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self selectSampleAtX:point.x plot:plot];
 }
 
-/// 单击图面查询价格和成交量。
+/// Tap the plot to inspect price and volume.
 - (void)handleTap:(UITapGestureRecognizer *)recognizer {
     [self selectSampleAtPoint:[recognizer locationInView:self]];
 }
 
-/// 长按后跟随手指横向选取，抬手后保留最后的读数。
+/// Track horizontal movement after a long press and retain the last readout after release.
 - (void)handleLongPress:(UILongPressGestureRecognizer *)recognizer {
     if (recognizer.state == UIGestureRecognizerStateBegan || recognizer.state == UIGestureRecognizerStateChanged) {
         [self selectSampleAtX:[recognizer locationInView:self].x plot:[self plotRect]];
     }
 }
 
-/// 只有主图左侧的价格刻度区域接管垂直拖动和双击。
+/// Handle vertical drags and double taps only in the price scale area left of the main plot.
 - (BOOL)isPriceAxisPoint:(CGPoint)point {
     if (!_visibleRange.length || !CGRectContainsPoint(self.bounds, point)) return NO;
     CGRect price = [self panelsInPlot:[self plotRect]].price;
     return point.x < CGRectGetMinX(price) && point.y >= CGRectGetMinY(price) && point.y < CGRectGetMaxY(price);
 }
 
-/// 命中副图上方右侧的分隔线，其他区域仍保留普通平移与读数。
+/// Hit-test the top-right study divider while keeping normal panning and readouts elsewhere.
 - (NSUInteger)panelHandleAtPoint:(CGPoint)point {
     if (!_visibleRange.length) return NSNotFound;
     JHFinancialPanels panels = [self panelsInPlot:[self plotRect]];
@@ -1421,7 +1421,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return NSNotFound;
 }
 
-/// 在普通图面保留单击读数的响应速度。
+/// Keep single-tap readout queries responsive on the plot.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     if (recognizer == _pan) _panTouchStart = [touch locationInView:self];
     if (recognizer != _resetAxisTap) return YES;
@@ -1429,21 +1429,21 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return [self isPriceAxisPoint:point] || [self panelHandleAtPoint:point] != NSNotFound;
 }
 
-/// 使用手指落下的位置命中窄手柄，避免超过识别阈值后已离开手柄区域。
+/// Hit-test the narrow handle using the initial touch so crossing the recognition threshold does not miss it.
 - (CGPoint)startPointForPan:(UIPanGestureRecognizer *)recognizer {
     if (recognizer == _pan) return _panTouchStart;
     CGPoint location = [recognizer locationInView:self], translation = [recognizer translationInView:self];
     return CGPointMake(location.x - translation.x, location.y - translation.y);
 }
 
-/// 双击主图价格刻度恢复自动缩放。
+/// Double-tap the main price scale to restore autoscaling.
 - (void)handleResetAxisTap:(UITapGestureRecognizer *)recognizer {
     NSUInteger panel = [self panelHandleAtPoint:[recognizer locationInView:self]];
     if (panel == NSNotFound) [self resetPriceRange];
     else [self setPanelHeight:0 forIndicator:JHFinancialPanelDefinitions[panel].indicator];
 }
 
-/// 图内横向拖动平移，价格轴内垂直拖动缩放。其余垂直滑动由外层容器处理。
+/// Pan on horizontal plot drags and zoom on vertical price-axis drags. Let the outer container handle other vertical swipes.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
     if (recognizer == _longPress) {
         return _visibleRange.length > 0 && CGRectContainsPoint([self plotRect], [recognizer locationInView:self]);
@@ -1457,7 +1457,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return _visibleRange.length > 0 && fabs(velocity.x) > fabs(velocity.y);
 }
 
-/// 在价格轴上保存缩放锚点，连续拖动只更新价格投影。
+/// Save the zoom anchor on the price axis and update only the price projection during the drag.
 - (void)beginPriceAxisAdjustmentInPricePlot:(CGRect)price atPoint:(CGPoint)point {
     [self updateVisibleScaleInPlot:[self plotRect]];
     if (!isfinite(_axisMinimum) || !isfinite(_axisMaximum) || CGRectIsEmpty(price)) return;
@@ -1468,7 +1468,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _gestureAxisAnchor = fmin(1, fmax(0, (CGRectGetMaxY(price) - point.y) / price.size.height));
 }
 
-/// 将累计拖动距离换成锚点两侧的轴域，不逐次积累浮点误差。
+/// Convert total drag distance to bounds around the anchor to avoid accumulating floating-point error.
 - (void)adjustPriceAxisBy:(CGFloat)translation height:(CGFloat)height {
     if (height <= 0) return;
     double factor = exp(fmax(-4, fmin(4, translation / height * 2)));
@@ -1484,7 +1484,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setPriceRangeFrom:minimum to:maximum];
 }
 
-/// 从拖动开始时的窗口计算位移，每跨过一根即可回看相邻周期。
+/// Pan from the window at drag start, moving one period for each candle crossed.
 - (void)handlePan:(UIPanGestureRecognizer *)recognizer {
     if (recognizer.state == UIGestureRecognizerStateBegan) {
         CGPoint point = [self startPointForPan:recognizer], velocity = [recognizer velocityInView:self];
@@ -1527,13 +1527,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     if (_panShift > 0 && _visibleRange.location == 0) [self requestOlderSamples];
 }
 
-/// 拖动前读取副图真实高度，包含窄屏下对偏好高度的压缩。
+/// Read the study's actual height before dragging, including compression of the preferred height on narrow screens.
 - (void)setGesturePanelHeightFromIndex:(NSUInteger)index {
     JHFinancialPanels panels = [self panelsInPlot:[self plotRect]];
     _gesturePanelHeight = panels.studies[index].size.height;
 }
 
-/// 每次拖动至历史边界只请求一次，丢弃数据源切换后的回包。
+/// Request history once per drag to the historical edge and ignore responses from an old data source.
 - (void)requestOlderSamples {
     id<JHFinancialChartDelegate> delegate = _delegate;
     NSDate *date = [self sampleAtIndex:0].date;
@@ -1551,7 +1551,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
             chart.historyRequest = nil;
             if (!page || chart.hasPendingSamples) return;
             NSUInteger inserted = [chart prependSamples:page];
-            // 应用可能已前插同一页。此时最早日期已经推进，可以继续请求。
+            // If the app already prepended the same page, the earliest date has advanced and another request is possible.
             NSDate *oldest = [chart sampleAtIndex:0].date;
             BOOL advanced = oldest && [oldest compare:date] == NSOrderedAscending;
             chart.hasMoreHistory = hasMore && page.count > 0 && (inserted > 0 || advanced);
@@ -1561,7 +1561,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }];
 }
 
-/// 捏合前后的指间位置使用同一索引，缩放保持当前焦点。
+/// Keep the same sample index between the fingers before and after zooming.
 - (void)handlePinch:(UIPinchGestureRecognizer *)recognizer {
     CGRect plot = [self plotRect];
     CGFloat width = [self dataWidthInPlot:plot];
@@ -1577,7 +1577,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
 }
 
-/// 手势滑到最新端时自动切回跟随状态，未移动到另一根时跳过重复定标。
+/// Resume following at the latest edge and skip rescaling if the gesture stays on the same candle.
 - (void)moveViewportTo:(double)proposed length:(NSUInteger)length {
     if (!_renderedSamples.count) return;
     length = MIN(_renderedSamples.count, MAX(1, length));
@@ -1587,12 +1587,12 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     self.visibleRange = NSMakeRange(start == limit ? NSNotFound : start, length);
 }
 
-/// 无论是蜡烛还是 OHLC 标记，价格均以同一函数投影。
+/// Use the same price projection for both candlestick and OHLC marks.
 - (CGFloat)priceY:(double)price plot:(CGRect)plot {
     return JHFinancialY(_logarithmicPriceAxis ? log(price) : price, _axisMinimum, _axisMaximum, plot);
 }
 
-/// 绘制一根或一组蜡烛，成交量与价格共用横向中心。
+/// Draw a candle or bucket with volume and price sharing the same horizontal center.
 - (void)drawBar:(JHFinancialBar)bar atX:(CGFloat)x halfWidth:(CGFloat)halfWidth
              price:(CGRect)price volume:(CGRect)volume context:(CGContextRef)context {
     UIColor *color = bar.close > bar.open ? _risingColor : (bar.close < bar.open ? _fallingColor : _flatColor);
@@ -1627,7 +1627,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
 }
 
-/// 主图和副图只绘制当前窗口，公用每根蜡烛的横向槽位。
+/// Draw only the visible window and share each candle's horizontal slot across all panels.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self plotRect];
     if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
@@ -1638,7 +1638,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat slotWidth = [self dataWidthInPlot:plot] / _visibleRange.length;
     NSUInteger stride = [self strideForPlot:plot];
-    // 极密集视口合并更多样本，减少昂贵的折返描边，仍保留每格极值和断点。
+    // Aggregate more samples in very dense views to reduce backtracking while preserving each bucket's extrema and gaps.
     NSUInteger indicatorStride = stride;
     if (stride >= 4 && _indicators != JHFinancialIndicatorNone) {
         CGFloat groupWidth = slotWidth < 1.0 / 32.0 ? 12.0 : 3.6;
@@ -1677,7 +1677,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
 }
 
-/// 在副图右上角绘制可拖动调高的短线。
+/// Draw the draggable height handle at the top right of each study panel.
 - (void)drawPanelHandles:(JHFinancialPanels)panels context:(CGContextRef)context {
     CGContextSetStrokeColorWithColor(context, [self.xAndYLineColor colorWithAlphaComponent:0.40].CGColor);
     CGContextSetLineWidth(context, 1);
@@ -1690,7 +1690,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     CGContextStrokePath(context);
 }
 
-/// 各条均线与指标使用固定颜色，避免在每帧分配配色对象。
+/// Use fixed colors for moving averages and indicators to avoid allocating colors every frame.
 static UIColor *JHFinancialSeriesColor(NSUInteger index) {
     static NSArray<UIColor *> *colors;
     static dispatch_once_t onceToken;
@@ -1707,7 +1707,7 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
     return colors[index % colors.count];
 }
 
-/// 价格与成交量均线沿用各自的轴域。
+/// Use the respective price and volume axis domains for moving averages.
 - (void)drawAverages:(NSArray<JHFinancialAverage *> *)averages inPlot:(CGRect)plot
            slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
     for (NSUInteger index = 0; index < averages.count; index++) {
@@ -1719,7 +1719,7 @@ static UIColor *JHFinancialSeriesColor(NSUInteger index) {
     }
 }
 
-/// 按原始时间顺序将一个连续区间的极值加入指标线。
+/// Append extrema from a continuous range to the indicator path in timestamp order.
 static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialExtrema extrema, BOOL connecting,
                                               NSUInteger start, CGRect plot, CGFloat slotWidth,
                                               double minimum, double maximum, BOOL logarithmic) {
@@ -1736,7 +1736,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 仅拆开包含断点的密集分组，有效值连续的分组继续复用极值摘要。
+/// Split only dense buckets containing gaps and reuse extrema summaries for uninterrupted buckets.
 - (void)strokeIndicator:(JHFinancialIndicatorSeries *)series color:(UIColor *)color inPlot:(CGRect)plot
                slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride minimum:(double)minimum maximum:(double)maximum
              logarithmic:(BOOL)logarithmic context:(CGContextRef)context {
@@ -1769,7 +1769,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
                 NSUInteger runStart = cursor++;
                 while (cursor < limit && isfinite(values[cursor])) cursor++;
                 JHFinancialExtrema run = [series extremaInRange:NSMakeRange(runStart, cursor - runStart)];
-                // 同一数值的短趋势也要有长度，不能只留下一个路径起点。
+                // Draw a short constant trend as a line segment.
                 if (run.lowIndex == run.highIndex) run.highIndex = cursor - 1;
                 JHFinancialAppendIndicatorExtrema(context, run, connecting, start, plot, slotWidth, minimum, maximum, logarithmic);
                 connecting = YES;
@@ -1779,7 +1779,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     CGContextStrokePath(context);
 }
 
-/// 上下轨用共享横坐标填充；缺失窗口处分段，缩小后仍保留带宽的极值。
+/// Fill the two band edges at shared X coordinates. Break at missing windows and keep width extrema after zooming out.
 - (void)fillBollingerInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
     JHFinancialIndicatorSeries *upper = [_indicatorValues seriesForLine:JHFinancialLineBollingerUpper];
     JHFinancialIndicatorSeries *lower = [_indicatorValues seriesForLine:JHFinancialLineBollingerLower];
@@ -1820,14 +1820,14 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     CGContextFillPath(context);
 }
 
-/// Supertrend 的上下趋势分开描边，切换时断线并使用涨跌色。
+/// Stroke the upward and downward Supertrend segments separately, breaking and changing trend color at each reversal.
 - (UIColor *)colorForOverlay:(const JHFinancialOverlay *)overlay {
     if (overlay->line == JHFinancialLineTrendUp) return _risingColor;
     if (overlay->line == JHFinancialLineTrendDown) return _fallingColor;
     return JHFinancialSeriesColor(overlay->color);
 }
 
-/// 主图指标共用价格轴和每根蜡烛的横向槽位。
+/// Share the price axis and candle slots across price overlays.
 - (void)drawOverlaysInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
     if (!_indicatorValues || !(_indicators & JHFinancialOverlayFlags)) return;
     if (_indicators & JHFinancialIndicatorBollingerBands) [self fillBollingerInPlot:plot slotWidth:slotWidth stride:stride context:context];
@@ -1840,7 +1840,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// MACD 柱以零为中心。每组摘要同时保留正、负峰值。
+/// Center MACD bars on zero and retain both positive and negative peaks in each bucket.
 - (void)drawMACDHistogramInPlot:(CGRect)plot slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride
                      magnitude:(double)magnitude context:(CGContextRef)context {
     JHFinancialIndicatorSeries *series = [_indicatorValues seriesForLine:JHFinancialLineHistogram];
@@ -1870,7 +1870,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     CGPathRelease(negative);
 }
 
-/// 画一条参考线和对应的副图轴标签。
+/// Draw a reference line and its study-axis label.
 - (void)drawIndicatorGuide:(double)value minimum:(double)minimum maximum:(double)maximum
                     inPlot:(CGRect)plot context:(CGContextRef)context {
     CGFloat y = CGRectGetMaxY(plot) - JHFinancialFraction(value, minimum, maximum) * plot.size.height;
@@ -1881,7 +1881,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
         [self drawAxisLabel:[NSString stringWithFormat:@"%.4g", value] x:CGRectGetMinX(plot) y:y context:context];
 }
 
-/// 不同指标用各自的轴域，共享交互时间轴。KDJ 保留越过 0/100 的 J 值。
+/// Give each indicator a separate value domain on the shared interactive timeline. Keep KDJ's J values outside 0 to 100.
 - (void)drawIndicatorPanel:(const JHFinancialPanelDefinition *)definition inPlot:(CGRect)plot
                  slotWidth:(CGFloat)slotWidth stride:(NSUInteger)stride context:(CGContextRef)context {
     JHFinancialIndicators indicator = definition->indicator;
@@ -1933,7 +1933,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 报价标签与最新收盘共享价格轴位置，浏览早于最新的窗口时不占用图面。
+/// Align the price badge with the latest close. Hide it when browsing an older window.
 - (void)drawLatestPriceInPlot:(CGRect)plot context:(CGContextRef)context {
     JHFinancialSample *last = [self sampleAtIndex:_renderedSamples.count - 1];
     if (!last || last.close < _priceMinimum || last.close > _priceMaximum) return;
@@ -1949,7 +1949,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     [self drawBadge:[self priceText:last.close significantDigits:8] rect:badge color:color context:context];
 }
 
-/// 从可见日期中取少量均匀标签，并显示两个面板各自的数值轴。
+/// Draw a few evenly spaced date labels and each panel's own value axis.
 - (void)drawAxesInPlot:(CGRect)plot price:(CGRect)price volume:(CGRect)volume slotWidth:(CGFloat)slotWidth
                context:(CGContextRef)context {
     UIColor *color = self.xAndYLineColor;
@@ -1988,20 +1988,20 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
                       context:context];
 }
 
-/// 价格精度只作用于价格轴、最新价和 OHLC，成交量及指标保持各自格式。
+/// Use price precision for the price axis, latest price, and OHLC. Keep the existing volume and indicator formats.
 - (NSString *)priceText:(double)value significantDigits:(int)digits {
     if (_priceDecimalPlaces < 0) return [NSString stringWithFormat:@"%.*g", digits, value];
     return [NSString stringWithFormat:@"%.*f", (int)_priceDecimalPlaces, value];
 }
 
-/// 数值标签与对应的轴坐标保持一致。
+/// Align value labels with their axis coordinates.
 - (void)drawAxisLabel:(NSString *)text x:(CGFloat)x y:(CGFloat)y context:(CGContextRef)context {
     CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];
     [self drawText:text andContext:context atPoint:CGPointMake(x - size.width - 4, y - size.height / 2)
          WithColor:self.xAndYLineColor andFontSize:self.yDescTextFontSize];
 }
 
-/// 价格与日期标签共享相同的填充和字号。
+/// Use the same fill and font size for price and date badges.
 - (void)drawBadge:(NSString *)text rect:(CGRect)rect color:(UIColor *)color context:(CGContextRef)context {
     if (rect.size.width <= 4 || CGRectIsEmpty(rect)) return;
     CGContextSetFillColorWithColor(context, color.CGColor);
@@ -2010,7 +2010,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
               font:[UIFont systemFontOfSize:self.yDescTextFontSize]];
 }
 
-/// 在各副图上方绘制选中周期的均线数值，未选中时显示窗口末根。
+/// Show moving averages for the selected period above each panel, or use the last visible candle when nothing is selected.
 - (void)drawAverageLegend:(NSArray<JHFinancialAverage *> *)averages plot:(CGRect)plot
                     index:(NSUInteger)index context:(CGContextRef)context {
     CGFloat x = CGRectGetMinX(plot);
@@ -2029,7 +2029,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 指标副图在对应面板上方显示数值，包括尚未形成完整窗口时的占位。
+/// Show study values above each panel, with placeholders for windows that are not yet complete.
 - (void)drawIndicatorLegends:(JHFinancialPanels)panels index:(NSUInteger)index context:(CGContextRef)context {
     CGFloat fontSize = self.xDescTextFontSize, height = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
     CGFloat previousBottom = CGRectIsEmpty(panels.volume) ? CGRectGetMaxY(panels.price) : CGRectGetMaxY(panels.volume);
@@ -2059,7 +2059,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 价格叠加指标使用额外图例行，不挤占蜡烛或十字线的文字区域。
+/// Reserve separate rows for overlay legends so they do not overlap candles or crosshair text.
 - (void)drawOverlayLegendInPlot:(CGRect)plot index:(NSUInteger)index context:(CGContextRef)context {
     if (!_indicatorValues || !(_indicators & JHFinancialOverlayFlags)) return;
     CGFloat fontSize = self.xDescTextFontSize, height = ceil([UIFont systemFontOfSize:fontSize].lineHeight);
@@ -2090,7 +2090,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 动态读数使用独立的透明视图，跟手时不扫描可见数据或重画各面板。
+/// Draw live readouts in a separate transparent view so touch tracking does not rescan data or redraw the panels.
 - (void)drawReadout {
     CGRect plot = [self plotRect];
     if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
@@ -2113,7 +2113,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 共享可见时间窗口和价格投影，标注不影响自动价格域。
+/// Project annotations using the visible time window and price scale without affecting automatic price bounds.
 - (void)drawAnnotations {
     CGRect plot = [self plotRect];
     if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
@@ -2137,7 +2137,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     CGContextRestoreGState(context);
 }
 
-/// 只访问当前日期范围内的标记，并且每种样式、每个可见蜡烛分组最多画一个。
+/// Visit only markers in the visible date range and draw at most one marker per style for each candle bucket.
 - (void)drawMarkersInPricePlot:(CGRect)plot context:(CGContextRef)context {
     NSUInteger start = _visibleRange.location, end = NSMaxRange(_visibleRange);
     NSDate *first = nil, *last = nil;
@@ -2167,7 +2167,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 买卖标记以尖端指向原始价格，事件标记使用菱形。
+/// Point buy and sell markers at the original price, and draw event markers as diamonds.
 - (void)drawMarker:(JHFinancialMarker *)marker atPoint:(CGPoint)point pricePlot:(CGRect)plot
         showsTitle:(BOOL)showsTitle context:(CGContextRef)context {
     CGContextSetFillColorWithColor(context, marker.color.CGColor);
@@ -2191,7 +2191,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }
 }
 
-/// 标签使用图内边界，避免窄屏或手动轴域时占用副图。
+/// Keep annotation labels inside the price plot so they do not spill into study panels.
 - (void)drawAnnotationLabel:(NSString *)text atPoint:(CGPoint)point pricePlot:(CGRect)plot color:(UIColor *)color {
     UIFont *font = [UIFont systemFontOfSize:self.yDescTextFontSize];
     CGFloat height = MIN(plot.size.height, ceil(font.lineHeight) + 3);
@@ -2201,7 +2201,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     [self drawBadge:text rect:CGRectMake(x, y, width, height) color:color context:UIGraphicsGetCurrentContext()];
 }
 
-/// 十字线贯穿所有面板，横线标明选中周期的收盘价。
+/// Draw the crosshair across all panels and mark the selected close with a horizontal line.
 - (void)drawCrosshairInPlot:(CGRect)plot price:(CGRect)price slotWidth:(CGFloat)slotWidth context:(CGContextRef)context {
     JHFinancialSample *sample = [self sampleAtIndex:_selectedSampleIndex];
     if (!sample) return;
@@ -2249,13 +2249,13 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
 }
 
 
-/// 数据或视口改变后，延迟重建无障碍图表并同步已选蜡烛的读数。
+/// Defer rebuilding the accessibility chart after data or viewport changes and update the selected candle's readout.
 - (void)refreshFinancialAccessibility {
     [self invalidateChartAccessibility];
     [self updateSpokenCandle];
 }
 
-/// VoiceOver 提示保留原始开高低收，独立于价格轴显示模式。
+/// Report raw OHLC values to VoiceOver regardless of the price-axis mode.
 - (void)updateSpokenCandle {
     JHFinancialSample *sample = [self sampleAtIndex:_selectedSampleIndex];
     if (!sample) {
@@ -2267,13 +2267,13 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
         [_dateFormatter stringFromDate:sample.date], sample.open, sample.high, sample.low, sample.close];
 }
 
-/// 从较早的可见记录起逐根浏览。
+/// Browse candle by candle from the earliest visible record.
 - (void)accessibilityIncrement { [self browseCandle:1]; }
 
-/// 从最新的可见记录起反向浏览。
+/// Browse backward from the latest visible record.
 - (void)accessibilityDecrement { [self browseCandle:-1]; }
 
-/// 调用与触摸相同的选中入口。
+/// Use the same selection entry point as touch input.
 - (void)browseCandle:(NSInteger)direction {
     if (!_visibleRange.length) return;
     NSInteger first = _visibleRange.location, last = NSMaxRange(_visibleRange) - 1;
@@ -2282,7 +2282,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     [self selectSampleAtIndex:(NSUInteger)target];
 }
 
-/// 为音频图表提供可见范围的收盘价时间序列。
+/// Expose the visible close-price time series to the audio graph.
 - (AXChartDescriptor *)makeChartAccessibilityDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
     if (!_visibleRange.length) return nil;
     NSUInteger offset = _visibleRange.location;

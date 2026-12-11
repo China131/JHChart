@@ -3,13 +3,13 @@
 
 enum { JHViolinGrid = 128 };
 
-/// qsort 比较已清理的有限值。
+/// Compare validated finite values in qsort.
 static int JHViolinCompare(const void *a, const void *b) {
     double left = *(const double *)a, right = *(const double *)b;
     return (left > right) - (left < right);
 }
 
-/// 按线性插值计算分位数。
+/// Compute quantiles by linear interpolation.
 static double JHViolinQuantile(const double *values, NSUInteger count, double fraction) {
     double index = (count - 1) * fraction;
     NSUInteger lower = (NSUInteger)index;
@@ -29,7 +29,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
 
 @implementation JHViolinChart
 
-/// 把样本投影到固定网格，先线性分箱再执行高斯卷积。
+/// Project samples onto a fixed grid using linear binning followed by Gaussian convolution.
 - (NSData *)densityForValues:(const double *)values count:(NSUInteger)count bandwidth:(double)bandwidth {
     if (!count) return NSData.data;
     double bins[JHViolinGrid] = {0}, weights[JHViolinGrid];
@@ -59,7 +59,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
     return data;
 }
 
-/// 数据提交时计算精确四分位与密度，尺寸变化只重建像素路径。
+/// Compute exact quartiles and density on submission and rebuild only pixel paths on resize.
 - (void)showAnimation {
     self.contentMode = UIViewContentModeRedraw;
     double minimum = INFINITY, maximum = -INFINITY;
@@ -116,7 +116,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
     [self presentChartContent:_densities.count > 0];
 }
 
-/// 释放已计算的密度和统计值。
+/// Release cached density and statistics.
 - (void)clear {
     [super clear];
     _densities = nil;
@@ -124,7 +124,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
     [self setNeedsDisplay];
 }
 
-/// 对称绘出密度，再标出四分位区间和中位数。
+/// Mirror the density and mark the quartile interval and median.
 - (void)drawRect:(CGRect)rect {
     CGRect plot = [self violinPlot];
     if (!_densities.count || !(_peak > 0) || CGRectIsEmpty(plot)) return;
@@ -167,7 +167,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
     }
 }
 
-/// 使用同一个价域投影绘制共享数值刻度和参考线。
+/// Draw shared value ticks and guides with the same domain projection.
 - (void)drawValueAxisInPlot:(CGRect)plot labelWidth:(CGFloat)labelWidth font:(UIFont *)font context:(CGContextRef)context {
     CGFloat left = CGRectGetMinX(plot);
     CGFloat right = CGRectGetMaxX(plot);
@@ -183,14 +183,14 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
             WithColor:UIColor.darkGrayColor font:font];
     }
 }
-/// 为类别名称留出下边距。
+/// Reserve space below the plot for category names.
 - (CGRect)plotBeforeValueAxis {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     plot.size.height = MAX(0, plot.size.height - 18);
     return plot;
 }
 
-/// 命中区域和分布绘制使用相同的宽度与刻度留白。
+/// Share plot width and axis label space between drawing and hit testing.
 - (CGRect)violinPlot {
     CGRect plot = [self plotBeforeValueAxis];
     if (plot.size.width > 70 && plot.size.height >= 48) {
@@ -201,7 +201,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
     return plot;
 }
 
-/// 命中一组时报告原始样本的四分位数，不读取栅格化密度。
+/// Report quartiles from original samples when a group is tapped.
 - (JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point {
     NSUInteger index = JHChartSlotAtPoint(point, [self violinPlot], _quartiles.count, NO);
     if (index == NSNotFound || !_quartiles[index].count) return nil;

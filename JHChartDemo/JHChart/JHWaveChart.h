@@ -2,8 +2,8 @@
 //  JHWaveChart.h
 //  JHChartDemo
 //
-//  Created by 简豪 on 16/4/13.
-//  Copyright © 2016年 JH. All rights reserved.
+//  Created by Jian Hao on 16/4/13.
+//  Copyright © 2016 JH. All rights reserved.
 //
 
 #import "JHChart.h"
@@ -20,11 +20,11 @@ typedef NS_ENUM(NSInteger,JHWaveChartType){
 
 
 
-/*         X轴刻度数据          */
+/*         X-axis tick data.          */
 @property (nonatomic, strong) NSArray * xLineDataArr;
 
 
-/** Y 轴采样值，支持 NSNumber 和数字字符串，NSNull 表示缺失。 */
+/** Y samples accept NSNumber and numeric strings. NSNull marks missing data. */
 @property (nonatomic, strong) NSArray * valueDataArr;
 
 

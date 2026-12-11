@@ -1,5 +1,5 @@
 #!/bin/sh
-# 在同一台 Mac 上比较当前代码与任意 Git 引用的 UIKit 绘制耗时，输出 CSV。
+# Compare UIKit rendering times for the current code and any Git ref on the same Mac. Write results as CSV.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 build=$(mktemp -d "${TMPDIR:-/tmp}/jhchart-benchmark.XXXXXX")
