@@ -2,7 +2,7 @@
 
 [Chart gallery](../README.md#detailed-usage) · [Interaction options](chart-interactions.md) · [Event declarations](../JHChartDemo/JHChart/JHChartEvent.h)
 
-All 40 concrete chart classes inherit the same event API. Use the development checkout for these examples. Set the handler before calling `showAnimation` to observe the initial submission.
+All 40 concrete chart classes share the event API introduced in JHChart 2.5.0. Set the handler before calling `showAnimation` to observe the initial submission.
 
 ## Listen to one chart
 

@@ -2,10 +2,14 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/China131/JHChart/releases)
 
-## Unreleased
+## 2.5.0 (2026-12-12)
 
-- Added [per-chart event callbacks and debug logging](docs/chart-events.md) for gestures, rendering, selections and navigation. The UIKit and SwiftUI examples include logging controls.
-- Added slice and radar axis selection events. Pie charts wait for a completed tap before selecting a slice so dragging across a chart can scroll the page.
+- Added a shared [event handler](docs/chart-events.md) for all 40 chart classes. Observe taps, double taps, long presses, drags, swipes, pinches and rotations alongside existing delegates and selection blocks.
+- Separated data submission from drawing callbacks. Track layout, selection, viewport changes and chart-specific actions such as range selection, tree expansion and K-line history loading.
+- Added per-chart debug logging with an optional custom logger. The UIKit and SwiftUI examples include logging controls.
+- Added pie slice and radar axis selection callbacks. Dragging across a pie chart no longer selects a slice, and releasing a long press no longer emits an extra tap.
+
+[GitHub release](https://github.com/China131/JHChart/releases/tag/v2.5.0) · [Compare 2.4.0 to 2.5.0](https://github.com/China131/JHChart/compare/v2.4.0...v2.5.0)
 
 ## 2.4.0 (2026-12-12)
 

@@ -341,7 +341,7 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 
 ### Swift Package Manager
 
-In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.4.0`, and add the **JHChart** product to your target.
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.5.0`, and add the **JHChart** product to your target.
 
 SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+.
 
@@ -350,7 +350,7 @@ SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+.
 Add the GitHub release tag to your Podfile, then run `pod install`. The podspec declares iOS 8.0 as its minimum deployment target.
 
 ```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.4.0'
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.5.0'
 ```
 
 For manual integration, add the [library source folder](JHChartDemo/JHChart) to your target.
@@ -406,13 +406,13 @@ func addLineChart(to container: UIView) {
 
 Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 69 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
 
-Search by the localized name, English card title or gallery filename without the extension. For example, enter `parallel` to explore filtering and export. Use the action button to export a single UIKit chart or turn on [event logging](docs/chart-events.md) for an individual chart. In the SwiftUI example, touch and hold **Change data** to open the logging menu. Event callbacks and logging are available in the development version.
+Search by the localized name, English card title or gallery filename without the extension. For example, enter `parallel` to explore filtering and export. Use the action button to export a single UIKit chart or turn on [event logging](docs/chart-events.md) for an individual chart. In the SwiftUI example, touch and hold **Change data** to open the logging menu.
 
 The gallery uses the chart configurations and card layouts from the app. Run `bash docs/capture-previews.sh` with an iPhone simulator booted to refresh the full set. [UIKit examples and sample data](JHChartDemo/JHShowController.m) · [SwiftUI example](JHChartDemo/JHSwiftUIExample.swift)
 
 ## Version history
 
-Version 2.4.0 adds compact trends, composition and multivariate charts, regression and correlation analysis, Heikin-Ashi and Renko candles, and image, PDF and CSV export. [Release notes](CHANGELOG.md#240-2026-12-12)
+Version 2.5.0 adds [gesture, rendering and selection callbacks](docs/chart-events.md) and per-chart debug logging across all 40 chart classes. [Release notes](CHANGELOG.md#250-2026-12-12)
 
 [Full version history](CHANGELOG.md) · [GitHub Releases](https://github.com/China131/JHChart/releases) · [Rendering benchmarks](benchmarks/README.md)
 
