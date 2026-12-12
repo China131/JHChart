@@ -39,6 +39,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 
 /// Combine radial edge coverage on a shared transparent canvas before compositing the slices with the background.
 @interface JHPieSectorsLayer : CALayer
+@property (nonatomic, weak) JHPieChart *chart;
 @property (nonatomic, copy) NSArray<NSNumber *> *ends;
 @property (nonatomic, copy) NSArray *colors;
 @property (nonatomic) CGPoint origin;
@@ -104,7 +105,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 }
 
 /// An inward offset can overlap other slices, so composite the selected slice and the groups on either side in data order.
-- (void)drawInContext:(CGContextRef)context {
+- (void)paintSectorsInContext:(CGContextRef)context {
     if (_selectionOverlaps) {
         [self drawSectorsFrom:0 to:_selectedIndex inContext:context];
         [self drawSectorsFrom:_selectedIndex to:_selectedIndex + 1 inContext:context];
@@ -112,6 +113,14 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     } else {
         [self drawSectorsFrom:0 to:_ends.count inContext:context];
     }
+}
+
+/// Sector selection repaints this layer without invalidating the chart's legend.
+- (void)drawInContext:(CGContextRef)context {
+    JHPieChart *chart = _chart;
+    if (chart.observesChartEvents && NSThread.isMainThread) {
+        [chart performChartRender:@"sectors" drawing:^{ [self paintSectorsInContext:context]; }];
+    } else [self paintSectorsInContext:context];
 }
 
 /// Reveal only the current angles with a mask slightly beyond the disk so its outer edge is antialiased once.
@@ -233,8 +242,13 @@ static NSArray<UIColor *> *JHPiePalette(void) {
             _allValueCount ? ([value doubleValue] / _valueUnit) / _allValueCount * 100 : 0];
 }
 
-/// Draw the legend for the current slices.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw the legend for the current slices.
+- (void)drawChartContentInRect:(CGRect)rect {
     if (!_legendRowCount) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     UIFont *font = [UIFont fontWithName:@"CourierNewPSMT" size:8] ?: [UIFont systemFontOfSize:8];
@@ -278,8 +292,8 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 }
 
 /// Clear the displayed snapshot so later layout cannot restore old slices.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     [self removePieViews];
     _displayValues = nil;
     _displayTitles = nil;
@@ -290,7 +304,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
 }
 
 /// Build slices from cumulative proportions and limit the diameter by both available dimensions.
-- (void)showAnimation {
+- (void)submitChartContent {
     NSTimeInterval duration = [self effectiveAnimationDuration];
     NSArray *values = _valueArr ? [[NSArray alloc] initWithArray:_valueArr copyItems:YES] : @[];
     NSArray *titles = _descArr ? [[NSArray alloc] initWithArray:_descArr copyItems:YES] : @[];
@@ -311,7 +325,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
         double amount = [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : NAN;
         if (!isfinite(amount) || amount < 0) {
             NSLog(@"JHPieChart: invalid slice value %@", value);
-            [self clear];
+            [self clearChartContent];
             return;
         }
         maximum = MAX(maximum, amount);
@@ -364,6 +378,7 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }
     _endAngles = [angles copy];
     _sectorsLayer = [JHPieSectorsLayer layer];
+    _sectorsLayer.chart = self;
     _sectorsLayer.contentsScale = self.contentScaleFactor;
     _sectorsLayer.ends = _endAngles;
     _sectorsLayer.colors = colors;
@@ -446,6 +461,8 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     self.accessibilityValue = deselect ? self.chartAccessibilitySummary : [self descriptionAtIndex:i];
     _showInfoView.hidden = deselect;
     if (!deselect) [self showTooltipForSector:i atPoint:point];
+    if (self.observesChartEvents) [self emitChartEvent:deselect ? JHChartEventDeselection : JHChartEventSelection
+        details:@{@"source":@"slice", @"index":@(i), @"value":_displayValues[i]}];
 }
 
 /// Center the tooltip on the touch and move it inside the chart near the perimeter so all text fits.

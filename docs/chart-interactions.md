@@ -1,6 +1,6 @@
 # Chart interactions and animations
 
-[Chart gallery](../README.md#detailed-usage) · [Chart examples](chart-examples.md) · [API reference](chart-parameters.md)
+[Chart gallery](../README.md#detailed-usage) · [Chart examples](chart-examples.md) · [Event callbacks and debugging](chart-events.md) · [API reference](chart-parameters.md)
 
 Call `showAnimation` on the main thread after assigning data. Set `animationDuration` to zero for an immediate display. The chart also respects the system Reduce Motion setting when a presentation starts. Layout and viewport gestures preserve the current data without replaying its entrance. Use `clear` to remove the submitted content, selection, and framework animations.
 
@@ -56,7 +56,7 @@ Call `resetViewportAnimated:` to return to the original scale and scroll positio
 | Histogram | Shared bin readout. | Bar fade in |
 | Matrix and calendar heatmap | Shared cell readout. Optional pan and pinch through `JHChartViewportView`. | Fade in |
 | Range area, range column, error bar, and box plot | Shared category readout for bounds and available statistics. | Geometry reveal |
-| Table and merged cells | Cell and header selection through the delegate. Embed in a scroll view for long tables. | Fade in |
+| Table and merged cells | Cell and header selection through the delegate or `eventHandler`. Embed in a scroll view for long tables. | Fade in |
 | Candlestick and OHLC | Tap or long-press for OHLC, pan and pinch for time, independent price-axis control. | Fade in on explicit presentation |
 | Waterfall | Shared category readout with change and running total. | Fade in |
 | Funnel | Shared stage readout with value and conversion. | Fade in |

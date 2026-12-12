@@ -13,7 +13,7 @@
 @implementation JHParetoChart
 
 /// Sort and accumulate relative to the maximum to prevent overflow when summing valid inputs.
-- (void)showAnimation {
+- (void)submitChartContent {
     self.contentMode = UIViewContentModeRedraw;
     if (!_categoryTap) {
         _categoryTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectCategory:)];
@@ -49,8 +49,8 @@
 }
 
 /// Clear the rendered snapshot and hit-test data.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _sortedCategoryIndexes = @[];
     _cumulativePercentages = @[];
     _submittedValues = nil;
@@ -83,13 +83,21 @@
 /// Report the bar value and cumulative share together on tap.
 - (void)selectCategory:(UITapGestureRecognizer *)tap {
     NSUInteger slot = [self slotAtPoint:[tap locationInView:self]];
-    if (slot == NSNotFound || !_categorySelectionHandler) return;
+    if (slot == NSNotFound) return;
     NSUInteger index = _sortedCategoryIndexes[slot].unsignedIntegerValue;
-    _categorySelectionHandler(self, index, _submittedValues[index].doubleValue, _cumulativePercentages[slot].doubleValue);
+    double value = _submittedValues[index].doubleValue, percent = _cumulativePercentages[slot].doubleValue;
+    if (_categorySelectionHandler) _categorySelectionHandler(self, index, value, percent);
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"category", @"index":@(index), @"value":@(value), @"percent":@(percent)}];
+}
+
+/// Observe actual drawing, including redraws independent of data submission.
+- (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
 }
 
 /// Share grid lines between the axes and plot the cumulative line on a percentage scale.
-- (void)drawRect:(CGRect)rect {
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = [self paretoPlot];
     if (!_sortedCategoryIndexes.count || CGRectIsEmpty(plot)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();

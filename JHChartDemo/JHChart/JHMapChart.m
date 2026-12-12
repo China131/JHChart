@@ -280,7 +280,7 @@ static double JHMapLinearColorComponent(double component) {
 }
 
 /// Refresh region values and the color scale while reusing unchanged map paths.
-- (void)showAnimation {
+- (void)submitChartContent {
     [self updateProjectedShapes];
     double minimum = INFINITY, maximum = -INFINITY;
     for (JHMapShape *shape in _shapes) {
@@ -305,8 +305,8 @@ static double JHMapLinearColorComponent(double component) {
 }
 
 /// Clear projected regions and the legend, leaving input available for resubmission.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _shapes = nil;
     _projectedRegions = nil;
     _projectedBounds = CGRectNull;
@@ -348,6 +348,7 @@ static double JHMapLinearColorComponent(double component) {
     JHMapRegion *region = [self regionAtPoint:[recognizer locationInView:self]];
     id<JHMapChartDelegate> delegate = self.delegate;
     if (region && [delegate respondsToSelector:@selector(mapChart:didSelectRegion:)]) [delegate mapChart:self didSelectRegion:region];
+    if (region && self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"region", @"region":region}];
 }
 
 /// Interpolate region colors in RGB and use the same mapping for the legend.
@@ -471,8 +472,13 @@ static double JHMapLinearColorComponent(double component) {
     CGContextRestoreGState(context);
 }
 
-/// Draw fills and outlines with the projected geometry and render labels in screen coordinates to preserve font size.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw fills and outlines with the projected geometry and render labels in screen coordinates to preserve font size.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = [self mapRect];
     if (!_shapes.count || plot.size.width <= 0 || plot.size.height <= 0) return;
     CGContextRef context = UIGraphicsGetCurrentContext();

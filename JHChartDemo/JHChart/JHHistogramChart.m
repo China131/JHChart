@@ -54,8 +54,8 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
 }
 
 /// Discard the rendered snapshot without changing source samples, which may be edited or resubmitted.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     [_bars removeFromSuperlayer];
     _bars = nil;
     _resolvedBinEdges = @[];
@@ -84,8 +84,8 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
 }
 
 /// Bin once and retain the edges, counts, and display heights.
-- (void)showAnimation {
-    [self clear];
+- (void)submitChartContent {
+    [self clearChartContent];
     __attribute__((objc_precise_lifetime)) NSMutableData *samples = [NSMutableData dataWithLength:_samples.count * sizeof(double)];
     double *values = samples.mutableBytes;
     NSUInteger sampleCount = 0;
@@ -215,8 +215,13 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
     if (_binHeights && !CGRectEqualToRect(_renderedPlot, [self plotRect])) [self renderBarsWithDuration:0];
 }
 
-/// Draw frequency or density on the same scale as the bars, with true bin edges.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw frequency or density on the same scale as the bars, with true bin edges.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = _renderedPlot;
     if (!_binHeights.count || CGRectIsEmpty(plot)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();

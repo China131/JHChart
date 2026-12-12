@@ -24,7 +24,7 @@
 @implementation JHDumbbellChart
 
 /// Cache finite values and source indexes independently of the current viewport size.
-- (void)showAnimation {
+- (void)submitChartContent {
     self.contentMode = UIViewContentModeRedraw;
     if (!_rowTap) {
         _rowTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectRow:)];
@@ -53,8 +53,8 @@
 }
 
 /// Clear the data and the last selected difference readout.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _displayItems = nil;
     _displayIndexes = nil;
     _readout.hidden = YES;
@@ -98,7 +98,12 @@
 /// Show both original values and their signed difference on tap.
 - (void)selectRow:(UITapGestureRecognizer *)tap {
     NSUInteger row = [self displayRowAtPoint:[tap locationInView:self]];
-    if (row == NSNotFound) { _readout.hidden = YES; return; }
+    if (row == NSNotFound) {
+        BOOL visible = _readout && !_readout.hidden;
+        _readout.hidden = YES;
+        if (visible && self.observesChartEvents) [self emitChartEvent:JHChartEventDeselection details:@{@"source":@"item"}];
+        return;
+    }
     JHDumbbellItem *item = _displayItems[row];
     if (!_readout) {
         _readout = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -118,11 +123,19 @@
         [NSString localizedStringWithFormat:@"%@   %.6g → %.6g   (%+.6g)", item.title, item.firstValue, item.secondValue, change] :
         [NSString localizedStringWithFormat:@"%@   %.6g → %.6g", item.title, item.firstValue, item.secondValue];
     _readout.hidden = NO;
-    if (_itemSelectionHandler) _itemSelectionHandler(self, _displayIndexes[row].unsignedIntegerValue, item);
+    NSUInteger index = _displayIndexes[row].unsignedIntegerValue;
+    if (_itemSelectionHandler) _itemSelectionHandler(self, index, item);
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"item", @"index":@(index), @"item":item}];
+}
+
+/// Observe actual drawing, including redraws independent of data submission.
+- (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
 }
 
 /// Use a shared scale for all comparisons. Keep both colors visible when endpoints coincide.
-- (void)drawRect:(CGRect)rect {
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect body = [self bodyRect];
     if (!_displayItems.count || CGRectIsEmpty(body)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();

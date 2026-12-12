@@ -125,6 +125,7 @@ static const CGFloat JHDemoCardHeader = 72;
 @property (nonatomic, strong) UIView *exampleRule;
 @property (nonatomic, strong) UIStackView *exampleLegend;
 @property (nonatomic) JHDemoExample example;
+@property (nonatomic, strong) NSMapTable<JHChart *, NSMutableOrderedSet<NSString *> *> *eventNames;
 @property (nonatomic) BOOL capturesPreview;
 @property (nonatomic) CGFloat previewFinancialHeight;
 @property (nonatomic, weak) JHLineChart *trendOverview;
@@ -168,10 +169,11 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     if (@available(iOS 13, *)) self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     self.view.backgroundColor = JHDemoCategoryColor(self.example.category, YES);
     self.view.tintColor = JHDemoCategoryColor(self.example.category, NO);
-    if (!self.capturesPreview && self.index != 41) {
+    if (!self.capturesPreview) {
         UIBarButtonItem *export = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction
                                                                                target:self action:@selector(showExportOptions:)];
         export.accessibilityIdentifier = @"chart-export";
+        export.accessibilityLabel = @"图表操作";
         self.navigationItem.rightBarButtonItem = export;
     }
     switch (self.index) {
@@ -442,6 +444,7 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
 /// Show traffic source shares with a legend and selectable slices.
 - (void)showPieChartUpView {
     JHPieChart *chart = [[JHPieChart alloc] initWithFrame:[self exampleFrameWithHeight:204]];
+    chart.accessibilityIdentifier = @"pie-chart";
     chart.colorArr = [JHDemoPalette() subarrayWithRange:NSMakeRange(0, 5)];
     chart.backgroundColor = UIColor.whiteColor;
     chart.valueArr = @[@36, @24, @18, @13, @9];
@@ -1652,11 +1655,49 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     [self showExampleChart:chart];
 }
 
+/// The two linked plots have independent switches. Keep only distinct event names in the demo.
+- (void)addDebugOptionForChart:(JHChart *)chart name:(NSString *)name toSheet:(UIAlertController *)sheet {
+    NSString *title = [name stringByAppendingString:chart.debugEnabled ? @"关闭调试日志" : @"开启调试日志"];
+    NSArray *names = [self.eventNames objectForKey:chart].array;
+    if (names.count) {
+        NSString *summary = [name stringByAppendingString:[names componentsJoinedByString:@" · "]];
+        sheet.message = sheet.message ? [NSString stringWithFormat:@"%@\n%@", sheet.message, summary] : summary;
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if (chart.debugEnabled) {
+            chart.eventHandler = nil;
+            chart.debugEnabled = NO;
+            [self.eventNames removeObjectForKey:chart];
+            return;
+        }
+        if (!self.eventNames) self.eventNames = [NSMapTable weakToStrongObjectsMapTable];
+        NSMutableOrderedSet *observed = [NSMutableOrderedSet orderedSet];
+        [self.eventNames setObject:observed forKey:chart];
+        chart.eventHandler = ^(JHChart *sender, JHChartEvent *event) { [observed addObject:event.type]; };
+        chart.debugEnabled = YES;
+        [chart setNeedsDisplay];
+    }]];
+}
+
 /// Keep the original chart data intact while sharing a user-selected local file.
 - (void)showExportOptions:(UIBarButtonItem *)sender {
     JHChart *chart = self.exampleChart ?: self.financialChart;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"导出图表" message:nil
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"图表操作" message:nil
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+    if (self.trendOverview) {
+        [self addDebugOptionForChart:self.trendOverview name:@"概览 · " toSheet:sheet];
+        [self addDebugOptionForChart:self.trendDetail name:@"详情 · " toSheet:sheet];
+    } else {
+        [self addDebugOptionForChart:chart name:@"" toSheet:sheet];
+        [self addExportOptionsForChart:chart sender:sender toSheet:sheet];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+/// Offer only the file formats supported by this chart.
+- (void)addExportOptionsForChart:(JHChart *)chart sender:(UIBarButtonItem *)sender toSheet:(UIAlertController *)sheet {
     NSArray *formats = [chart isKindOfClass:JHPlotChart.class] ? @[@"PNG",@"JPEG",@"PDF",@"CSV"] : @[@"PNG",@"JPEG",@"PDF"];
     __weak typeof(self) owner = self;
     for (NSString *format in formats) {
@@ -1685,9 +1726,6 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
             [owner presentViewController:share animated:YES completion:nil];
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.barButtonItem = sender;
-    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 /// Use a consistent readable palette, tap inspection, and margins across the additional demos.

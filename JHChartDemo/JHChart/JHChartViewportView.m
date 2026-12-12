@@ -1,4 +1,5 @@
 #import "JHChartViewportView.h"
+#import "JHChartRenderingInternal.h"
 
 @interface JHChartViewportView () <UIScrollViewDelegate>
 @property (nonatomic, strong) UIScrollView *scrollView;
@@ -74,6 +75,18 @@
 - (void)scrollViewDidZoom:(UIScrollView *)scrollView {
     CGSize view = scrollView.bounds.size, content = scrollView.contentSize;
     _canvas.center = CGPointMake(MAX(view.width, content.width) / 2, MAX(view.height, content.height) / 2);
+    [self reportViewport:@"zoom"];
+}
+
+/// Include inertial and programmatic movement as well as finger-driven scrolling.
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self reportViewport:@"scroll"];
+}
+
+/// Route the viewport through its own chart's observer without changing the scroll delegate.
+- (void)reportViewport:(NSString *)source {
+    if (_chart.observesChartEvents) [_chart emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":source, @"offset":[NSValue valueWithCGPoint:self.contentOffset], @"scale":@(self.zoomScale)}];
 }
 
 /// Return the current content offset and zoom scale.

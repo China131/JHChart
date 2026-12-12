@@ -377,7 +377,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 }
 
 /// Render the submitted data. An empty result clears the previous columns, labels, and line.
-- (void)showAnimation {
+- (void)submitChartContent {
     [self renderChartAnimated:[self effectiveAnimationDuration] > 0 reuseData:NO];
 }
 
@@ -410,6 +410,11 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// Prepare the render snapshot and reusable tiles before drawing in the selected orientation.
 - (void)renderChartAnimated:(BOOL)animated reuseData:(BOOL)reuseData {
+    [self performChartRender:@"columns" drawing:^{ [self buildColumnsAnimated:animated reuseData:reuseData]; }];
+}
+
+/// Build the column layers for the current viewport.
+- (void)buildColumnsAnimated:(BOOL)animated reuseData:(BOOL)reuseData {
     NSArray *groups = reuseData ? _displayGroups : nil;
     NSArray *overlay = reuseData ? _displayLineValues : nil;
     NSArray *original = reuseData ? _originalLineValues : nil;
@@ -421,7 +426,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     NSMutableArray<NSNumber *> *lineGroups = canReuseTiles ? _lineGroups : nil;
     CGFloat oldScale = _renderedCategoryScale, oldOrigin = _categoryOrigin;
     double unit = _valueUnit;
-    [self clear];
+    [self clearChartContent];
     if (reuseData) {
         _displayGroups = groups;
         _displayLineValues = overlay;
@@ -783,6 +788,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 /// Mount newly visible content when the scroll view moves.
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     [self updateVisibleTilesAnimated:NO];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":@"columns", @"offset":[NSValue valueWithCGPoint:scrollView.contentOffset], @"scale":@(self.categoryScale)}];
 }
 
 /// Sum positive and negative segments separately and return the range on both sides of zero.
@@ -1069,8 +1076,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 }
 
 /// Remove chart-owned content and release its caches so canceled animations cannot restore stale labels.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     [self invalidateChartAccessibility];
     _accessibilityCategoryIndex = -1;
     _hasRendered = NO;
@@ -1106,8 +1113,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// Support both tap callback versions.
 -(void)columnItem:(JHColumnItem *)item didClickAtIndexPath:(JHIndexPath *)indexPath{
+    if (_lineTap.state == UIGestureRecognizerStateRecognized) return;
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"bar", @"index":@(indexPath.section), @"secondaryIndex":@(indexPath.row), @"segment":@(indexPath.index)}];
     if (_delegate) {
-        if (_lineTap.state == UIGestureRecognizerStateRecognized) return;
         if ([_delegate respondsToSelector:@selector(columnChart:columnItem:didClickAtIndexPath:)]) {
             [_delegate columnChart:self columnItem:item didClickAtIndexPath:indexPath];
         }
@@ -1127,12 +1136,20 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 /// Enable point selection on the line overlay while retaining legacy column delegate callbacks.
 - (void)setDelegate:(id<JHColumnChartDelegate>)delegate {
     _delegate = delegate;
-    if (!_lineTap && [delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)]) {
+    [self chartEventObservationDidChange];
+}
+
+/// Preserve marker priority while letting event handlers opt in without a delegate.
+- (void)chartEventObservationDidChange {
+    BOOL enabled = self.observesChartEvents || [_delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)];
+    if (!_lineTap && enabled) {
         _lineTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectOverlayPoint:)];
         _lineTap.delegate = self;
         [self addGestureRecognizer:_lineTap];
+    } else if (_lineTap && !enabled) {
+        [self removeGestureRecognizer:_lineTap];
+        _lineTap = nil;
     }
-    _lineTap.enabled = [delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)];
 }
 
 /// Send touches to the line recognizer only near a line marker.
@@ -1185,7 +1202,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 - (void)selectOverlayPoint:(UITapGestureRecognizer *)tap {
     id<JHColumnChartDelegate> delegate = self.delegate;
     NSUInteger index = [self linePointIndexAtPoint:[tap locationInView:self]];
-    if (index == NSNotFound || ![delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)]) return;
+    if (index == NSNotFound) return;
     NSUInteger group = _lineGroups[index].unsignedIntegerValue;
     CGPoint point = [_drawLineValue[index] CGPointValue];
     if (!_lineSelection) {
@@ -1197,7 +1214,11 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         [_BGScrollView.layer addSublayer:_lineSelection];
     }
     _lineSelection.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(point.x - 7, point.y - 7, 14, 14)].CGPath;
-    [delegate columnChart:self didSelectLineValue:_originalLineValues[group].doubleValue atGroup:group];
+    double value = _originalLineValues[group].doubleValue;
+    if ([delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)])
+        [delegate columnChart:self didSelectLineValue:value atGroup:group];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"overlay", @"index":@(group), @"value":@(value)}];
 }
 
 /// Require opt-in zoom so existing nested scrolling gestures keep their behavior.
@@ -1230,6 +1251,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
     _categoryScale = scale;
     [self setNeedsLayout];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":@"categories", @"scale":@(scale)}];
 }
 
 /// Reuse the current viewport for a low-latency preview and lay out dense data once when the gesture ends.

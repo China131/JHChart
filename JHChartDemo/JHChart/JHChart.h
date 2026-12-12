@@ -8,6 +8,7 @@
 
 
 #import <UIKit/UIKit.h>
+#import "JHChartEvent.h"
 #import <Foundation/Foundation.h>
 
 @class AXChartDescriptor;
@@ -38,6 +39,13 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
 NS_ASSUME_NONNULL_BEGIN
 
 @interface JHChart : UIView
+
+/// Observe gestures, rendering and chart actions independently of existing selection handlers.
+@property (nonatomic, copy, nullable) JHChartEventHandler eventHandler;
+/// Opt into event diagnostics for this instance only. Defaults to NO.
+@property (nonatomic) BOOL debugEnabled;
+/// Optional destination for debug messages. Nil uses NSLog. Ignored when debugging is off.
+@property (nonatomic, copy, nullable) JHChartDebugLogHandler debugLogHandler;
 
 
 /**

@@ -24,13 +24,17 @@
     _filterHigh = maximum;
     _filtering = YES;
     [self invalidatePlot];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventFilter
+        details:@{@"source":@"column", @"index":@(column), @"minimum":@(minimum), @"maximum":@(maximum)}];
     return YES;
 }
 
 /// Restore the full set without replaying the initial animation.
 - (void)clearFilter {
+    if (!_filtering) return;
     _filtering = NO;
     [self invalidatePlot];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventFilter details:@{@"source":@"reset"}];
 }
 
 /// Keep the original scale while filtering and break a path at every missing dimension.

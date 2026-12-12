@@ -789,8 +789,8 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 }
 
 /// Remove only layers owned by the scatter chart.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _hasRendered = NO;
     _renderedInputs = nil;
     _renderedTrendlineColor = nil;
@@ -807,8 +807,13 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     [self setNeedsDisplay];
 }
 
-/// Draw axes and ticks in the same domain, formatting decimals with significant digits.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw axes and ticks in the same domain, formatting decimals with significant digits.
+- (void)drawChartContentInRect:(CGRect)rect {
     if (!_hasRendered) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGPoint origin = _renderedOrigin;
@@ -863,7 +868,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 - (double)trendlineRSquared { return _fit.correlation * _fit.correlation; }
 
 /// Snapshot the point data and its encoding once, before any size-dependent projection.
-- (void)showAnimation {
+- (void)submitChartContent {
     _renderedPoints = [_valueDataArray copy] ?: @[];
     _renderedBubbleSizes = [_bubbleSizeArray copy];
     _renderedRadius = _maxRadius;

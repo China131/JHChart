@@ -2,6 +2,11 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/China131/JHChart/releases)
 
+## Unreleased
+
+- Added [per-chart event callbacks and debug logging](docs/chart-events.md) for gestures, rendering, selections and navigation. The UIKit and SwiftUI examples include logging controls.
+- Added slice and radar axis selection events. Pie charts wait for a completed tap before selecting a slice so dragging across a chart can scroll the page.
+
 ## 2.4.0 (2026-12-12)
 
 - Added 23 [examples and chart modes](docs/extended-charts.md), including percentage and variable-width columns, sparklines, parallel coordinates, ternary plots and chord diagrams.

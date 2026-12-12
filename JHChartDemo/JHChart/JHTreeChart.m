@@ -43,7 +43,7 @@
 }
 
 /// Rebuild expansion state for a new tree and display visible rows in depth-first order.
-- (void)showAnimation {
+- (void)submitChartContent {
     if (_submittedRoot != _root) {
         _submittedRoot = _root;
         [_expandedNodes removeAllObjects];
@@ -87,13 +87,13 @@
     if (!initial) {
         _visibleNodes = nodes;
         _visibleDepths = visibleDepths;
-        [_treeTable reloadData];
+        [self performChartRender:@"tree" drawing:^{ [self->_treeTable reloadData]; }];
     }
 }
 
 /// Clear displayed nodes and expansion state so the current data can be resubmitted.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _submittedRoot = nil;
     [_expandedNodes removeAllObjects];
     [_knownNodes removeAllObjects];
@@ -109,6 +109,8 @@
     if (expanded) [_expandedNodes addObject:node];
     else [_expandedNodes removeObject:node];
     [self buildTreeRows:NO];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventExpansion
+        details:@{@"source":@"branch", @"node":node, @"expanded":@(expanded)}];
     return YES;
 }
 
@@ -146,5 +148,13 @@
         if (_nodeExpansionHandler) _nodeExpansionHandler(self, node, expanded);
     }
     if (_nodeSelectionHandler) _nodeSelectionHandler(self, node);
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"node", @"index":@(indexPath.row), @"node":node}];
+}
+
+/// Report table movement even when inertia continues after the drag.
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":@"tree", @"offset":[NSValue valueWithCGPoint:scrollView.contentOffset]}];
 }
 @end

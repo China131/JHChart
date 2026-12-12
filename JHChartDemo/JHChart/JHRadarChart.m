@@ -325,22 +325,27 @@ static double JHRadarValue(id value) {
 }
 
 /// Remove the views and layers owned by the chart.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     [self clearRadarSeries];
     [self clearRadarGrid];
 }
 
 /// Rebuild the grid when settings require it and always update polygons and tap snapshots with new data.
-- (void)showAnimation {
+- (void)submitChartContent {
     [self renderRadar];
     [self presentChartContent:_axisDirections.length > 0 && _valueDataArray.count > 0];
 }
 
 /// Update the projection on resize without replaying the entrance animation.
 - (void)renderRadar {
+    [self performChartRender:@"radar" drawing:^{ [self rebuildRadarLayers]; }];
+}
+
+/// Build the radar content for the current viewport.
+- (void)rebuildRadarLayers {
     if (!_valueDescArray.count || !isfinite(self.perfectNumber) || self.perfectNumber <= 0) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     _renderedBounds = self.bounds;
@@ -402,5 +407,7 @@ static double JHRadarValue(id value) {
     if (y + height > CGRectGetMaxY(inset)) y = CGRectGetMinY(axis.frame) - height - 4;
     y = MIN(CGRectGetMaxY(inset) - height, MAX(CGRectGetMinY(inset), y));
     _axisValueLabel.frame = CGRectMake(x, y, width, height);
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"axis", @"index":@(index), @"values":[values copy]}];
 }
 @end

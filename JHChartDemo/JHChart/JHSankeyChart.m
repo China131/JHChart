@@ -132,8 +132,8 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
 }
 
 /// Clear layout and errors while retaining input for resubmission.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _layoutError = JHSankeyLayoutErrorNone;
     _renderedTitles = nil;
     _renderedLinks = nil;
@@ -146,13 +146,13 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
 }
 
 /// Index edges in input order and use the largest flow as a common unit to keep totals representable.
-- (void)showAnimation {
+- (void)submitChartContent {
     if (_columns && _nodeTitles.count == _renderedTitles.count && [_renderedLinks isEqualToArray:_links]) {
         [self updateRenderedAppearance];
         [self presentChartContent:_renderedLinks.count > 0];
         return;
     }
-    [self clear];
+    [self clearChartContent];
     if (!_links.count) return;
     NSUInteger count = _nodeTitles.count;
     NSMutableArray<JHSankeyPlacement *> *placements = [NSMutableArray arrayWithCapacity:count];
@@ -361,12 +361,15 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     id<JHSankeyChartDelegate> delegate = self.delegate;
     if (node != NSNotFound) {
         if ([delegate respondsToSelector:@selector(sankeyChart:didSelectNodeAtIndex:)]) [delegate sankeyChart:self didSelectNodeAtIndex:node];
+        if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"node", @"index":@(node)}];
         return;
     }
     NSUInteger edge = [self linkIndexAtPoint:point];
-    if (edge != NSNotFound && [delegate respondsToSelector:@selector(sankeyChart:didSelectLink:index:)]) {
-        [delegate sankeyChart:self didSelectLink:_renderedLinks[edge] index:edge];
-    }
+    if (edge == NSNotFound) return;
+    JHSankeyLink *link = _renderedLinks[edge];
+    if ([delegate respondsToSelector:@selector(sankeyChart:didSelectLink:index:)]) [delegate sankeyChart:self didSelectLink:link index:edge];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"link", @"index":@(edge), @"link":link}];
 }
 
 /// Render dense, pixel-aligned ribbons in parallel tiles and fall back to vector drawing if any allocation fails.
@@ -432,8 +435,13 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return painted;
 }
 
-/// Soften ribbon colors and draw their nodes on top.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Soften ribbon colors and draw their nodes on top.
+- (void)drawChartContentInRect:(CGRect)rect {
     [self updateLayout];
     CGContextRef context = UIGraphicsGetCurrentContext();
     NSUInteger paletteCount = MAX(_renderedColors.count, 1u);

@@ -23,6 +23,7 @@ final class JHSwiftUIExample: NSObject {
 @available(iOS 13.0, *)
 private struct TrendExample: View {
     @State private var batch = 0
+    @State private var debugEnabled = false
     @State private var selection = "Touch and hold a sample to read its value."
 
     /// Presents the live chart and its controls in the same card used in the gallery.
@@ -36,7 +37,7 @@ private struct TrendExample: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(Color(red: 0.28, green: 0.35, blue: 0.45))
                 Divider()
-                TrendChart(batch: batch) { index, value in
+                TrendChart(batch: batch, debugEnabled: debugEnabled) { index, value in
                     selection = "Sample \(index + 1): \(String(format: "%.1f", value))"
                 }
                 .frame(height: 216)
@@ -46,6 +47,11 @@ private struct TrendExample: View {
                 Button("Change data") {
                     batch = (batch + 1) % 3
                     selection = "Touch and hold a sample to read its value."
+                }
+                .contextMenu {
+                    Button(debugEnabled ? "Disable debug logging" : "Enable debug logging") {
+                        debugEnabled.toggle()
+                    }
                 }
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(Color(red: 0.27, green: 0.33, blue: 0.79))
@@ -66,6 +72,7 @@ private struct TrendExample: View {
 @available(iOS 13.0, *)
 private struct TrendChart: UIViewRepresentable {
     var batch: Int
+    var debugEnabled: Bool
     var selected: (UInt, Double) -> Void
 
     final class Coordinator {
@@ -106,6 +113,7 @@ private struct TrendChart: UIViewRepresentable {
 
     /// Synchronizes state and selection without refreshing for unrelated SwiftUI updates.
     func updateUIView(_ chart: JHLineChart, context: Context) {
+        chart.debugEnabled = debugEnabled
         chart.selectionHandler = { _, _, index, value in
             selected(index, value)
         }

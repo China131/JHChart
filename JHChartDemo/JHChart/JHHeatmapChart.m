@@ -251,12 +251,12 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 }
 
 /// Cache only the submitted cells per row. Labels or longer rows can extend the grid without allocating padding values.
-- (void)showAnimation {
+- (void)submitChartContent {
     _rowCount = MAX(_values.count, _yLabels.count);
     _columnCount = _xLabels.count;
     for (NSArray *row in _values) _columnCount = MAX(_columnCount, row.count);
     if (!_rowCount || !_columnCount) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     NSMutableArray<NSData *> *rows = [NSMutableArray arrayWithCapacity:_values.count];
@@ -301,8 +301,8 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
 }
 
 /// Remove the submitted grid and color scale.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _renderedRows = nil;
     _readoutDateFormatter = nil;
     _renderedPlacementCalendar = nil;
@@ -413,8 +413,13 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     }
 }
 
-/// Draw the grid using the color scale and calculate shared row edges consistently to avoid accumulating rounding error.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw the grid using the color scale and calculate shared row edges consistently to avoid accumulating rounding error.
+- (void)drawChartContentInRect:(CGRect)rect {
     if (!_renderedRows) return;
     CGRect plot = [self gridRect];
     if (CGRectIsEmpty(plot)) return;

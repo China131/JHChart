@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		3F0072CB11C64B13AA7678BA /* JHChartViewportView.m in Sources */ = {isa = PBXBuildFile; fileRef = D24C22DAABB44BEC80D7915B /* JHChartViewportView.m */; };
 		7395410ED173D85675D99DEB /* JHTreeChart.m in Sources */ = {isa = PBXBuildFile; fileRef = 49711A0089777FD1FEDAAF34 /* JHTreeChart.m */; };
+		52F71D646237438DB17E2173 /* JHChartEvent.m in Sources */ = {isa = PBXBuildFile; fileRef = 73A00117C8474B82BFD6212A /* JHChartEvent.m */; };
 		1638CE6B998C102C42E59994 /* JHPlotChart.m in Sources */ = {isa = PBXBuildFile; fileRef = A52D40CE3E281B5FD98AE2F3 /* JHPlotChart.m */; };
 		CCBEC7E0FB7F2D74785BF44A /* JHCompositionCharts.m in Sources */ = {isa = PBXBuildFile; fileRef = E39D8835573F841AFFEDE119 /* JHCompositionCharts.m */; };
 		1ABF64495C5E41CFEE502243 /* JHTrendCharts.m in Sources */ = {isa = PBXBuildFile; fileRef = 22B51F3E0A14D869562F85C6 /* JHTrendCharts.m */; };
@@ -35,6 +36,7 @@
 		AA5E2BBE1CBA298F00FC19EE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA5E2BBD1CBA298F00FC19EE /* Assets.xcassets */; };
 		AA5E2BC11CBA298F00FC19EE /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA5E2BBF1CBA298F00FC19EE /* LaunchScreen.storyboard */; };
 		AA5E2BCC1CBA298F00FC19EE /* JHChartDemoTests.m in Sources */ = {isa = PBXBuildFile; fileRef = AA5E2BCB1CBA298F00FC19EE /* JHChartDemoTests.m */; };
+		0DBFCE3CCCA64102BFFF396C /* JHChartEventTests.m in Sources */ = {isa = PBXBuildFile; fileRef = D80E0D7FC7434BB99F311206 /* JHChartEventTests.m */; };
 		C712455A0342AFECD192D0C1 /* JHPlotTests.m in Sources */ = {isa = PBXBuildFile; fileRef = C712455A0342AFECD192D0C2 /* JHPlotTests.m */; };
 		AA5E2BD71CBA298F00FC19EE /* JHChartDemoUITests.m in Sources */ = {isa = PBXBuildFile; fileRef = AA5E2BD61CBA298F00FC19EE /* JHChartDemoUITests.m */; };
 		AA5E2BE71CBA2B3100FC19EE /* JHLineChart.m in Sources */ = {isa = PBXBuildFile; fileRef = AA5E2BE61CBA2B3100FC19EE /* JHLineChart.m */; };
@@ -102,11 +104,13 @@
 		73C9F20B61E148B4ACD28A75 /* JHChartRenderingInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHChartRenderingInternal.h"; sourceTree = "<group>"; };
 		49711A0089777FD1FEDAAF34 /* JHTreeChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHTreeChart.m"; sourceTree = "<group>"; };
 		6356C18E67049CBD65CB527E /* JHTreeChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHTreeChart.h"; sourceTree = "<group>"; };
+		73A00117C8474B82BFD6212A /* JHChartEvent.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHChartEvent.m"; sourceTree = "<group>"; };
 		A52D40CE3E281B5FD98AE2F3 /* JHPlotChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHPlotChart.m"; sourceTree = "<group>"; };
 		E39D8835573F841AFFEDE119 /* JHCompositionCharts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHCompositionCharts.m"; sourceTree = "<group>"; };
 		22B51F3E0A14D869562F85C6 /* JHTrendCharts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHTrendCharts.m"; sourceTree = "<group>"; };
 		0DF60A156FF7B3786859CBEB /* JHMultivariateCharts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHMultivariateCharts.m"; sourceTree = "<group>"; };
 		F87D08CD9C1E5DEB3EB6B3F5 /* JHDumbbellChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHDumbbellChart.m"; sourceTree = "<group>"; };
+		34B11F13B4764A69B145FE55 /* JHChartEvent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHChartEvent.h"; sourceTree = "<group>"; };
 		B823B5098163E179B107A7F8 /* JHPlotChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHPlotChart.h"; sourceTree = "<group>"; };
 		32CA96A7094816B8D5C5DD22 /* JHCompositionCharts.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHCompositionCharts.h"; sourceTree = "<group>"; };
 		430EFFAF98C921071CE6408A /* JHTrendCharts.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHTrendCharts.h"; sourceTree = "<group>"; };
@@ -154,6 +158,7 @@
 		AA5E2BC21CBA298F00FC19EE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA5E2BC71CBA298F00FC19EE /* JHChartDemoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = JHChartDemoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA5E2BCB1CBA298F00FC19EE /* JHChartDemoTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHChartDemoTests.m; sourceTree = "<group>"; };
+		D80E0D7FC7434BB99F311206 /* JHChartEventTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHChartEventTests.m; sourceTree = "<group>"; };
 		C712455A0342AFECD192D0C2 /* JHPlotTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = JHPlotTests.m; sourceTree = "<group>"; };
 		AA5E2BCD1CBA298F00FC19EE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA5E2BD21CBA298F00FC19EE /* JHChartDemoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = JHChartDemoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -303,6 +308,7 @@
 			isa = PBXGroup;
 			children = (
 				AA5E2BCB1CBA298F00FC19EE /* JHChartDemoTests.m */,
+				D80E0D7FC7434BB99F311206 /* JHChartEventTests.m */,
 				C712455A0342AFECD192D0C2 /* JHPlotTests.m */,
 				AA5E2BCD1CBA298F00FC19EE /* Info.plist */,
 			);
@@ -334,11 +340,13 @@
 				131AC362435F03616FDF6EBB /* JHNetworkChart.h */,
 				49711A0089777FD1FEDAAF34 /* JHTreeChart.m */,
 				6356C18E67049CBD65CB527E /* JHTreeChart.h */,
+				73A00117C8474B82BFD6212A /* JHChartEvent.m */,
 				A52D40CE3E281B5FD98AE2F3 /* JHPlotChart.m */,
 				E39D8835573F841AFFEDE119 /* JHCompositionCharts.m */,
 				22B51F3E0A14D869562F85C6 /* JHTrendCharts.m */,
 				0DF60A156FF7B3786859CBEB /* JHMultivariateCharts.m */,
 				F87D08CD9C1E5DEB3EB6B3F5 /* JHDumbbellChart.m */,
+				34B11F13B4764A69B145FE55 /* JHChartEvent.h */,
 				B823B5098163E179B107A7F8 /* JHPlotChart.h */,
 				32CA96A7094816B8D5C5DD22 /* JHCompositionCharts.h */,
 				430EFFAF98C921071CE6408A /* JHTrendCharts.h */,
@@ -611,6 +619,7 @@
 				8ED1355B476C7E6799CB17D3 /* JHNetworkChart.m in Sources */,
 				3F0072CB11C64B13AA7678BA /* JHChartViewportView.m in Sources */,
 				7395410ED173D85675D99DEB /* JHTreeChart.m in Sources */,
+				52F71D646237438DB17E2173 /* JHChartEvent.m in Sources */,
 				1638CE6B998C102C42E59994 /* JHPlotChart.m in Sources */,
 				CCBEC7E0FB7F2D74785BF44A /* JHCompositionCharts.m in Sources */,
 				1ABF64495C5E41CFEE502243 /* JHTrendCharts.m in Sources */,
@@ -639,6 +648,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA5E2BCC1CBA298F00FC19EE /* JHChartDemoTests.m in Sources */,
+				0DBFCE3CCCA64102BFFF396C /* JHChartEventTests.m in Sources */,
 				C712455A0342AFECD192D0C1 /* JHPlotTests.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

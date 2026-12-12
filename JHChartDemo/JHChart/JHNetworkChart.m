@@ -135,7 +135,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 }
 
 /// Reuse the submitted layout and overview when positions, layout, and edges are unchanged.
-- (void)showAnimation {
+- (void)submitChartContent {
     NSUInteger count = _nodeTitles.count;
     NSMutableArray *links = [NSMutableArray arrayWithCapacity:_links.count];
     for (JHNetworkLink *link in _links) {
@@ -191,8 +191,8 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 }
 
 /// Clear the render snapshot and reset the viewport.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _displayTitles = nil;
     _displayLinks = nil;
     _positions = nil;
@@ -215,8 +215,13 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     return _displayLinks.count > JHNetworkDenseEdgeCount && (_navigating || _magnification <= 1.7);
 }
 
-/// Reuse edge paths and draw visible nodes with a single fill path.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Reuse edge paths and draw visible nodes with a single fill path.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (CGRectIsEmpty(plot) || !_positions.length) return;
     CGAffineTransform transform = [self networkTransform];
@@ -382,8 +387,14 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 - (void)tapNetwork:(UITapGestureRecognizer *)gesture {
     NSUInteger node = [self nodeIndexAtPoint:[gesture locationInView:self]];
     if (_directed && node != _selectedNode) _overviewImage = nil;
+    NSUInteger previous = _selectedNode;
     _selectedNode = node;
-    if (_selectedNode != NSNotFound && _selectionHandler) _selectionHandler(self, _selectedNode);
+    if (node != NSNotFound && _selectionHandler) _selectionHandler(self, node);
+    if (self.observesChartEvents && (node != NSNotFound || previous != NSNotFound)) {
+        BOOL cleared = node == NSNotFound;
+        [self emitChartEvent:cleared ? JHChartEventDeselection : JHChartEventSelection
+            details:@{@"source":@"node", @"index":@(cleared ? previous : node)}];
+    }
     [self setNeedsDisplay];
 }
 
@@ -420,8 +431,15 @@ static const CGFloat JHNetworkSelectedRadius = 7;
     [self finishNavigationIfNeeded:gesture];
 }
 
+/// Report the effective transform after clamping the pinch or applying a translation.
+- (void)reportNetworkViewport {
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":@"network", @"scale":@(_magnification), @"offset":[NSValue valueWithCGPoint:_translation]}];
+}
+
 /// Restore edge and node detail at the current zoom when the gesture ends.
 - (void)finishNavigationIfNeeded:(UIGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateChanged) [self reportNetworkViewport];
     if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled ||
         gesture.state == UIGestureRecognizerStateFailed) {
         _navigating = NO;
@@ -433,9 +451,11 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 - (BOOL)setViewportScale:(CGFloat)scale translation:(CGPoint)translation {
     if (!isfinite(scale) || scale < 0.5 || scale > 24 ||
         !isfinite(translation.x) || !isfinite(translation.y)) return NO;
+    if (scale == _magnification && CGPointEqualToPoint(translation, _translation)) return YES;
     _magnification = scale;
     _translation = translation;
     [self setNeedsDisplay];
+    [self reportNetworkViewport];
     return YES;
 }
 

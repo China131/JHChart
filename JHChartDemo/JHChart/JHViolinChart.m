@@ -60,7 +60,7 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
 }
 
 /// Compute exact quartiles and density on submission and rebuild only pixel paths on resize.
-- (void)showAnimation {
+- (void)submitChartContent {
     self.contentMode = UIViewContentModeRedraw;
     double minimum = INFINITY, maximum = -INFINITY;
     NSMutableArray<NSData *> *groups = [NSMutableArray arrayWithCapacity:_sampleGroups.count];
@@ -117,15 +117,20 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
 }
 
 /// Release cached density and statistics.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _densities = nil;
     _quartiles = nil;
     [self setNeedsDisplay];
 }
 
-/// Mirror the density and mark the quartile interval and median.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Mirror the density and mark the quartile interval and median.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = [self violinPlot];
     if (!_densities.count || !(_peak > 0) || CGRectIsEmpty(plot)) return;
     UIFont *font = [UIFont systemFontOfSize:10];

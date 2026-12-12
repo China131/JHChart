@@ -116,8 +116,13 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     return count > 1 ? CGRectGetWidth(plot) / (count - 1) : 0;
 }
 
-/// Draw the zero baseline and its X-axis labels.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw the zero baseline and its X-axis labels.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = [self plotBounds];
     if (CGRectIsEmpty(plot)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
@@ -271,7 +276,7 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 }
 
 /// Start drawing the waveform.
-- (void)showAnimation {
+- (void)submitChartContent {
     if (!_waveLayer || !CGRectEqualToRect(_drawnBounds, self.bounds) ||
         !CGRectEqualToRect(_drawnPlot, [self plotBounds]) || _drawnScale != self.contentScaleFactor) {
         [self renderWaveWithAnimation:YES];
@@ -288,8 +293,8 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 }
 
 /// Clear waveform data and remove the curve.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     self.valueDataArr = nil;
 }
 /// Select the original sample by horizontal position and keep missing values absent.

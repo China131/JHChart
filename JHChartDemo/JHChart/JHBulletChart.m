@@ -26,7 +26,7 @@
 @implementation JHBulletChart
 
 /// Normalize band thresholds and compute the value range shared by all rows.
-- (void)showAnimation {
+- (void)submitChartContent {
     self.contentMode = UIViewContentModeRedraw;
     _displayItems = [_items copy];
     NSMutableArray *bands = [NSMutableArray arrayWithCapacity:_displayItems.count];
@@ -56,8 +56,8 @@
 }
 
 /// Clear the rendered snapshot and hit regions.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _displayItems = nil;
     _displayBands = nil;
     [self setNeedsDisplay];
@@ -73,8 +73,13 @@
     return MIN(_displayItems.count - 1, (NSUInteger)(y / height * _displayItems.count));
 }
 
-/// Draw the shared zero point, qualitative bands, actual values, and target lines.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw the shared zero point, qualitative bands, actual values, and target lines.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_displayItems.count || CGRectIsEmpty(plot)) return;
     CGFloat titleWidth = floor(plot.size.width * 0.25);

@@ -299,7 +299,13 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 
 /// Keep the UIScrollView delegate and update the visible table area when offset or viewport changes.
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    if (context == JHTableViewportObservation) [self updateViewport];
+    if (context == JHTableViewportObservation) {
+        [self updateViewport];
+        if (self.observesChartEvents && [keyPath isEqualToString:@"contentOffset"]) {
+            [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+                details:@{@"source":@"table", @"offset":[NSValue valueWithCGPoint:_viewportScrollView.contentOffset]}];
+        }
+    }
     else [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
 
@@ -334,6 +340,11 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 
 /// Draw the border, headers, and visible body rows in table coordinates.
 - (void)drawTableInRect:(CGRect)visibleRect {
+    [self performChartRender:@"table" drawing:^{ [self paintTableInRect:visibleRect]; }];
+}
+
+/// Build the table content for the current viewport.
+- (void)paintTableInRect:(CGRect)visibleRect {
     if (_renderingCleared) return;
     CGPoint origin = self.bounds.origin;
     visibleRect = CGRectOffset(visibleRect, -origin.x, -origin.y);
@@ -750,11 +761,14 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     [self updateCellTap];
 }
 
+/// An event subscriber can inspect rows without installing a delegate.
+- (void)chartEventObservationDidChange { [self updateCellTap]; }
+
 /// Disable selection while cleared and restore it for the current delegate on display.
 - (void)updateCellTap {
     id<JHTableChartDelegate> delegate = _delegate;
     _cellTap.enabled = !_renderingCleared &&
-        ([delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)] ||
+        (self.observesChartEvents || [delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)] ||
          [delegate respondsToSelector:@selector(tableChart:didSelectColumnTitleAtIndex:)] ||
          [delegate respondsToSelector:@selector(tableChartDidSelectTitle:)]);
 }
@@ -781,6 +795,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
         y += _tableChartTitleItemsHeight;
         if (point.y < y) {
             if ([delegate respondsToSelector:@selector(tableChartDidSelectTitle:)]) [delegate tableChartDidSelectTitle:self];
+            if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"title"}];
             return;
         }
     }
@@ -796,17 +811,18 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
             if (column < _colTitleArr.count && [delegate respondsToSelector:@selector(tableChart:didSelectColumnTitleAtIndex:)]) {
                 [delegate tableChart:self didSelectColumnTitleAtIndex:column];
             }
+            if (self.observesChartEvents && column < _colTitleArr.count)
+                [self emitChartEvent:JHChartEventSelection details:@{@"source":@"column", @"index":@(column)}];
             return;
         }
     }
-    if (![delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)]) return;
     NSUInteger row = [self firstRowEndingAfterY:point.y];
     if (row >= _rowBottoms.length / sizeof(CGFloat)) return;
     JHTableCellSpan *span = [self spanInRow:_spansByRow[@(row)] column:column];
     if (span) {
         row = span.rows.location;
         column = span.columns.location;
-        [delegate tableChart:self didSelectCellAtRow:row column:column subRow:0 value:_layoutRows[row][column]];
+        [self reportRow:row column:column subRow:0 value:_layoutRows[row][column]];
         return;
     }
     NSArray *values = _layoutRows[row];
@@ -822,7 +838,16 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
         subRow = MIN(cells.count - 1, (NSUInteger)((point.y - y) / height * cells.count));
         value = cells[subRow];
     }
-    [delegate tableChart:self didSelectCellAtRow:row column:column subRow:subRow value:value];
+    [self reportRow:row column:column subRow:subRow value:value];
+}
+
+/// Use the same source coordinates for merged cells, ordinary cells and nested rows.
+- (void)reportRow:(NSUInteger)row column:(NSUInteger)column subRow:(NSUInteger)subRow value:(id)value {
+    id<JHTableChartDelegate> delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(tableChart:didSelectCellAtRow:column:subRow:value:)])
+        [delegate tableChart:self didSelectCellAtRow:row column:column subRow:subRow value:value];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"cell",
+        @"index":@(row), @"secondaryIndex":@(column), @"subRow":@(subRow), @"value":value ?: NSNull.null}];
 }
 
 /// Handle a recognized single tap.
@@ -833,7 +858,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 /**
  *  Draw the table chart.
  */
--(void)showAnimation{
+- (void)submitChartContent {
     _renderingCleared = NO;
     [self updateCellTap];
     [self updateViewport];
@@ -916,8 +941,8 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 }
 
 /// Clear both canvases and selection while keeping settings for the next display.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _renderingCleared = YES;
     [self updateCellTap];
     [self removeTableContentViews];

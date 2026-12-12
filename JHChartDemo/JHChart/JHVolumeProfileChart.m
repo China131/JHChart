@@ -56,13 +56,13 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
 }
 
 /// Scan data once for its range and once for binning, then traverse only the fixed-size price grid.
-- (void)showAnimation {
+- (void)submitChartContent {
     double low = INFINITY, high = -INFINITY, unit = 0;
     BOOL explicit = _minimumPrice || _maximumPrice;
     double requestedLow = _minimumPrice.doubleValue, requestedHigh = _maximumPrice.doubleValue;
     if (explicit && (!_minimumPrice || !_maximumPrice || !isfinite(requestedLow) ||
                      !isfinite(requestedHigh) || requestedLow >= requestedHigh)) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     for (JHPriceVolumeSample *sample in _samples) {
@@ -78,7 +78,7 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
         high = requestedHigh;
     }
     if (!isfinite(low) || !isfinite(high) || unit == 0) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     // Scale by a power of two to change only the exponent, preserving ties that arbitrary per-trade division could break.
@@ -135,8 +135,8 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
 }
 
 /// Clear chart data and derived metrics.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _binEdges = nil;
     _binVolumes = nil;
     _normalizedVolumes = nil;
@@ -153,8 +153,13 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
     return MIN(_binVolumes.count - 1, (NSUInteger)(fraction * _binVolumes.count));
 }
 
-/// Draw volume bars, the value area, and the longest point-of-control bar, thinning price ticks by pixel spacing.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw volume bars, the value area, and the longest point-of-control bar, thinning price ticks by pixel spacing.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_normalizedVolumes.length || CGRectIsEmpty(plot) || _peakVolume <= 0) return;
     CGContextRef context = UIGraphicsGetCurrentContext();

@@ -65,6 +65,42 @@
     XCTAssertTrue(filter.hittable);
 }
 
+/// Turn on per-instance logging through the same action sheet as a developer running the app.
+- (void)enableChartLogging {
+    [self.app.navigationBars.buttons[@"chart-export"] tap];
+    [self.app.buttons[@"开启调试日志"] tap];
+}
+
+/// Inspect the distinct event names recorded by the demo for this chart only.
+- (NSArray<NSString *> *)recordedChartEvents {
+    [self.app.navigationBars.buttons[@"chart-export"] tap];
+    XCTAssertTrue([self.app.buttons[@"关闭调试日志"] waitForExistenceWithTimeout:5]);
+    NSArray *labels = [self.app.staticTexts.allElementsBoundByIndex valueForKey:@"label"];
+    return [[labels componentsJoinedByString:@" · "] componentsSeparatedByString:@" · "];
+}
+
+/// A drag through the pie must not select a slice. A tap and a second tap select and dismiss it.
+- (void)testPieDragAndTapCallbacks {
+    [self openDemo:@"饼图"];
+    [self enableChartLogging];
+    XCUIElement *chart = [self.app descendantsMatchingType:XCUIElementTypeAny][@"pie-chart"].firstMatch;
+    XCTAssertTrue([chart waitForExistenceWithTimeout:5]);
+    XCUICoordinate *start = [chart coordinateWithNormalizedOffset:CGVectorMake(0.62,0.56)];
+    XCUICoordinate *end = [chart coordinateWithNormalizedOffset:CGVectorMake(0.33,0.56)];
+    [start pressForDuration:0.05 thenDragToCoordinate:end];
+    NSArray *events = [self recordedChartEvents];
+    XCTAssertTrue([events containsObject:@"pan"],@"%@",events);
+    XCTAssertFalse([events containsObject:@"selection"]);
+    [self.app.buttons[@"关闭调试日志"] tap];
+    [self enableChartLogging];
+    [start tap];
+    [start tap];
+    events = [self recordedChartEvents];
+    XCTAssertTrue([events containsObject:@"selection"],@"%@",events);
+    XCTAssertTrue([events containsObject:@"deselection"]);
+    XCTAssertTrue([events containsObject:@"render"]);
+}
+
 /// Tap the center of the one-minute segment and confirm the interval control receives the touch.
 - (void)testMinutePeriodReceivesCenterTap {
     [self openDemo:@"K 线图"];
@@ -95,6 +131,7 @@
 /// Use a real long press to show an original inventory value on the line chart demo page.
 - (void)testStepLineLongPressReportsOriginalValue {
     [self openDemo:@"阶梯折线与时间轴"];
+    [self enableChartLogging];
     XCUIElement *chart = self.app.otherElements[@"step-time-series"];
     if (!chart.exists) chart = [self.app descendantsMatchingType:XCUIElementTypeAny][@"step-time-series"].firstMatch;
     XCTAssertTrue([chart waitForExistenceWithTimeout:5]);
@@ -102,6 +139,10 @@
     NSPredicate *valueTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"库存 "];
     XCUIElement *value = [self.app.navigationBars.staticTexts matchingPredicate:valueTitle].firstMatch;
     XCTAssertTrue([value waitForExistenceWithTimeout:5]);
+    NSArray *events = [self recordedChartEvents];
+    XCTAssertTrue([events containsObject:@"longPress"]);
+    XCTAssertTrue([events containsObject:@"selection"]);
+    XCTAssertFalse([events containsObject:@"tap"],@"A held touch also emitted a tap: %@",events);
 }
 
 /// Changing SwiftUI state renders the new data and shows selection feedback.
@@ -109,13 +150,22 @@
     [self openDemo:@"SwiftUI 趋势图"];
     XCUIElement *button = self.app.buttons[@"Change data"];
     XCTAssertTrue([button waitForExistenceWithTimeout:5]);
+    [button pressForDuration:0.8];
+    XCUIElement *enable = self.app.buttons[@"Enable debug logging"];
+    XCTAssertTrue([enable waitForExistenceWithTimeout:5]);
+    [enable tap];
     [button tap];
     XCTAssertTrue(self.app.staticTexts[@"Touch and hold a sample to read its value."].exists);
+    [button pressForDuration:0.8];
+    XCUIElement *disable = self.app.buttons[@"Disable debug logging"];
+    XCTAssertTrue([disable waitForExistenceWithTimeout:5]);
+    [disable tap];
 }
 
 /// A line marker inside a bar and empty space in the same bar produce different events.
 - (void)testMixedChartSelectsLineAndBarIndependently {
     [self openDemo:@"柱线组合图"];
+    [self enableChartLogging];
     XCUIElement *chart = [self.app descendantsMatchingType:XCUIElementTypeAny][@"mixed-column-chart"].firstMatch;
     XCTAssertTrue([chart waitForExistenceWithTimeout:5]);
     XCUICoordinate *origin = [chart coordinateWithNormalizedOffset:CGVectorMake(0, 0)];
@@ -125,11 +175,14 @@
     [[origin coordinateWithOffset:CGVectorMake(66, 195)] tap];
     NSPredicate *barTitle = [NSPredicate predicateWithFormat:@"label BEGINSWITH %@", @"柱 ·"];
     XCTAssertTrue([[self.app.navigationBars.staticTexts matchingPredicate:barTitle].firstMatch waitForExistenceWithTimeout:5]);
+    XCTAssertTrue([[self recordedChartEvents] containsObject:@"selection"]);
 }
 
 /// On the actual demo page, users can toggle the legend, switch selection modes, and submit the next minute's sample.
 - (void)testLinkedTrendLegendAndAppendInDemo {
     [self openDemo:@"图例与联动趋势"];
+    [self.app.navigationBars.buttons[@"chart-export"] tap];
+    [self.app.buttons[@"概览 · 开启调试日志"] tap];
     XCUIElement *series = self.app.buttons[@"Service A"];
     XCTAssertTrue([series waitForExistenceWithTimeout:5]);
     [series tap];
@@ -152,14 +205,43 @@
 /// Open the tree chart from the public demo menu and check that expanding a branch reveals child nodes.
 - (void)testTreeExpandsFromTheDemo {
     [self openDemo:@"可折叠树图"];
+    [self enableChartLogging];
     XCUIElement *branch = self.app.cells[@"Engineering"].firstMatch;
     XCTAssertTrue([branch waitForExistenceWithTimeout:5]);
     [branch tap];
     XCTAssertTrue([self.app.cells[@"Mobile"].firstMatch waitForExistenceWithTimeout:5]);
     [branch tap];
     XCTAssertFalse(self.app.cells[@"Mobile"].firstMatch.exists);
+    NSArray *events = [self recordedChartEvents];
+    XCTAssertTrue([events containsObject:@"expansion"]);
+    XCTAssertTrue([events containsObject:@"selection"]);
 }
 
+
+/// Exercise UIKit recognition and the chart-specific callbacks together while logging is enabled.
+- (void)testChartEvents {
+    [self openDemo:@"热力图"];
+    XCUIElement *menu = self.app.navigationBars.buttons[@"chart-export"];
+    [self enableChartLogging];
+    XCUIElement *view = [self.app descendantsMatchingType:XCUIElementTypeAny][@"chart-viewport"].firstMatch;
+    XCTAssertTrue([view waitForExistenceWithTimeout:5]);
+    XCUICoordinate *sample = [view coordinateWithNormalizedOffset:CGVectorMake(0.20, 0.12)];
+    [sample tap];
+    XCTAssertTrue([self.app.staticTexts[@"chart-data-readout"] waitForExistenceWithTimeout:5]);
+    [sample doubleTap];
+    [view pressForDuration:0.8];
+    [view pinchWithScale:1.6 velocity:1.2];
+    [view swipeLeft];
+    [view rotate:0.7 withVelocity:1.5];
+    NSArray *summary = [self recordedChartEvents];
+    for (NSString *event in @[@"tap", @"doubleTap", @"pan", @"swipe", @"longPress", @"pinch", @"rotation",
+                              @"render", @"selection", @"viewport"]) {
+        XCTAssertTrue([summary containsObject:event],@"Missing %@ in %@", event,summary);
+    }
+    [self.app.buttons[@"关闭调试日志"] tap];
+    [menu tap];
+    XCTAssertTrue([self.app.buttons[@"开启调试日志"] waitForExistenceWithTimeout:5]);
+}
 
 /// Taps, pinches, and long presses use actual UIKit hit testing and viewport behavior.
 - (void)testHeatmapReadsDataThroughPinchAndLongPress {

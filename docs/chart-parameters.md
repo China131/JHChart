@@ -25,6 +25,9 @@ Shared view properties. Use the inherited UIKit `frame`, `bounds` and `backgroun
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
+| `eventHandler` | `JHChartEventHandler` | `nil` | Receive [gestures, rendering and chart actions](chart-events.md) on the main thread. |
+| `debugEnabled` | `BOOL` | `NO` | Log each event for this chart, with or without a handler. |
+| `debugLogHandler` | `JHChartDebugLogHandler` | `nil` | Redirect diagnostic messages from `NSLog` when debugging is on. |
 | `contentInsets` | `UIEdgeInsets` | `(10, 20, 10, 10)` in top, left, bottom, right order | Plot margins on charts that use insets. Per-chart overrides are listed below. |
 | `chartOrigin` | `CGPoint` | Initially `(left inset, bounds height − bottom inset)` | Origin in view coordinates. Axis-based charts such as line and scatter recalculate it during layout or drawing. Ring and radar preserve an explicitly assigned center. |
 | `chartTitle` | `NSString *` | `nil` | Reserved metadata. Use `topDescription` for a visible line chart heading or `tableTitleString` for a table title. |

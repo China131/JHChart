@@ -49,7 +49,8 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 
 /// Draw the needle and readout separately so frequent updates can reuse the dial.
 - (void)drawRect:(CGRect)rect {
-    [_gauge drawGaugeReadout];
+    JHGaugeChart *chart = _gauge;
+    [chart performChartRender:@"needle" drawing:^{ [chart drawGaugeReadout]; }];
 }
 
 @end
@@ -91,12 +92,12 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 }
 
 /// Snapshot bounds and the reading so rotation or zoom only changes the dial projection.
-- (void)showAnimation {
+- (void)submitChartContent {
     if (!isfinite(_minimumValue) || !isfinite(_maximumValue) || _minimumValue >= _maximumValue) {
 #if DEBUG
         NSLog(@"JHGaugeChart: minimumValue must be finite and less than maximumValue");
 #endif
-        [self clear];
+        [self clearChartContent];
         return;
     }
     _renderedMinimum = _minimumValue;
@@ -169,8 +170,8 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
 }
 
 /// Clear the dial and readout.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     [self cancelChartAppearanceOnLayer:_readoutView.layer];
     _hasScale = NO;
     _renderedBands = nil;
@@ -188,8 +189,13 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     return radius;
 }
 
-/// Draw the track, bands, and ticks. Include the readout when it still shares the dial layer.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw the track, bands, and ticks. Include the readout when it still shares the dial layer.
+- (void)drawChartContentInRect:(CGRect)rect {
     if (!_hasScale) return;
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     CGPoint center;

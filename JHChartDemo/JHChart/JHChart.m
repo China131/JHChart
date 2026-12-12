@@ -48,6 +48,8 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 @property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
 @property (nonatomic) CGRect inspectionBounds;
 @property (nonatomic) BOOL presentationPending;
+@property (nonatomic, strong) JHChartEventObserver *eventObserver;
+@property (nonatomic) CGRect lastEventBounds;
 @end
 
 @implementation JHChart
@@ -154,11 +156,75 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 #pragma mark - Rendering lifecycle
 
-/// Subclasses submit their own chart content.
-- (void)showAnimation {}
+/// Changing the callback must not replace or multiply active gesture recognizers.
+- (void)setEventHandler:(JHChartEventHandler)eventHandler {
+    _eventHandler = [eventHandler copy];
+    [self updateEventObservation];
+}
+
+/// Diagnostics work without an application callback.
+- (void)setDebugEnabled:(BOOL)debugEnabled {
+    _debugEnabled = debugEnabled;
+    [self updateEventObservation];
+}
+
+/// Keep idle charts free of observation overhead and leave their own recognizers intact.
+- (void)updateEventObservation {
+    BOOL needed = _eventHandler != nil || _debugEnabled;
+    if (needed == self.observesChartEvents) return;
+    if (needed) {
+        _lastEventBounds = CGRectNull;
+        _eventObserver = [[JHChartEventObserver alloc] initWithChart:self];
+    } else {
+        [_eventObserver detach];
+        _eventObserver = nil;
+    }
+    [self chartEventObservationDidChange];
+}
+
+/// Let chart-specific handlers skip payload construction when nobody is listening.
+- (BOOL)observesChartEvents { return _eventObserver != nil; }
+
+/// Subclasses with delegate-gated hit testing can update it when observation changes.
+- (void)chartEventObservationDidChange {}
+
+/// Discrete actions have a single completed phase.
+- (void)emitChartEvent:(JHChartEventType)type details:(NSDictionary *)details {
+    [_eventObserver emit:type phase:UIGestureRecognizerStateEnded details:details];
+}
+
+/// Publish the phase only after the associated state is available.
+- (void)emitChartEvent:(JHChartEventType)type phase:(UIGestureRecognizerState)phase details:(NSDictionary *)details {
+    [_eventObserver emit:type phase:phase details:details];
+}
+
+/// Bracket a submission once, including empty input, cached paths and derived charts.
+- (void)showAnimation {
+    [_eventObserver emit:JHChartEventSubmit phase:UIGestureRecognizerStateBegan details:nil];
+    [self submitChartContent];
+    [_eventObserver emit:JHChartEventSubmit phase:UIGestureRecognizerStateEnded details:nil];
+}
+
+/// Subclasses prepare their immutable data or layer tree here.
+- (void)submitChartContent {}
+
+/// Distinguish a drawing pass from submission, which may precede or skip painting.
+- (void)performChartRender:(NSString *)source drawing:(void (^)(void))drawing {
+    if (!_eventObserver) { drawing(); return; }
+    NSDictionary *details = @{@"source":source, @"size":[NSValue valueWithCGSize:self.bounds.size]};
+    [_eventObserver emit:JHChartEventRender phase:UIGestureRecognizerStateBegan details:details];
+    drawing();
+    [_eventObserver emit:JHChartEventRender phase:UIGestureRecognizerStateEnded details:details];
+}
+
+/// Internal rebuilding must not report that the caller cleared the chart.
+- (void)clear {
+    [self clearChartContent];
+    [self emitChartEvent:JHChartEventClear details:nil];
+}
 
 /// Cancel the framework's animations and readouts while preserving caller-owned layers and animations.
-- (void)clear {
+- (void)clearChartContent {
     [self hideStatusMessage];
     _presentationPending = NO;
     [self cancelChartAppearanceOnLayer:self.layer];
@@ -182,6 +248,10 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 /// Defer the entrance animation until Auto Layout supplies the chart size.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (_eventObserver && !CGRectEqualToRect(_lastEventBounds, self.bounds)) {
+        _lastEventBounds = self.bounds;
+        [self emitChartEvent:JHChartEventLayout details:@{@"size":[NSValue valueWithCGSize:self.bounds.size]}];
+    }
     if (_statusOverlay) {
         _statusOverlay.frame = self.bounds;
         CGRect area = _statusOverlay.bounds;
@@ -263,6 +333,10 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     _selectedData = selection;
     [self displayDataSelection:selection nearPoint:point];
     if (changed && _dataSelectionHandler) _dataSelectionHandler(self, selection);
+    if (changed && _eventObserver) {
+        [self emitChartEvent:JHChartEventSelection details:@{@"source":@"readout", @"index":@(selection.index),
+             @"secondaryIndex":@(selection.secondaryIndex), @"selection":selection}];
+    }
     return YES;
 }
 
@@ -326,8 +400,11 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 
 /// Detach the reusable readout so the next selection sits above any replacement chart layers.
 - (void)clearDataSelection {
+    JHChartDataSelection *previous = _selectedData;
     _selectedData = nil;
     [_inspectionLabel removeFromSuperview];
+    if (previous && _eventObserver) [self emitChartEvent:JHChartEventDeselection
+        details:@{@"source":@"readout", @"index":@(previous.index), @"selection":previous}];
 }
 
 #pragma mark - Status and export
@@ -356,15 +433,18 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     if (loading) [_statusSpinner startAnimating];
     else [_statusSpinner stopAnimating];
     [self setNeedsLayout];
+    if (_eventObserver) [self emitChartEvent:JHChartEventStatus details:@{@"source":loading ? @"loading" : @"message"}];
 }
 
 /// Release the temporary overlay and its activity indicator together.
 - (void)hideStatusMessage {
+    if (!_statusOverlay) return;
     [_statusSpinner stopAnimating];
     [_statusOverlay removeFromSuperview];
     _statusOverlay = nil;
     _statusText = nil;
     _statusSpinner = nil;
+    if (_eventObserver) [self emitChartEvent:JHChartEventStatus details:@{@"source":@"hidden"}];
 }
 
 /// Keep snapshots within a bounded bitmap allocation and reject invalid sizes before creating a context.
@@ -381,8 +461,22 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     [self.layer renderInContext:UIGraphicsGetCurrentContext()];
 }
 
+/// Report one result per public export, even when a PNG reuses the bitmap implementation.
+- (void)reportExport:(NSString *)format success:(BOOL)success {
+    if (NSThread.isMainThread && _eventObserver) [self emitChartEvent:JHChartEventExport
+        phase:success ? UIGestureRecognizerStateEnded : UIGestureRecognizerStateFailed
+        details:@{@"source":format, @"success":@(success)}];
+}
+
 /// Capture transparent backgrounds and let the caller choose the pixel scale.
 - (UIImage *)chartImageWithScale:(CGFloat)scale {
+    UIImage *image = [self snapshotAtScale:scale];
+    [self reportExport:@"image" success:image != nil];
+    return image;
+}
+
+/// Build the bitmap without duplicating a public export event.
+- (UIImage *)snapshotAtScale:(CGFloat)scale {
     if (![self canExportAtScale:scale]) return nil;
     UIGraphicsBeginImageContextWithOptions(self.bounds.size, NO, scale);
     [self renderChartForExport];
@@ -393,30 +487,41 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 
 /// Preserve alpha when exporting a chart to PNG.
 - (NSData *)chartPNGDataWithScale:(CGFloat)scale {
-    UIImage *image = [self chartImageWithScale:scale];
-    return image ? UIImagePNGRepresentation(image) : nil;
+    UIImage *image = [self snapshotAtScale:scale];
+    NSData *data = image ? UIImagePNGRepresentation(image) : nil;
+    [self reportExport:@"png" success:data != nil];
+    return data;
 }
 
 /// Flatten transparent pixels onto white for JPEG output.
 - (NSData *)chartJPEGDataWithScale:(CGFloat)scale quality:(CGFloat)quality {
-    if (!isfinite(quality) || quality < 0 || quality > 1 || ![self canExportAtScale:scale]) return nil;
+    if (!isfinite(quality) || quality < 0 || quality > 1 || ![self canExportAtScale:scale]) {
+        [self reportExport:@"jpeg" success:NO];
+        return nil;
+    }
     UIGraphicsBeginImageContextWithOptions(self.bounds.size, YES, scale);
     [UIColor.whiteColor setFill];
     UIRectFill((CGRect){CGPointZero, self.bounds.size});
     [self renderChartForExport];
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
-    return image ? UIImageJPEGRepresentation(image, quality) : nil;
+    NSData *data = image ? UIImageJPEGRepresentation(image, quality) : nil;
+    [self reportExport:@"jpeg" success:data != nil];
+    return data;
 }
 
 /// Render one chart per PDF page at its current dimensions.
 - (NSData *)chartPDFData {
-    if (![self canExportAtScale:1]) return nil;
+    if (![self canExportAtScale:1]) {
+        [self reportExport:@"pdf" success:NO];
+        return nil;
+    }
     NSMutableData *pdf = [NSMutableData data];
     UIGraphicsBeginPDFContextToData(pdf, (CGRect){CGPointZero, self.bounds.size}, nil);
     UIGraphicsBeginPDFPage();
     [self renderChartForExport];
     UIGraphicsEndPDFContext();
+    [self reportExport:@"pdf" success:pdf.length > 0];
     return pdf;
 }
 
@@ -519,13 +624,6 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     NSDictionary *attributes = @{NSFontAttributeName:[UIFont systemFontOfSize:fontSize]};
     return [[NSString stringWithFormat:@"%@", text] boundingRectWithSize:maxSize
                                               options:options attributes:attributes context:nil].size;
-}
-
-/// Log chart view deallocation in debug builds.
-- (void)dealloc {
-#if DEBUG
-    NSLog(@"%@ has dealloc", NSStringFromClass([self class]));
-#endif
 }
 
 #pragma mark - Accessibility

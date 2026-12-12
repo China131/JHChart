@@ -48,9 +48,9 @@ typedef struct {
 }
 
 /// Compute each step's start and end before deriving the scale from the full cumulative range.
-- (void)showAnimation {
+- (void)submitChartContent {
     if (!_values.count) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     NSMutableData *data = [NSMutableData dataWithLength:_values.count * sizeof(JHWaterfallStep)];
@@ -83,8 +83,8 @@ typedef struct {
 }
 
 /// Clear submitted steps and totals while retaining input settings.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _renderedSteps = nil;
     _renderedLabels = nil;
     _runningTotals = @[];
@@ -99,8 +99,13 @@ typedef struct {
     return CGRectGetMaxY(plot) - fraction * plot.size.height;
 }
 
-/// Draw bars, connectors, and ticks together, reusing totals when the size changes.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw bars, connectors, and ticks together, reusing totals when the size changes.
+- (void)drawChartContentInRect:(CGRect)rect {
     const JHWaterfallStep *steps = _renderedSteps.bytes;
     NSUInteger count = _renderedSteps.length / sizeof(JHWaterfallStep);
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);

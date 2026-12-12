@@ -404,8 +404,8 @@ typedef struct {
 /**
  *  Clear chart content.
  */
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _displaySeries = nil;
     _submittedLeftSeries = nil;
     _submittedRightSeries = nil;
@@ -784,8 +784,13 @@ typedef struct {
     }
 }
 
-/// Draw the axes, ticks, and point labels for the current snapshot.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw the axes, ticks, and point labels for the current snapshot.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left, right = left + _xLength;
     CGFloat top = CGRectGetMinY(self.bounds) + self.contentInsets.top;
@@ -954,7 +959,7 @@ typedef struct {
 }
 
 /// Start rendering the submitted data, showing the final state immediately in static mode.
-- (void)showAnimation {
+- (void)submitChartContent {
     [self clearXRangeSelection];
     [self submitLineDataWithDuration:[self effectiveAnimationDuration]];
 }
@@ -1467,6 +1472,8 @@ typedef struct {
         _viewportEnd = end;
         _viewportDirty = YES;
         [self setNeedsLayout];
+        if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+            details:@{@"source":@"line", @"start":@(start), @"end":@(end)}];
     }
     return YES;
 }
@@ -1891,6 +1898,8 @@ static double JHLineDomainValue(id value, BOOL dates) {
     id domain = _xLabels[index];
     if (_selectionHandler) _selectionHandler(self, series, index, value);
     if (_domainSelectionHandler) _domainSelectionHandler(self, domain, values);
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"point", @"index":@(index), @"secondaryIndex":@(series), @"x":domain, @"value":@(value)}];
 }
 
 /// Clear the readout so a linked chart without a corresponding sample does not show a stale selection.
@@ -1997,8 +2006,10 @@ static double JHLineDomainValue(id value, BOOL dates) {
     if (gesture.state == UIGestureRecognizerStateBegan) {
         _rangeAnchor = CGRectContainsPoint(plot, point) ? current : NSNotFound;
     }
-    if (gesture.state == UIGestureRecognizerStateCancelled) {
+    if (gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
+        BOOL active = _rangeAnchor != NSNotFound;
         [self clearXRangeSelection];
+        if (active) [self emitChartEvent:JHChartEventRange phase:UIGestureRecognizerStateCancelled details:nil];
         return;
     }
     if (_rangeAnchor == NSNotFound || current == NSNotFound || _rangeAnchor >= _xLabels.count) return;
@@ -2007,9 +2018,13 @@ static double JHLineDomainValue(id value, BOOL dates) {
     _highlightStart = [self axisFractionAtIndex:start];
     _highlightEnd = [self axisFractionAtIndex:end];
     [self drawSelectedRange];
-    if (gesture.state == UIGestureRecognizerStateEnded && _rangeSelectionHandler) {
-        _rangeSelectionHandler(self, _xLabels[start], _xLabels[end]);
+    id lower = _xLabels[start], upper = _xLabels[end];
+    if (gesture.state == UIGestureRecognizerStateEnded) {
+        _rangeAnchor = NSNotFound;
+        if (_rangeSelectionHandler) _rangeSelectionHandler(self, lower, upper);
     }
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventRange phase:gesture.state
+        details:@{@"source":@"line", @"start":@(start), @"end":@(end), @"lower":lower, @"upper":upper}];
 }
 
 /// Provide separate legend buttons that support both touch and VoiceOver.
@@ -2063,6 +2078,8 @@ static double JHLineDomainValue(id value, BOOL dates) {
     if ([hidden containsIndex:button.tag]) [hidden removeIndex:button.tag];
     else [hidden addIndex:button.tag];
     self.hiddenSeriesIndexes = hidden;
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventLegend
+        details:@{@"source":@"series", @"index":@(button.tag), @"hidden":@([hidden containsIndex:button.tag])}];
 }
 
 /// Reproject visible series and update automatic axes and stack totals when the legend changes.

@@ -2,8 +2,22 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Only charts with an observer or diagnostics need secondary gesture recognition.
+@interface JHChartEventObserver : NSObject
+- (instancetype)initWithChart:(JHChart *)chart;
+- (void)detach;
+- (void)emit:(JHChartEventType)type phase:(UIGestureRecognizerState)phase details:(nullable NSDictionary *)details;
+@end
+
 /// Shared rendering lifecycle for chart implementations.
 @interface JHChart (RenderingInternal)
+@property (nonatomic, readonly) BOOL observesChartEvents;
+- (void)chartEventObservationDidChange;
+- (void)emitChartEvent:(JHChartEventType)type details:(nullable NSDictionary *)details;
+- (void)emitChartEvent:(JHChartEventType)type phase:(UIGestureRecognizerState)phase details:(nullable NSDictionary *)details;
+- (void)submitChartContent;
+- (void)clearChartContent;
+- (void)performChartRender:(NSString *)source drawing:(void (^)(void))drawing;
 - (NSTimeInterval)effectiveAnimationDuration;
 - (void)presentChartContent:(BOOL)hasContent;
 - (void)animateChartLayer:(CALayer *)layer;

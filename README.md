@@ -8,7 +8,7 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 [![Swift Package Manager](https://img.shields.io/badge/SwiftPM-supported-F05138)](#swift-package-manager)
 [![MIT license](https://img.shields.io/github/license/China131/JHChart)](LICENSE)
 
-[Chart gallery](#detailed-usage) · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [Interactions and animations](docs/chart-interactions.md) · [API reference](docs/chart-parameters.md)
+[Chart gallery](#detailed-usage) · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [Interactions and animations](docs/chart-interactions.md) · [Chart events](docs/chart-events.md) · [API reference](docs/chart-parameters.md)
 
 ## Detailed usage
 
@@ -406,7 +406,7 @@ func addLineChart(to container: UIView) {
 
 Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 69 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
 
-Search by the localized name, English card title or gallery filename without the extension. For example, enter `parallel` to explore filtering and export. The share button on a single UIKit chart opens the available file formats.
+Search by the localized name, English card title or gallery filename without the extension. For example, enter `parallel` to explore filtering and export. Use the action button to export a single UIKit chart or turn on [event logging](docs/chart-events.md) for an individual chart. In the SwiftUI example, touch and hold **Change data** to open the logging menu. Event callbacks and logging are available in the development version.
 
 The gallery uses the chart configurations and card layouts from the app. Run `bash docs/capture-previews.sh` with an iPhone simulator booted to refresh the full set. [UIKit examples and sample data](JHChartDemo/JHShowController.m) · [SwiftUI example](JHChartDemo/JHSwiftUIExample.swift)
 

@@ -173,8 +173,8 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 }
 
 /// Clear submitted data and layers while retaining caller settings.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     [self removeGeometryLayers];
     _renderedSamples = nil;
     _renderedLabels = nil;
@@ -190,7 +190,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
 }
 
 /// Compute the visible value domain once, including whiskers and outliers for box plots.
-- (void)showAnimation {
+- (void)submitChartContent {
     [self clearDataSelection];
     _renderedSamples = [_samples copy];
     _renderedStyle = _style;
@@ -212,7 +212,7 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
         }
     }
     if (!isfinite(lower)) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     if (lower == upper) {
@@ -434,8 +434,13 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
     }
 }
 
-/// Draw ticks in the same coordinates as the interval data.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw ticks in the same coordinates as the interval data.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = _renderedPlot;
     if (!_renderedSamples.count || CGRectIsEmpty(plot)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();

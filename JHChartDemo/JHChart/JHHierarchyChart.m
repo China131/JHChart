@@ -127,7 +127,7 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 }
 
 /// Submit the tree's display configuration and generate paths after layout supplies the actual size.
-- (void)showAnimation {
+- (void)submitChartContent {
     _renderedRoot = _root.weight > 0 ? _root : nil;
     _renderedColors = [_groupColors copy];
     _renderedStyle = _style;
@@ -138,8 +138,8 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 }
 
 /// Clear the submitted tree and paths while retaining caller input.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _renderedRoot = nil;
     _regions = nil;
     _centerRadius = 0;
@@ -280,10 +280,16 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     if (node && [delegate respondsToSelector:@selector(hierarchyChart:didSelectNode:)]) {
         [delegate hierarchyChart:self didSelectNode:node];
     }
+    if (node && self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"node", @"node":node}];
+}
+
+/// Observe actual drawing, including redraws independent of data submission.
+- (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
 }
 
 /// Draw rectangles or sectors and keep their hit areas when labels do not fit.
-- (void)drawRect:(CGRect)rect {
+- (void)drawChartContentInRect:(CGRect)rect {
     [self updateLayout];
     CGContextRef context = UIGraphicsGetCurrentContext();
     if (_showsLabels) [self prepareLabelMeasurement];

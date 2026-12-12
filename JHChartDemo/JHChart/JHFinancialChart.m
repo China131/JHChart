@@ -545,14 +545,16 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @implementation JHFinancialAnnotationView
 /// Refresh annotations independently, with the crosshair and readout drawn above them.
 - (void)drawRect:(CGRect)rect {
-    [self.chart drawAnnotations];
+    JHFinancialChart *chart = self.chart;
+    [chart performChartRender:@"annotations" drawing:^{ [chart drawAnnotations]; }];
 }
 @end
 
 @implementation JHFinancialReadoutView
 /// Update crosshairs and legends in a separate layer so tracking a touch does not redraw candles and indicator curves.
 - (void)drawRect:(CGRect)rect {
-    [self.chart drawReadout];
+    JHFinancialChart *chart = self.chart;
+    [chart performChartRender:@"crosshair" drawing:^{ [chart drawReadout]; }];
 }
 @end
 
@@ -693,6 +695,8 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _fixedPriceMaximum = maximum;
     [self updatePriceProjection];
     [self setNeedsDisplay];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":@"price", @"minimum":@(minimum), @"maximum":@(maximum)}];
     return YES;
 }
 
@@ -702,6 +706,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _fixedPriceRange = NO;
     [self updatePriceProjection];
     [self setNeedsDisplay];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport details:@{@"source":@"automaticPrice"}];
 }
 
 /// Build a reusable projection from automatic or manual bounds and keep nonpositive quotes visible.
@@ -1089,13 +1094,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 }
 
 /// Follow appended data in the latest window and preserve position when browsing history.
-- (void)showAnimation {
+- (void)submitChartContent {
     if (_hasPendingSamples) {
         NSDate *selectionDate = [self sampleAtIndex:_selectedSampleIndex].date;
         _renderedSamples = [_pendingSamples mutableCopy];
         _pendingSamples = nil;
         _hasPendingSamples = NO;
-        _historyRequest = nil;
+        [self cancelPendingHistory];
         [self rebuildDatasetsAfterPrepending:0];
         NSDate *currentDate = [self sampleAtIndex:_selectedSampleIndex].date;
         if (!currentDate || ![currentDate isEqualToDate:selectionDate]) _selectedSampleIndex = NSNotFound;
@@ -1221,11 +1226,14 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 
 /// Submit the clamped window without changing following, full-range, or zoom settings.
 - (void)applyVisibleRange:(NSRange)range {
+    BOOL changed = !NSEqualRanges(_visibleRange, range);
     _visibleRange = range;
-    if (!NSLocationInRange(_selectedSampleIndex, _visibleRange)) _selectedSampleIndex = NSNotFound;
+    if (!NSLocationInRange(_selectedSampleIndex, range)) [self selectSampleAtIndex:NSNotFound];
     [self refreshFinancialAccessibility];
     _needsScale = YES;
     [self setNeedsDisplay];
+    if (changed && self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":@"candles", @"start":@(range.location), @"length":@(range.length)}];
 }
 
 /// Aggregate candles for drawing only when they are too narrow to distinguish.
@@ -1314,10 +1322,10 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 }
 
 /// Clear rendered content and selection while retaining input and the requested window.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _showingSamples = NO;
-    _historyRequest = nil;
+    [self cancelPendingHistory];
     _panning = NO;
     _adjustingPriceAxis = NO;
     _resizingIndicatorPanel = JHFinancialIndicatorNone;
@@ -1332,11 +1340,17 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     JHFinancialSample *sample = NSLocationInRange(index, _visibleRange) ? [self sampleAtIndex:index] : nil;
     NSUInteger selection = sample ? index : NSNotFound;
     if (selection == _selectedSampleIndex) return;
+    NSUInteger previous = _selectedSampleIndex;
     _selectedSampleIndex = selection;
     [self updateSpokenCandle];
     [_readout setNeedsDisplay];
     if (sample && [_delegate respondsToSelector:@selector(financialChart:didSelectSample:index:)]) {
         [_delegate financialChart:self didSelectSample:sample index:selection];
+    }
+    if (self.observesChartEvents) {
+        if (sample) [self emitChartEvent:JHChartEventSelection
+            details:@{@"source":@"candle", @"index":@(selection), @"sample":sample}];
+        else [self emitChartEvent:JHChartEventDeselection details:@{@"source":@"candle", @"index":@(previous)}];
     }
 }
 
@@ -1423,6 +1437,8 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     if (_indicatorPanelHeights[index] == height) return YES;
     _indicatorPanelHeights[index] = height;
     [self setNeedsDisplay];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
+        details:@{@"source":@"panel", @"indicator":@(indicator), @"height":@(height)}];
     return YES;
 }
 
@@ -1596,6 +1612,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _gesturePanelHeight = panels.studies[index].size.height;
 }
 
+/// Balance the outstanding request on clear or symbol change. Late completions stay silent.
+- (void)cancelPendingHistory {
+    if (!_historyRequest) return;
+    _historyRequest = nil;
+    [self emitChartEvent:JHChartEventHistory phase:UIGestureRecognizerStateCancelled details:nil];
+}
+
 /// Request history once per drag to the historical edge and ignore responses from an old data source.
 - (void)requestOlderSamples {
     id<JHFinancialChartDelegate> delegate = _delegate;
@@ -1605,6 +1628,9 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _requestedHistoryThisPan = YES;
     NSObject *request = [NSObject new];
     _historyRequest = request;
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventHistory phase:UIGestureRecognizerStateBegan
+        details:@{@"source":@"history", @"date":date}];
+    if (_historyRequest != request) return;
     __weak JHFinancialChart *weakSelf = self;
     [delegate financialChart:self loadHistoryBeforeDate:date completion:^(NSArray<JHFinancialSample *> *samples, BOOL hasMore) {
         NSArray<JHFinancialSample *> *page = [samples copy];
@@ -1612,12 +1638,18 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
             JHFinancialChart *chart = weakSelf;
             if (!chart || chart.historyRequest != request) return;
             chart.historyRequest = nil;
-            if (!page || chart.hasPendingSamples) return;
+            if (!page || chart.hasPendingSamples) {
+                [chart emitChartEvent:JHChartEventHistory phase:chart.hasPendingSamples ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateFailed
+                    details:@{@"source":@"history", @"success":@NO}];
+                return;
+            }
             NSUInteger inserted = [chart prependSamples:page];
             // If the app already prepended the same page, the earliest date has advanced and another request is possible.
             NSDate *oldest = [chart sampleAtIndex:0].date;
             BOOL advanced = oldest && [oldest compare:date] == NSOrderedAscending;
             chart.hasMoreHistory = hasMore && page.count > 0 && (inserted > 0 || advanced);
+            if (chart.observesChartEvents) [chart emitChartEvent:JHChartEventHistory
+                details:@{@"source":@"history", @"success":@YES, @"count":@(inserted), @"hasMore":@(chart.hasMoreHistory)}];
         };
         if (NSThread.isMainThread) apply();
         else dispatch_async(dispatch_get_main_queue(), apply);
@@ -1690,8 +1722,13 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     }
 }
 
-/// Draw only the visible window and share each candle's horizontal slot across all panels.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw only the visible window and share each candle's horizontal slot across all panels.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = [self plotRect];
     if (!_visibleRange.length || CGRectIsEmpty(plot)) return;
     [self updateVisibleScaleInPlot:plot];

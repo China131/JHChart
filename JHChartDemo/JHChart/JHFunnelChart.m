@@ -47,7 +47,7 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 }
 
 /// Replace only the rendered snapshot. Missing and negative values do not affect other stage widths.
-- (void)showAnimation {
+- (void)submitChartContent {
     NSMutableData *prepared = [NSMutableData dataWithLength:_values.count * sizeof(double)];
     double *values = prepared.mutableBytes;
     double maximum = 0;
@@ -79,8 +79,8 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
 }
 
 /// Clear the rendered shapes and stage labels.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _renderedValues = nil;
     _renderedLabels = nil;
     _renderedAppearance = nil;
@@ -88,8 +88,13 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     [self setNeedsDisplay];
 }
 
-/// Draw adjacent trapezoids in one plot. Wider later stages preserve growth in the original process order.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw adjacent trapezoids in one plot. Wider later stages preserve growth in the original process order.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = JHChartInsetPlot(self.bounds, self.contentInsets);
     NSUInteger count = _renderedValues.length / sizeof(double);
     if (!count || plot.size.width <= 0 || plot.size.height <= 0) return;

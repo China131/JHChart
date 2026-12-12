@@ -32,7 +32,7 @@
 - (void)buildPlot:(CGRect)area {}
 
 /// Submit caller-owned data once and let later bounds changes reproject the same values.
-- (void)showAnimation {
+- (void)submitChartContent {
     _submittedRows = [[self snapshotRows] copy];
     _submittedPalette = [_palette copy];
     _marks = [NSMutableArray array];
@@ -42,8 +42,8 @@
 }
 
 /// Discard submitted geometry while keeping source data reusable.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _marks = nil;
     _submittedRows = @[];
     _submittedPalette = nil;
@@ -152,8 +152,13 @@
     [_marks addObject:mark];
 }
 
-/// Paint from the same cache used for hit testing.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Paint from the same cache used for hit testing.
+- (void)drawChartContentInRect:(CGRect)rect {
     [self projectIfNeeded];
     for (JHPlotMark *mark in _marks) {
         if (mark.text) [mark.text drawInRect:mark.textFrame];

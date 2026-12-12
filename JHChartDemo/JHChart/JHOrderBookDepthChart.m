@@ -1,3 +1,4 @@
+#import "JHChartRenderingInternal.h"
 #import "JHOrderBookDepthChart.h"
 #import <float.h>
 
@@ -41,7 +42,7 @@
 }
 
 /// Submit one actual cumulative value per price and use a step path for vertical jumps.
-- (void)showAnimation {
+- (void)submitChartContent {
     _cumulativeBids = [self cumulativeLevels:_bids bids:YES];
     _cumulativeAsks = [self cumulativeLevels:_asks bids:NO];
     self.bestBid = _cumulativeBids.count ? @(_cumulativeBids.firstObject.price) : nil;
@@ -84,7 +85,7 @@
         self.contentFillColorArr = @[[self.valueLineColorArr[0] colorWithAlphaComponent:0.20],
                                     [self.valueLineColorArr[1] colorWithAlphaComponent:0.20]];
     }
-    [super showAnimation];
+    [super submitChartContent];
 }
 
 /// Drop bids after passing their limit price and include asks at their limit price.
@@ -93,11 +94,11 @@
 }
 
 /// Clear cumulative data and best-price snapshots.
-- (void)clear {
+- (void)clearChartContent {
     _cumulativeBids = @[];
     _cumulativeAsks = @[];
     self.bestBid = nil;
     self.bestAsk = nil;
-    [super clear];
+    [super clearChartContent];
 }
 @end

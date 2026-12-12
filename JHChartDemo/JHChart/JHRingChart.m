@@ -132,8 +132,8 @@ typedef struct {
 }
 
 /// Remove the previous ring and labels.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _staticRenderingInputs = nil;
     [_segmentsLayer removeFromSuperlayer];
     _segmentsLayer = nil;
@@ -161,7 +161,7 @@ typedef struct {
 }
 
 /// Update the shared snapshot for segments and labels.
-- (void)showAnimation {
+- (void)submitChartContent {
     BOOL animated = [self effectiveAnimationDuration] > 0;
     NSArray *inputs = animated ? nil : [self staticRingInputs];
     if (inputs && [_staticRenderingInputs isEqualToArray:inputs]) return;
@@ -187,7 +187,7 @@ typedef struct {
         }
     }
     if (total <= 0) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     [self clearDataSelection];
@@ -431,8 +431,13 @@ typedef struct {
              font:[UIFont systemFontOfSize:fontSize]];
 }
 
-/// Sort each side's leaders by angle before laying out their labels.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Sort each side's leaders by angle before laying out their labels.
+- (void)drawChartContentInRect:(CGRect)rect {
     if (!_segmentsLayer) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     [self drawCenterTextWithContext:context];

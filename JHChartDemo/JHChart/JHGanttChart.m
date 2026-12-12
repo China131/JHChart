@@ -71,7 +71,7 @@ typedef struct {
 }
 
 /// Submit the task snapshot and span the start and end dates. Keep a nonzero date domain for a single milestone.
-- (void)showAnimation {
+- (void)submitChartContent {
     _renderedTasks = [_tasks copy];
     _renderedPredecessors = _predecessorsByTaskIndex ? [[NSDictionary alloc] initWithDictionary:_predecessorsByTaskIndex copyItems:YES] : nil;
     _taskFrames = nil;
@@ -83,7 +83,7 @@ typedef struct {
         last = fmax(last, task.endDate.timeIntervalSinceReferenceDate);
     }
     if (!isfinite(first)) {
-        [self clear];
+        [self clearChartContent];
         return;
     }
     if (first == last) {
@@ -118,8 +118,8 @@ typedef struct {
 }
 
 /// Clear the displayed chart and keep the last provided settings.
-- (void)clear {
-    [super clear];
+- (void)clearChartContent {
+    [super clearChartContent];
     _renderedTasks = nil;
     _renderedPredecessors = nil;
     _renderedFormatter = nil;
@@ -197,9 +197,12 @@ typedef struct {
 /// Return the tapped task and original index from the same rendered snapshot.
 - (void)handleTap:(UITapGestureRecognizer *)tap {
     id<JHGanttChartDelegate> delegate = self.delegate;
-    if (![delegate respondsToSelector:@selector(ganttChart:didSelectTask:index:)]) return;
     NSUInteger index = [self taskIndexAtPoint:[tap locationInView:self]];
-    if (index != NSNotFound) [delegate ganttChart:self didSelectTask:[self taskAtIndex:index] index:index];
+    if (index == NSNotFound) return;
+    JHGanttTask *task = [self taskAtIndex:index];
+    if ([delegate respondsToSelector:@selector(ganttChart:didSelectTask:index:)]) [delegate ganttChart:self didSelectTask:task index:index];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
+        details:@{@"source":@"task", @"index":@(index), @"task":task}];
 }
 
 /// Draw a finish-to-start dependency with its arrow pointing at the dependent task's start.
@@ -247,8 +250,13 @@ typedef struct {
     }
 }
 
-/// Draw dependencies, progress, and date labels in the same time coordinates.
+/// Observe actual drawing, including redraws independent of data submission.
 - (void)drawRect:(CGRect)rect {
+    [self performChartRender:@"draw" drawing:^{ [self drawChartContentInRect:rect]; }];
+}
+
+/// Draw dependencies, progress, and date labels in the same time coordinates.
+- (void)drawChartContentInRect:(CGRect)rect {
     CGRect plot = [self timelineRect];
     if (!_renderedTasks.count || CGRectIsEmpty(plot)) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
