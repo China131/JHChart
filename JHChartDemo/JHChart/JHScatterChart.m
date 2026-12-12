@@ -656,6 +656,9 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 @property (nonatomic) CGPoint renderedOrigin;
 @property (nonatomic) BOOL hasRendered;
 @property (nonatomic, copy) NSArray *renderedInputs;
+@property (nonatomic, copy) NSArray *renderedTicks;
+@property (nonatomic, copy) NSArray *renderedLevelValues;
+@property (nonatomic, copy) NSArray<UIColor *> *renderedLevelColors;
 @property (nonatomic, copy) NSArray<NSValue *> *renderedPoints;
 @property (nonatomic, copy) NSArray<NSNumber *> *renderedBubbleSizes;
 @property (nonatomic) CGFloat renderedRadius;
@@ -696,13 +699,13 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
         _minX = MIN(_minX, x);
         _maxX = MAX(_maxX, x);
     }
-    if (_bubbleSizeArray) {
+    if (_renderedBubbleSizes) {
         [self updateBubbleScale];
         return;
     }
     _minY = _bubbleInset = 0;
     CGFloat maximum = 0;
-    for (NSValue *value in _valueDataArray) {
+    for (NSValue *value in _renderedPoints) {
         CGPoint point = value.CGPointValue;
         if (isfinite(point.x) && isfinite(point.y)) maximum = MAX(maximum, point.y);
     }
@@ -721,11 +724,11 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
     _minY = 0;
     _maxY = 0;
     _maxBubbleSize = 0;
-    _bubbleInset = MIN(isfinite(_maxRadius) ? MAX(0, _maxRadius) : 0, MIN(_plotWidth, _plotHeight) / 3);
+    _bubbleInset = MIN(isfinite(_renderedRadius) ? MAX(0, _renderedRadius) : 0, MIN(_plotWidth, _plotHeight) / 3);
     CGFloat minimumX = INFINITY, maximumX = -INFINITY;
-    NSUInteger count = MIN(_valueDataArray.count, _bubbleSizeArray.count);
+    NSUInteger count = MIN(_renderedPoints.count, _renderedBubbleSizes.count);
     for (NSUInteger i = 0; i < count; i++) {
-        CGPoint point = [_valueDataArray[i] CGPointValue];
+        CGPoint point = _renderedPoints[i].CGPointValue;
         double size = [self bubbleSizeAtIndex:i];
         if (!size || !isfinite(point.x) || !isfinite(point.y)) continue;
         minimumX = MIN(minimumX, point.x);
@@ -770,14 +773,14 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// Choose the color from the Y interval, defaulting to blue when it has no configured color.
 - (UIColor *)colorForValue:(CGFloat)value {
     NSUInteger index = [self levelIndexForValue:value];
-    return index < _levelColorArray.count ? _levelColorArray[index] : UIColor.blueColor;
+    return index < _renderedLevelColors.count ? _renderedLevelColors[index] : UIColor.blueColor;
 }
 
 /// Return the original level index, using the default color when levels are disabled.
 - (NSUInteger)levelIndexForValue:(CGFloat)value {
-    if (!_levelEnable) return NSNotFound;
+    if (!_renderedLevelColors.count) return NSNotFound;
     NSUInteger index = 0;
-    while (index < _levelValueArray.count && value > [_levelValueArray[index] doubleValue]) index++;
+    while (index < _renderedLevelValues.count && value > [_renderedLevelValues[index] doubleValue]) index++;
     return index;
 }
 
@@ -786,6 +789,9 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     [super clear];
     _hasRendered = NO;
     _renderedInputs = nil;
+    _renderedTicks = nil;
+    _renderedLevelValues = nil;
+    _renderedLevelColors = nil;
     _renderedPoints = nil;
     _renderedBubbleSizes = nil;
     [_pointsLayer removeFromSuperlayer];
@@ -827,16 +833,21 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     } context:context];
 }
 
-/// Replace the previous points and determine the radius from the current Y maximum.
+/// Snapshot the point data and its encoding once, before any size-dependent projection.
 - (void)showAnimation {
+    _renderedPoints = [_valueDataArray copy] ?: @[];
+    _renderedBubbleSizes = [_bubbleSizeArray copy];
+    _renderedRadius = _maxRadius;
+    _renderedTicks = [[NSArray alloc] initWithArray:_xLineDataArray ?: @[] copyItems:YES];
+    _renderedLevelColors = _levelEnable ? ([_levelColorArray copy] ?: @[]) : @[];
+    _renderedLevelValues = _levelEnable ? [[NSArray alloc] initWithArray:_levelValueArray ?: @[] copyItems:YES] : @[];
     [self renderPoints];
     [self presentChartContent:_pointsLayer != nil];
 }
 
 /// Update coordinates, ticks, and marker layers for the current size.
 - (void)renderPoints {
-    NSArray *ticks = _xLineDataArray ? [[NSArray alloc] initWithArray:_xLineDataArray copyItems:YES] : @[];
-    NSArray *inputs = [self pointRenderingInputsWithTicks:ticks];
+    NSArray *inputs = [self pointRenderingInputs];
     CGPoint axisOrigin = CGPointMake(CGRectGetMinX(self.bounds) + self.contentInsets.left, CGRectGetMaxY(self.bounds) - self.contentInsets.bottom);
     if (_hasRendered && CGPointEqualToPoint(self.chartOrigin, axisOrigin) && [_renderedInputs isEqualToArray:inputs]) return;
 
@@ -844,22 +855,19 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     _pointsLayer = nil;
     _hasRendered = YES;
     _renderedInputs = inputs;
-    _renderedPoints = [_valueDataArray copy];
-    _renderedBubbleSizes = [_bubbleSizeArray copy];
-    _renderedRadius = _maxRadius;
     [self clearDataSelection];
     _renderedBounds = self.bounds;
-    [self updateScaleWithTicks:ticks];
+    [self updateScaleWithTicks:_renderedTicks];
     [self setNeedsDisplay];
-    if (_displayTicks.count && _valueDataArray.count >= JHDenseScatterPointCount && !CGRectIsEmpty(self.bounds)) {
+    if (_displayTicks.count && _renderedPoints.count >= JHDenseScatterPointCount && !CGRectIsEmpty(self.bounds)) {
         [self drawDensePoints];
         return;
     }
     _stampCache = nil;
     if (!_displayTicks.count) return;
 
-    for (NSUInteger i = 0; i < _valueDataArray.count; i++) {
-        CGPoint point = [_valueDataArray[i] CGPointValue];
+    for (NSUInteger i = 0; i < _renderedPoints.count; i++) {
+        CGPoint point = _renderedPoints[i].CGPointValue;
         CGRect dotBounds = [self dotBoundsForPoint:point index:i];
         if (CGRectIsNull(dotBounds)) continue;
         if (!_pointsLayer) {
@@ -873,14 +881,13 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     }
 }
 
-/// Snapshot data, positions, and colors and reuse the existing canvas and ticks for repeated submissions.
-- (NSArray *)pointRenderingInputsWithTicks:(NSArray *)ticks {
+/// Reuse the existing canvas when the submitted data and projection are unchanged.
+- (NSArray *)pointRenderingInputs {
     return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
-             @(self.contentScaleFactor), @(_maxRadius), @(_levelEnable),
+             @(self.contentScaleFactor), @(_renderedRadius),
              @[@(self.xDescTextFontSize), @(self.yDescTextFontSize), self.xAndYLineColor ?: NSNull.null],
-             [_valueDataArray copy] ?: @[], ticks,
-             _levelValueArray ? [[NSArray alloc] initWithArray:_levelValueArray copyItems:YES] : @[],
-             [_levelColorArray copy] ?: @[], _bubbleSizeArray ?: NSNull.null, self.traitCollection];
+             _renderedPoints, _renderedTicks, _renderedLevelValues, _renderedLevelColors,
+             _renderedBubbleSizes ?: NSNull.null, self.traitCollection];
 }
 
 /// Update the point canvas and ticks together when Auto Layout changes the size.
@@ -910,14 +917,12 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// Use a single layer and compact coordinate storage for dense scatter plots.
 - (void)drawDensePoints {
     NSMutableArray *colors = [NSMutableArray array];
-    if (_levelEnable) {
-        for (UIColor *color in _levelColorArray) [colors addObject:(__bridge id)color.CGColor];
-    }
+    for (UIColor *color in _renderedLevelColors) [colors addObject:(__bridge id)color.CGColor];
     NSUInteger defaultIndex = colors.count;
     [colors addObject:(__bridge id)UIColor.blueColor.CGColor];
-    NSMutableData *dots = [NSMutableData dataWithCapacity:_valueDataArray.count * sizeof(JHScatterDot)];
-    for (NSUInteger i = 0; i < _valueDataArray.count; i++) {
-        CGPoint point = [_valueDataArray[i] CGPointValue];
+    NSMutableData *dots = [NSMutableData dataWithCapacity:_renderedPoints.count * sizeof(JHScatterDot)];
+    for (NSUInteger i = 0; i < _renderedPoints.count; i++) {
+        CGPoint point = _renderedPoints[i].CGPointValue;
         CGRect bounds = [self dotBoundsForPoint:point index:i];
         if (CGRectIsNull(bounds)) continue;
         JHScatterDot dot = {bounds, MIN(defaultIndex, [self levelIndexForValue:point.y]), i};
@@ -934,7 +939,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         translucent |= alpha > 0 && alpha < 1;
         usesPattern |= CGColorGetPattern(color) != NULL;
     }
-    NSUInteger rasterThreshold = _maxRadius < 4 ? JHScatterSmallMarkerRasterThreshold : JHScatterRasterThreshold;
+    NSUInteger rasterThreshold = _renderedRadius < 4 ? JHScatterSmallMarkerRasterThreshold : JHScatterRasterThreshold;
     if (dots.length / sizeof(JHScatterDot) >= rasterThreshold && translucent && !usesPattern && colors.count <= 128) {
         if (![_stampCache.colors isEqualToArray:colors]) {
             _stampCache = [JHScatterStampCache new];
@@ -949,7 +954,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     layer.contentsScale = self.contentScaleFactor;
     layer.colors = colors;
     layer.dots = dots;
-    layer.maxRadius = _maxRadius;
+    layer.maxRadius = _renderedRadius;
     layer.stampCache = _stampCache;
     _pointsLayer = layer;
     [self.layer addSublayer:layer];

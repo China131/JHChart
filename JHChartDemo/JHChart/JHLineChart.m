@@ -21,6 +21,7 @@ static const CGFloat JHLineMarkerRadius = 2.5;
 static const NSUInteger JHLineMarkerPhases = 64;
 static const CGFloat JHMinimumAnnotationSpacing = 6;
 static const CGFloat JHMinimumTickSpacing = 2;
+static const double JHMinimumViewportSpan = 0.000001;
 
 /// Accept NSNull for missing data while preserving conversion of numbers and numeric strings.
 static double JHLineSampleValue(id sample) {
@@ -144,7 +145,7 @@ static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacin
     NSUInteger phases = JHLineMarkerPhases * JHLineMarkerPhases;
     _stamps = [NSMutableData dataWithLength:phases * _stampSize * _stampSize];
     _ready = [NSMutableData dataWithLength:phases];
-    CGContextRef scratch = CGBitmapContextCreate(NULL, _stampSize, _stampSize, 8, 0, NULL, kCGImageAlphaOnly);
+    CGContextRef scratch = CGBitmapContextCreate(NULL, _stampSize, _stampSize, 8, 0, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
     if (!scratch) return nil;
     CGContextTranslateCTM(scratch, 0, _stampSize);
     CGContextScaleCTM(scratch, 1, -1);
@@ -408,6 +409,7 @@ typedef struct {
     _displaySeries = nil;
     _submittedLeftSeries = nil;
     _submittedRightSeries = nil;
+    _xValues = nil;
     _streamX = nil;
     _streamSeries = nil;
     [self clearXRangeSelection];
@@ -627,15 +629,24 @@ typedef struct {
     [self setNeedsDisplay];
 }
 
+/// Keep the scale paired with the series and stacked totals used by the current plot.
+- (void)refreshSubmittedYTicks {
+    if (!_customYScale) {
+        [self updateYScaleForLeftSeries:_submittedLeftSeries rightSeries:_submittedRightSeries stack:_cachedViewportStacks];
+    }
+    _displayYTicks = [[NSArray alloc] initWithArray:_yLineDataArr ?: @[] copyItems:YES];
+}
+
 /// Keep explicit ticks on refresh. Clear them to restore automatic ticks.
 - (void)setYLineDataArr:(NSArray *)ticks {
     _yLineDataArr = [ticks copy];
     _customYScale = ticks.count > 0;
-    if (!_customYScale) [self updateYScale];
     if (_displaySeries) {
-        _displayYTicks = [[NSArray alloc] initWithArray:_yLineDataArr ?: @[] copyItems:YES];
+        [self refreshSubmittedYTicks];
         _viewportDirty = YES;
         [self setNeedsLayout];
+    } else {
+        [self updateYScale];
     }
     [self setNeedsDisplay];
 }
@@ -976,8 +987,7 @@ typedef struct {
     for (NSArray *series in right) [visible addObject:[_hiddenSeriesIndexes containsIndex:visible.count] ? @[] : series];
     _displaySeries = visible;
     _cachedViewportStacks = [self stackedAreaValuesForSeries:_submittedLeftSeries labelCount:_xLabels.count];
-    if (!_customYScale) [self updateYScaleForLeftSeries:_submittedLeftSeries rightSeries:right stack:_cachedViewportStacks];
-    _displayYTicks = [[NSArray alloc] initWithArray:_yLineDataArr ?: @[] copyItems:YES];
+    [self refreshSubmittedYTicks];
     _accessibilitySampleIndex = -1;
     _viewportRawValues = nil;
     _viewportBlocks = nil;
@@ -1451,7 +1461,7 @@ typedef struct {
 
 /// Coalesce gesture events within a frame and preserve the global Y-axis scale.
 - (BOOL)setViewportFromFraction:(double)start toFraction:(double)end {
-    if (!isfinite(start) || !isfinite(end) || start < 0 || end > 1 || end - start < 0.000001) return NO;
+    if (!isfinite(start) || !isfinite(end) || start < 0 || end > 1 || end - start < JHMinimumViewportSpan) return NO;
     if (_viewportStart != start || _viewportEnd != end) {
         _viewportStart = start;
         _viewportEnd = end;
@@ -1927,7 +1937,9 @@ static double JHLineDomainValue(id value, BOOL dates) {
 - (BOOL)selectXRangeFrom:(id)lower to:(id)upper {
     [self layoutIfNeeded];
     double first = [self fractionForDomainValue:lower], last = [self fractionForDomainValue:upper];
-    if (!isfinite(first) || !isfinite(last) || first > last || last < 0 || first > 1) {
+    double visibleStart = _enablesViewportInteraction ? _viewportStart : 0;
+    double visibleEnd = _enablesViewportInteraction ? _viewportEnd : 1;
+    if (!isfinite(first) || !isfinite(last) || first > last || last < visibleStart || first > visibleEnd) {
         [self clearXRangeSelection];
         return NO;
     }
@@ -2110,6 +2122,21 @@ static NSArray *JHLineStreamBatch(NSArray *batch) {
     _xLineDataArr = [labels copy];
 }
 
+/// Reuse the original X value at a sample boundary to avoid round-off across successive appends.
+- (double)streamValueAtFraction:(double)fraction dates:(BOOL)dates {
+    if (fraction == 0) return JHLineDomainValue(_streamX.firstObject, dates);
+    if (fraction == 1) return JHLineDomainValue(_streamX.lastObject, dates);
+    if (_continuousCoordinates && [_xLabels isEqualToArray:_streamX]) {
+        NSUInteger index = [self axisIndexForFraction:fraction upper:NO];
+        if (index < _streamX.count && [self axisFractionAtIndex:index] == fraction) {
+            return JHLineDomainValue(_streamX[index], dates);
+        }
+    }
+    double first = JHLineDomainValue(_streamX.firstObject, dates);
+    double last = JHLineDomainValue(_streamX.lastObject, dates);
+    return first * (1 - fraction) + last * fraction;
+}
+
 /// Write only the new batch and drop the oldest samples together when capacity is exceeded.
 - (BOOL)appendXValues:(NSArray *)xValues seriesValues:(NSArray<NSArray *> *)seriesValues {
     if (!xValues.count || !seriesValues.count || [self hasNegativeX] || [self hasRightAxis]) return NO;
@@ -2151,11 +2178,9 @@ static NSArray *JHLineStreamBatch(NSArray *batch) {
         _valueArr = series;
         _xValues = _streamX;
     }
-    double first = JHLineDomainValue(_streamX.firstObject, dates), last = JHLineDomainValue(_streamX.lastObject, dates);
-    double span = _viewportEnd - _viewportStart;
     BOOL following = _followsLatestSamples && _viewportEnd == 1;
-    double visibleStart = first * (1 - _viewportStart) + last * _viewportStart;
-    double visibleEnd = first * (1 - _viewportEnd) + last * _viewportEnd;
+    double visibleStart = [self streamValueAtFraction:_viewportStart dates:dates];
+    double visibleEnd = [self streamValueAtFraction:_viewportEnd dates:dates];
     [_streamX addObjectsFromArray:newX];
     for (NSUInteger i = 0; i < _streamSeries.count; i++) [_streamSeries[i] addObjectsFromArray:newSeries[i]];
     NSUInteger expiredCount = 0;
@@ -2166,16 +2191,24 @@ static NSArray *JHLineStreamBatch(NSArray *batch) {
         for (NSMutableArray *series in _streamSeries) [series removeObjectsInRange:expired];
     }
     [self appendStreamLabels:newX.count afterSamples:oldCount dropping:expiredCount];
-    first = JHLineDomainValue(_streamX.firstObject, dates);
-    double newLast = JHLineDomainValue(_streamX.lastObject, dates);
-    if (newLast == first) {
+    double first = JHLineDomainValue(_streamX.firstObject, dates);
+    double domain = JHLineDomainValue(_streamX.lastObject, dates) - first;
+    if (domain == 0) {
         _viewportStart = 0;
         _viewportEnd = 1;
-    } else if (isfinite(visibleStart) && isfinite(visibleEnd) && isfinite(newLast - first) && (span < 1 || !following)) {
-        double width = MAX(0.000001, MIN(1, (visibleEnd - visibleStart) / (newLast - first)));
-        double start = following ? 1 - width : MAX(0, MIN(1 - width, (visibleStart - first) / (newLast - first)));
-        _viewportStart = start;
-        _viewportEnd = following ? 1 : MIN(1, start + width);
+    } else if (isfinite(visibleStart) && isfinite(visibleEnd) && isfinite(domain) && (_viewportStart > 0 || !following)) {
+        double width = visibleEnd - visibleStart;
+        if (following) {
+            _viewportStart = MAX(0, MIN(1 - JHMinimumViewportSpan, (domain - width) / domain));
+            _viewportEnd = 1;
+        } else if (visibleStart < first) {
+            _viewportStart = 0;
+            _viewportEnd = MAX(JHMinimumViewportSpan, MIN(1, width / domain));
+        } else {
+            // Project each endpoint independently to preserve the inclusive right edge.
+            _viewportStart = MIN(1 - JHMinimumViewportSpan, (visibleStart - first) / domain);
+            _viewportEnd = MAX(_viewportStart + JHMinimumViewportSpan, (visibleEnd - first) / domain);
+        }
     }
     [self clearXRangeSelection];
     [self submitLineDataWithDuration:0];

@@ -533,7 +533,7 @@ Call `regionsFromGeoJSONData:identifierProperty:error:` on `JHMapRegion` to pars
 | `hiddenSeriesIndexes` | Hides series by original index. Automatic axes and stacks use the visible series. |
 | `showsAllSeriesInSelection`, `domainSelectionHandler` | Shows the visible readings together at a selected sample. The callback reports the original X and a dictionary keyed by series index. |
 | `enablesRangeSelection`, `rangeSelectionHandler` | Uses single-finger drag to select an inclusive range while viewport interaction is on. |
-| `selectXValue:`, `selectXRangeFrom:to:`, `clearXRangeSelection` | Applies selections by numeric or date coordinates without sending callbacks. Point selection uses the nearest visible sample. |
+| `selectXValue:`, `selectXRangeFrom:to:`, `clearXRangeSelection` | Applies selections by numeric or date coordinates without sending callbacks. Point selection uses the nearest visible sample. A range must overlap the visible window, including its endpoints. An invalid or disjoint range clears the highlight and returns `NO`. |
 | `appendXValues:seriesValues:`, `replaceLatestSampleValues:` | Updates continuous-X series on the main thread. Uses the single-axis layout with nonnegative X direction, including signed Y. Values can include `NSNull`. |
 | `streamCapacity`, `followsLatestSamples` | Optional retained-sample limit and follow mode for an already right-aligned chart. A zero capacity retains the entire series. |
 

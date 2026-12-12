@@ -290,6 +290,7 @@ Call this Swift function after layout to draw the gallery’s monthly revenue tr
 import JHChart
 import UIKit
 
+@MainActor
 func addLineChart(to container: UIView) {
     let chart = JHLineChart(frame: container.bounds.insetBy(dx: 16, dy: 16))
     chart.autoresizingMask = [.flexibleWidth, .flexibleHeight]

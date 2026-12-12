@@ -115,7 +115,7 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
     else if (!sameDial || !isfinite(_displayedValue) || [self effectiveAnimationDuration] <= 0) {
         [self cancelChartAppearanceOnLayer:_readoutView.layer];
     }
-    if (!sameDial) [self presentChartContent:YES];
+    if (!sameDial || [self effectiveAnimationDuration] <= 0) [self presentChartContent:YES];
 }
 
 /// Redraw the dial only when the value range, bands, ticks, or viewport changes.

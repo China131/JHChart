@@ -307,7 +307,7 @@ typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, 
 @property (nonatomic, copy) JHLineChartRangeSelectionHandler rangeSelectionHandler;
 /// Selects the nearest visible numeric or date sample without sending callbacks. Clears the point on failure.
 - (BOOL)selectXValue:(id)xValue;
-/// Highlights the intersection of the closed domain range and the visible window. Clears the range on failure.
+/// Highlights the visible part of the closed range. An invalid or disjoint range clears the highlight and returns NO.
 - (BOOL)selectXRangeFrom:(id)lower to:(id)upper;
 - (void)clearXRangeSelection;
 

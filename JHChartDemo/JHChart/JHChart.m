@@ -291,10 +291,8 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 
 /// Prefer placing the readout above the touch and keep it inside the visible area.
 - (void)displayDataSelection:(JHChartDataSelection *)selection nearPoint:(CGPoint)point {
-    if (!_inspectionLabel) {
-        _inspectionLabel = [self makeInspectionLabel];
-        [self addSubview:_inspectionLabel];
-    }
+    if (!_inspectionLabel) _inspectionLabel = [self makeInspectionLabel];
+    if (!_inspectionLabel.superview) [self addSubview:_inspectionLabel];
     _inspectionLabel.text = JHChartReadoutText(selection);
     CGRect visibleBounds = [self visibleReadoutBounds];
     if (CGRectIsEmpty(visibleBounds) || visibleBounds.size.width <= 8 || visibleBounds.size.height <= 8) {
@@ -313,10 +311,10 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     _inspectionLabel.hidden = NO;
 }
 
-/// Clear the readout without changing the source data.
+/// Detach the reusable readout so the next selection sits above any replacement chart layers.
 - (void)clearDataSelection {
     _selectedData = nil;
-    _inspectionLabel.hidden = YES;
+    [_inspectionLabel removeFromSuperview];
 }
 
 #pragma mark - Drawing helpers

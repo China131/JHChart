@@ -388,7 +388,7 @@ static JHFinancialIndicatorValues *FinancialIndicators(JHFinancialChart *chart) 
 static BOOL FinancialIndicatorCrossesIndex(JHFinancialChart *chart, JHFinancialIndicatorSeries *series,
                                             NSUInteger index, NSUInteger stride) {
     uint8_t pixels[120] = {0};
-    CGContextRef context = CGBitmapContextCreate(pixels, 1, sizeof(pixels), 8, 1, NULL, kCGImageAlphaOnly);
+    CGContextRef context = CGBitmapContextCreate(pixels, 1, sizeof(pixels), 8, 1, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
     if (!context) return NO;
     CGContextTranslateCTM(context, -(CGFloat)(3 * index + 1), 0);
     CGRect plot = CGRectMake(0, 0, chart.visibleRange.length * 3, sizeof(pixels));
@@ -7731,6 +7731,184 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     chart.maximumValue = 120;
     [chart showAnimation];
     XCTAssertNil([readout.layer animationForKey:@"JHChart.appearance"]);
+}
+
+/// A cleared stream accepts a new domain, even when its coordinates precede the previous batch.
+- (void)testClearedLineAcceptsNewStream {
+    JHLineChart *chart = [self lineChart];
+    XCTAssertTrue(([chart appendXValues:@[@3, @4] seriesValues:@[@[@30, @40]]]));
+    [chart clear];
+    XCTAssertEqual(chart.xValues.count, 0u);
+    XCTAssertTrue(([chart appendXValues:@[@1, @2] seriesValues:@[@[@10, @20]]]));
+    XCTAssertEqualObjects(chart.xValues, (@[@1, @2]));
+    XCTAssertEqualObjects(chart.valueArr, (@[@[@10, @20]]));
+}
+
+/// Automatic ticks must still describe the displayed series until the next submission.
+- (void)testLineAutoScaleUsesSubmittedSeries {
+    JHLineChart *chart = [self lineChart];
+    chart.valueArr = @[@[@2, @4, @5]];
+    [chart showAnimation];
+    NSArray *ticks = chart.yLineDataArr;
+    NSArray *points = [chart valueForKey:@"pointSeries"];
+    chart.yLineDataArr = @[@0, @20];
+    [chart layoutIfNeeded];
+    chart.valueArr = @[@[@2000, @4000, @5000]];
+    chart.yLineDataArr = nil;
+    [chart layoutIfNeeded];
+    XCTAssertEqualObjects(chart.yLineDataArr, ticks);
+    XCTAssertEqualObjects([chart valueForKey:@"pointSeries"], points);
+    [chart showAnimation];
+    XCTAssertGreaterThanOrEqual([chart.yLineDataArr.lastObject doubleValue], 5000);
+}
+
+/// Appending outside a historical window must preserve both endpoints of the closed interval.
+- (void)testLineAppendKeepsWindowEndpoints {
+    JHLineChart *chart = [self lineChart];
+    chart.enablesViewportInteraction = YES;
+    XCTAssertTrue(([chart appendXValues:@[@0, @2, @9, @10] seriesValues:@[@[@1, @2, @3, @4]]]));
+    XCTAssertTrue([chart setViewportFromFraction:0.2 toFraction:0.9]);
+    XCTAssertTrue([chart selectXValue:@9]);
+    XCTAssertTrue(([chart appendXValues:@[@11] seriesValues:@[@[@5]]]));
+    XCTAssertTrue([chart selectXValue:@2]);
+    XCTAssertTrue([chart selectXValue:@9]);
+    XCTAssertFalse([chart selectXValue:@10]);
+
+    // Several fractions lose a bit when converted back to their original X value.
+    [chart clear];
+    XCTAssertTrue(([chart appendXValues:@[@0, @7, @15, @20] seriesValues:@[@[@1, @2, @3, @4]]]));
+    XCTAssertTrue([chart setViewportFromFraction:7.0 / 20 toFraction:15.0 / 20]);
+    for (NSUInteger x = 21; x <= 30; x++) {
+        XCTAssertTrue([chart appendXValues:@[@(x)] seriesValues:@[@[@5]]]);
+        XCTAssertTrue([chart selectXValue:@7], @"After appending %@", @(x));
+        XCTAssertTrue([chart selectXValue:@15], @"After appending %@", @(x));
+    }
+}
+
+/// A disjoint range clears an earlier highlight. A single shared endpoint is visible.
+- (void)testLinkedRangeRequiresVisibleIntersection {
+    JHLineChart *chart = [self lineChart];
+    chart.enablesViewportInteraction = YES;
+    chart.xValues = @[@0, @25, @50, @75, @100];
+    chart.valueArr = @[@[@1, @2, @3, @4, @5]];
+    [chart showAnimation];
+    XCTAssertTrue([chart setViewportFromFraction:0.5 toFraction:0.75]);
+    XCTAssertTrue([chart selectXRangeFrom:@25 to:@50]);
+    XCTAssertTrue([chart selectXRangeFrom:@60 to:@100]);
+    XCTAssertFalse([chart selectXRangeFrom:@0 to:@25]);
+    XCTAssertNil([chart valueForKey:@"rangeLayer"]);
+    XCTAssertFalse([chart selectXRangeFrom:@76 to:@100]);
+    XCTAssertTrue([chart setViewportFromFraction:0 toFraction:1]);
+    [chart layoutIfNeeded];
+    XCTAssertNil([chart valueForKey:@"rangeLayer"]);
+}
+
+/// Resizing reprojects the submitted points, ticks, and styles in both rendering modes.
+- (void)testScatterResizePreservesSubmittedData {
+    for (NSNumber *count in @[@1, @130]) {
+        JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+        chart.animationDuration = 0;
+        chart.contentInsets = UIEdgeInsetsZero;
+        chart.xLineDataArray = @[@0, @10];
+        NSMutableArray *points = [NSMutableArray array];
+        for (NSUInteger i = 0; i < count.unsignedIntegerValue; i++) {
+            [points addObject:[NSValue valueWithCGPoint:CGPointMake(5, 10)]];
+        }
+        chart.valueDataArray = points;
+        [chart showAnimation];
+        [chart layoutIfNeeded];
+        XCTAssertEqualObjects([chart dataSelectionAtPoint:CGPointMake(145, 10)].readings[@"Y"], @10);
+        [points removeAllObjects];
+        [points addObject:[NSValue valueWithCGPoint:CGPointMake(10, 100)]];
+        chart.xLineDataArray = @[@0, @20];
+        chart.levelEnable = YES;
+        chart.levelColorArray = @[UIColor.redColor];
+        chart.frame = CGRectMake(0, 0, 400, 200);
+        [chart layoutIfNeeded];
+        CGPoint center = CGPointMake(195, 10);
+        JHChartDataSelection *hit = [chart dataSelectionAtPoint:center];
+        XCTAssertEqualObjects(hit.readings[@"Y"], @10);
+        XCTAssertEqual(hit.index, count.unsignedIntegerValue - 1);
+        XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer, center));
+        [chart showAnimation];
+        XCTAssertEqualObjects([chart dataSelectionAtPoint:center].readings[@"Y"], @100);
+        XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer, center));
+    }
+}
+
+/// A pending change to scatter mode must not remove bubble scale, radii or size readings on resize.
+- (void)testBubbleResizeKeepsSubmittedSizes {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.valueDataArray = @[[NSValue valueWithCGPoint:CGPointMake(5, 10)]];
+    chart.bubbleSizeArray = @[@20];
+    chart.maxRadius = 20;
+    [chart showAnimation];
+    chart.bubbleSizeArray = nil;
+    chart.maxRadius = 0;
+    chart.frame = CGRectMake(0, 0, 400, 200);
+    [chart layoutIfNeeded];
+    CGPoint edge = CGPointMake(211, 30);
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:edge].readings[@"Size"], @20);
+    [chart showAnimation];
+    XCTAssertNil([chart dataSelectionAtPoint:edge]);
+}
+
+/// Inspect the rendered pixel so a reused label cannot be covered by a new histogram layer.
+- (void)testHistogramReadoutStaysAboveRefreshedBars {
+    JHHistogramChart *chart = [[JHHistogramChart alloc] initWithFrame:CGRectMake(0, 0, 400, 300)];
+    chart.animationDuration = 0;
+    chart.barColor = UIColor.redColor;
+    chart.binEdges = @[@0, @1];
+    for (NSArray *samples in @[@[@0.5], @[@0.4, @0.7]]) {
+        chart.samples = samples;
+        [chart showAnimation];
+        [chart layoutIfNeeded];
+        XCTAssertTrue([chart selectDataAtPoint:CGPointMake(200, 230)]);
+        UILabel *label = [chart valueForKey:@"inspectionLabel"];
+        [label.layer displayIfNeeded];
+        CGPoint center = CGPointMake(CGRectGetMidX(label.frame), CGRectGetMidY(label.frame));
+        ChartPixel pixel = PixelInChartLayer(chart.layer, center);
+        XCTAssertGreaterThan(pixel.green, 0);
+    }
+}
+
+/// VoiceOver skips holes in both directions, retaining the last valid selection at an edge.
+- (void)testFinancialVoiceOverSkipsMissingCandles {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0, 0, 390, 320)];
+    NSArray *series = FinancialSamples(6);
+    NSArray *sparse = @[NSNull.null, series[1], NSNull.null, NSNull.null, series[4], NSNull.null];
+    [chart resetWithSamples:sparse];
+    [chart accessibilityIncrement];
+    XCTAssertEqual(chart.selectedSampleIndex, 1u);
+    [chart accessibilityIncrement];
+    XCTAssertEqual(chart.selectedSampleIndex, 4u);
+    [chart accessibilityIncrement];
+    XCTAssertEqual(chart.selectedSampleIndex, 4u);
+    [chart accessibilityDecrement];
+    XCTAssertEqual(chart.selectedSampleIndex, 1u);
+    [chart selectSampleAtIndex:NSNotFound];
+    [chart accessibilityDecrement];
+    XCTAssertEqual(chart.selectedSampleIndex, 4u);
+    chart.visibleRange = NSMakeRange(2, 2);
+    [chart accessibilityIncrement];
+    XCTAssertEqual(chart.selectedSampleIndex, NSNotFound);
+}
+
+/// A value-only submission with animations disabled must stop an ongoing dial fade.
+- (void)testGaugeImmediateUpdateStopsDialFade {
+    XCTSkipIf(UIAccessibilityIsReduceMotionEnabled() || !UIView.areAnimationsEnabled, @"Animations are disabled");
+    JHGaugeChart *chart = [[JHGaugeChart alloc] initWithFrame:CGRectMake(0, 0, 320, 240)];
+    chart.animationDuration = 10;
+    chart.value = 30;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    XCTAssertNotNil([chart.layer animationForKey:@"JHChart.appearance"]);
+    chart.animationDuration = 0;
+    chart.value = 60;
+    [chart showAnimation];
+    DisplayGauge(chart);
+    XCTAssertNil([chart.layer animationForKey:@"JHChart.appearance"]);
 }
 
 /// Each previously static chart can install and cancel its own entrance animation.

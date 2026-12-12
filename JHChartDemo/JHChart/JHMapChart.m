@@ -145,7 +145,8 @@ typedef struct {
 /// Store separate even-odd fill and outline coverage for the same projected path so colors can be updated independently.
 static CGImageRef JHMapCreateCoverage(CGPathRef path, CGRect frame, CGSize pixels, CGFloat scale,
                                      CGAffineTransform projection, BOOL border) CF_RETURNS_RETAINED {
-    CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)pixels.width, (size_t)pixels.height, 8, 0, NULL, kCGImageAlphaOnly);
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)pixels.width, (size_t)pixels.height, 8, 0, NULL,
+                                                (CGBitmapInfo)kCGImageAlphaOnly);
     if (!bitmap) return NULL;
     CGContextTranslateCTM(bitmap, 0, pixels.height);
     CGContextScaleCTM(bitmap, scale, -scale);

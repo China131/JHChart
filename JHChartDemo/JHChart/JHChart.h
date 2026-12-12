@@ -34,6 +34,9 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
 
 #define weakSelf(weakSelf)  __weak typeof(self) weakself = self;
 #define XORYLINEMAXSIZE CGSizeMake(CGFLOAT_MAX,30)
+
+NS_ASSUME_NONNULL_BEGIN
+
 @interface JHChart : UIView
 
 
@@ -56,7 +59,7 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
  *  Name of chart. The name is generally not displayed, just reserved fields
  *  Chart name.
  */
-@property (copy, nonatomic) NSString * chartTitle;
+@property (copy, nonatomic, nullable) NSString *chartTitle;
 
 
 /**
@@ -189,10 +192,12 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
                    position:(CGFloat (^)(NSUInteger index))position
                     context:(CGContextRef)context;
 /// Optional VoiceOver summary and names. Configure these before calling showAnimation.
-@property (nonatomic, copy) NSString *chartAccessibilitySummary;
-@property (nonatomic, copy) NSString *chartAccessibilityXTitle;
-@property (nonatomic, copy) NSString *chartAccessibilityYTitle;
-@property (nonatomic, copy) NSArray<NSString *> *chartAccessibilitySeriesNames;
+@property (nonatomic, copy, nullable) NSString *chartAccessibilitySummary;
+@property (nonatomic, copy, nullable) NSString *chartAccessibilityXTitle;
+@property (nonatomic, copy, nullable) NSString *chartAccessibilityYTitle;
+@property (nonatomic, copy, nullable) NSArray<NSString *> *chartAccessibilitySeriesNames;
 /// A caller-supplied descriptor can also be assigned on supported systems.
-@property (nonatomic, strong) AXChartDescriptor *accessibilityChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0));
+@property (nonatomic, strong, nullable) AXChartDescriptor *accessibilityChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0));
 @end
+
+NS_ASSUME_NONNULL_END

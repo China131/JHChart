@@ -72,7 +72,7 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
                                     const JHSankeyRibbonPaint *ribbons, NSUInteger count) CF_RETURNS_RETAINED {
     size_t width = (size_t)round(frame.size.width * scale);
     size_t height = (size_t)round(frame.size.height * scale);
-    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, 0, space, kCGImageAlphaPremultipliedLast);
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     if (!bitmap) return NULL;
     CGContextTranslateCTM(bitmap, 0, height);
     CGContextScaleCTM(bitmap, scale, -scale);

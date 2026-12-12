@@ -2273,13 +2273,17 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
 /// Browse backward from the latest visible record.
 - (void)accessibilityDecrement { [self browseCandle:-1]; }
 
-/// Use the same selection entry point as touch input.
+/// Skip gaps in legacy data and retain the current reading at either edge of the window.
 - (void)browseCandle:(NSInteger)direction {
     if (!_visibleRange.length) return;
     NSInteger first = _visibleRange.location, last = NSMaxRange(_visibleRange) - 1;
     NSInteger target = _selectedSampleIndex == NSNotFound ? (direction > 0 ? first : last)
-        : MAX(first, MIN(last, (NSInteger)_selectedSampleIndex + direction));
-    [self selectSampleAtIndex:(NSUInteger)target];
+        : (NSInteger)_selectedSampleIndex + direction;
+    for (; target >= first && target <= last; target += direction) {
+        if (![self sampleAtIndex:(NSUInteger)target]) continue;
+        [self selectSampleAtIndex:(NSUInteger)target];
+        return;
+    }
 }
 
 /// Expose the visible close-price time series to the audio graph.
