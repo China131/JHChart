@@ -2,11 +2,15 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/China131/JHChart/releases)
 
-## Unreleased
+## 2.4.0 (2026-12-12)
 
-- Added 23 [examples and chart modes](docs/extended-charts.md) for composition, compact trends, relationships, statistics and synthetic candles.
-- Added readout formatting, loading and empty states, image and PDF snapshots, and CSV export.
-- Added catalog search and a share menu to the Demo App. The [gallery](README.md#detailed-usage) includes all 76 previews.
+- Added 23 [examples and chart modes](docs/extended-charts.md), including percentage and variable-width columns, sparklines, parallel coordinates, ternary plots and chord diagrams.
+- Added linear regression for scatter plots, pairwise correlation heatmaps and [Heikin-Ashi and Renko transformations](docs/extended-charts.md#derived-candles).
+- Added custom readouts, loading and empty states, and [PNG, JPEG, PDF and CSV export](docs/extended-charts.md#export-and-presentation).
+- Added search and sharing to the Demo App. The [gallery](README.md#detailed-usage) now includes 76 previews.
+- Fixed pie slice seams, compact layouts, streaming boundaries, data refresh and VoiceOver navigation. Improved rendering for dense datasets.
+
+[GitHub release](https://github.com/China131/JHChart/releases/tag/v2.4.0) · [Compare 2.3.0 to 2.4.0](https://github.com/China131/JHChart/compare/v2.3.0...v2.4.0)
 
 ## 2.3.0 (2026-12-10)
 

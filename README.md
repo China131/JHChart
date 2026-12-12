@@ -14,7 +14,7 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 
 [Common charts](#common-charts) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
 
-Each card comes from the runnable Demo App. Select a chart for sample data and code. See [extended charts](docs/extended-charts.md) for the 23 new examples in this checkout and [export options](docs/extended-charts.md#export-and-presentation) for PNG, JPEG, PDF and CSV. These additions are unreleased.
+Each card comes from the runnable Demo App. Select a chart for sample data and code. See [extended charts](docs/extended-charts.md) for the 23 examples added in 2.4.0 and [export options](docs/extended-charts.md#export-and-presentation) for PNG, JPEG, PDF and CSV.
 
 ### Common charts
 
@@ -341,7 +341,7 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 
 ### Swift Package Manager
 
-In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.3.0`, and add the **JHChart** product to your target.
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.4.0`, and add the **JHChart** product to your target.
 
 SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+.
 
@@ -350,7 +350,7 @@ SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+.
 Add the GitHub release tag to your Podfile, then run `pod install`. The podspec declares iOS 8.0 as its minimum deployment target.
 
 ```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.3.0'
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.4.0'
 ```
 
 For manual integration, add the [library source folder](JHChartDemo/JHChart) to your target.
@@ -412,7 +412,7 @@ The gallery uses the chart configurations and card layouts from the app. Run `ba
 
 ## Version history
 
-Version 2.3.0 adds linked and streaming time series, eight chart types, shared data inspection, and a scrollable zoom viewport.
+Version 2.4.0 adds compact trends, composition and multivariate charts, regression and correlation analysis, Heikin-Ashi and Renko candles, and image, PDF and CSV export. [Release notes](CHANGELOG.md#240-2026-12-12)
 
 [Full version history](CHANGELOG.md) · [GitHub Releases](https://github.com/China131/JHChart/releases) · [Rendering benchmarks](benchmarks/README.md)
 
