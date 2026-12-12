@@ -99,7 +99,7 @@
 - (void)selectRow:(UITapGestureRecognizer *)tap {
     NSUInteger row = [self displayRowAtPoint:[tap locationInView:self]];
     if (row == NSNotFound) {
-        BOOL visible = _readout && !_readout.hidden;
+        BOOL visible = _readout && (!_readout.hidden || self.tooltipViewProvider != nil);
         _readout.hidden = YES;
         if (visible && self.observesChartEvents) [self emitChartEvent:JHChartEventDeselection details:@{@"source":@"item"}];
         return;
@@ -122,7 +122,7 @@
     _readout.text = isfinite(change) ?
         [NSString localizedStringWithFormat:@"%@   %.6g → %.6g   (%+.6g)", item.title, item.firstValue, item.secondValue, change] :
         [NSString localizedStringWithFormat:@"%@   %.6g → %.6g", item.title, item.firstValue, item.secondValue];
-    _readout.hidden = NO;
+    _readout.hidden = self.tooltipViewProvider != nil;
     NSUInteger index = _displayIndexes[row].unsignedIntegerValue;
     if (_itemSelectionHandler) _itemSelectionHandler(self, index, item);
     if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
@@ -180,5 +180,20 @@
                         width:width labelOffset:4 position:^CGFloat(NSUInteger index) {
         return left + width * (ticks ? index / (CGFloat)ticks : 0.5);
     } context:context];
+}
+
+/// Attach to the second endpoint and preserve input order when invalid rows are skipped.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect body = [self bodyRect];
+    if (!_displayItems.count || CGRectIsEmpty(body)) return;
+    CGFloat left = body.origin.x + body.size.width*0.26;
+    CGFloat width = MAX(0,CGRectGetMaxX(body)-left-7);
+    double span = _maximum-_minimum;
+    for (NSUInteger row = 0; row < _displayItems.count; row++) {
+        double value = _displayItems[row].secondValue;
+        CGFloat x = left + width*(span ? (value/_unit-_minimum)/span : 0.5);
+        CGFloat y = body.origin.y+(row+0.5)*body.size.height/_displayItems.count;
+        [layout addIndex:_displayIndexes[row].unsignedIntegerValue point:CGPointMake(x,y) value:value];
+    }
 }
 @end

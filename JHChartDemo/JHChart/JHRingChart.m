@@ -472,4 +472,18 @@ typedef struct {
     return nil;
 }
 
+/// Follow each arc's centerline, excluding the gap between adjacent segments.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (!_segmentsLayer || _radius <= 0 || _renderedRingWidth <= 0) return;
+    double start = -M_PI_2;
+    for (NSUInteger i = 0; i < _renderedValues.count; i++) {
+        double value = _renderedValues[i].doubleValue;
+        if (value <= 0) continue;
+        double span = [self angleForValue:value];
+        CGFloat mid = start + span/2;
+        CGPoint p = CGPointMake(_renderedOrigin.x + _radius*cos(mid),_renderedOrigin.y + _radius*sin(mid));
+        [layout addIndex:i point:p value:i < _rawSegmentValues.count ? [_rawSegmentValues[i] doubleValue] : value];
+        start += span + _itemsSpace;
+    }
+}
 @end

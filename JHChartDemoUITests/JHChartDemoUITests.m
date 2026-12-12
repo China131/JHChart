@@ -155,11 +155,38 @@
     XCTAssertTrue([enable waitForExistenceWithTimeout:5]);
     [enable tap];
     [button tap];
+    XCTAssertTrue([self.app.staticTexts[@"Deploy"] waitForExistenceWithTimeout:3]);
     XCTAssertTrue(self.app.staticTexts[@"Touch and hold a sample to read its value."].exists);
     [button pressForDuration:0.8];
     XCUIElement *disable = self.app.buttons[@"Disable debug logging"];
     XCTAssertTrue([disable waitForExistenceWithTimeout:5]);
     [disable tap];
+}
+
+/// A real control consumes its tap. A display-only badge lets the underlying chart select its sample.
+- (void)testOverlay {
+    XCUIElement *search = self.app.searchFields.firstMatch;
+    XCTAssertTrue([search waitForExistenceWithTimeout:5]);
+    [search tap];
+    [search typeText:@"overlay"];
+    [self openDemo:@"自定义视图 · 标记与提示框"];
+    [self enableChartLogging];
+    XCUIElement *button = self.app.buttons[@"Hide tag"];
+    XCTAssertTrue([button waitForExistenceWithTimeout:5]);
+    [button tap];
+    XCUIElement *show = self.app.buttons[@"Show tag"];
+    XCTAssertTrue([show waitForExistenceWithTimeout:3]);
+    XCUIElement *tip = self.app.staticTexts[@"overlay-tooltip"];
+    XCTAssertFalse(tip.exists);
+    [show tap];
+    XCUIElement *badge = self.app.staticTexts[@"Launch"];
+    XCTAssertTrue([badge waitForExistenceWithTimeout:3]);
+    [[badge coordinateWithNormalizedOffset:CGVectorMake(0.5,0.5)] tap];
+    XCTAssertTrue([tip waitForExistenceWithTimeout:3]);
+    XCTAssertEqualObjects(tip.label,@"Apr · $26k");
+    NSArray *events = [self recordedChartEvents];
+    XCTAssertTrue([events containsObject:@"overlay"]);
+    XCTAssertTrue([events containsObject:@"selection"]);
 }
 
 /// A line marker inside a bar and empty space in the same bar produce different events.

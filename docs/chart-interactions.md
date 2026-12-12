@@ -4,6 +4,8 @@
 
 Call `showAnimation` on the main thread after assigning data. Set `animationDuration` to zero for an immediate display. The chart also respects the system Reduce Motion setting when a presentation starts. Layout and viewport gestures preserve the current data without replaying its entrance. Use `clear` to remove the submitted content, selection, and framework animations.
 
+Use [custom overlays](chart-overlays.md) to pin a control, follow an input mark or replace the selection tooltip. Views pass touches to the chart by default. Set the attachment’s `interactionEnabled` to `YES` for buttons or custom gestures.
+
 [Readout formatting, loading and empty states, and export](extended-charts.md#export-and-presentation) work with the shared chart API. [Parallel coordinates](extended-charts.md#multivariate-data) also support filtering a dimension by range.
 
 ## Tap and long-press readout

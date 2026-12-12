@@ -459,8 +459,9 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     _saveIndex = deselect ? NSNotFound : (NSInteger)i;
     _spokenIndex = deselect ? -1 : (NSInteger)i;
     self.accessibilityValue = deselect ? self.chartAccessibilitySummary : [self descriptionAtIndex:i];
-    _showInfoView.hidden = deselect;
-    if (!deselect) [self showTooltipForSector:i atPoint:point];
+    [self invalidateOverlayPositions];
+    _showInfoView.hidden = deselect || self.tooltipViewProvider != nil;
+    if (!_showInfoView.hidden) [self showTooltipForSector:i atPoint:point];
     if (self.observesChartEvents) [self emitChartEvent:deselect ? JHChartEventDeselection : JHChartEventSelection
         details:@{@"source":@"slice", @"index":@(i), @"value":_displayValues[i]}];
 }
@@ -510,4 +511,25 @@ static NSArray<UIColor *> *JHPiePalette(void) {
     }];
 }
 
+/// Follow the slice's submitted input index.
+- (JHChartOverlay *)addOverlayView:(UIView *)view slice:(NSUInteger)index {
+    return [self addOverlayView:view atIndex:index];
+}
+
+/// Follow the selected slice's translation or expansion along its bisector.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (!_sectorsLayer) return;
+    [layout enumerateRange:NSMakeRange(0,_endAngles.count) usingBlock:^(NSUInteger i) {
+        CGFloat start = i ? self->_endAngles[i-1].doubleValue : 0;
+        CGFloat end = self->_endAngles[i].doubleValue;
+        if (end <= start) return;
+        CGFloat angle = (start+end)/2;
+        BOOL selected = self->_sectorsLayer.selectedIndex == i;
+        CGFloat radius = (self->_chartArcLength + (selected ? self->_sectorsLayer.selectedExpansion : 0)) * 0.6;
+        CGPoint offset = selected ? self->_sectorsLayer.selectedOffset : CGPointZero;
+        CGPoint p = CGPointMake(self.chartOrigin.x + radius*cos(angle) + offset.x,
+                                self.chartOrigin.y + radius*sin(angle) + offset.y);
+        [layout addIndex:i point:p value:[self->_displayValues[i] doubleValue]];
+    }];
+}
 @end

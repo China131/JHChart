@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Installation](../README.md#installation) · [Chart parameters](chart-parameters.md) · [Runnable UIKit examples](../JHChartDemo/JHShowController.m)
 
-See [extended charts](extended-charts.md) for compact trends, percentage columns, composition and multivariate charts, statistical overlays, derived candles and file export.
+See [custom overlays](chart-overlays.md) for fixed controls, data labels and reusable tooltips. See [extended charts](extended-charts.md) for compact trends, percentage columns, composition and multivariate charts, statistical overlays, derived candles and file export.
 
 ## Swift line chart
 
@@ -1058,7 +1058,7 @@ chart.selectionHandler = ^(JHLineChart *chart, NSUInteger series, NSUInteger ind
 
 Choose `JHLineChartStepModeAfter` to hold the previous value until the next X coordinate. `Before` changes at the earlier point and `Center` changes at their midpoint. Use `setViewportFromFraction:toFraction:` to control the view programmatically. Viewport interaction and continuous coordinates work in the first and first/fourth quadrant layouts. Legacy layouts with a negative X quadrant keep their index-based axis.
 
-The [SwiftUI demo](../JHChartDemo/JHSwiftUIExample.swift) uses a `UIViewRepresentable` and sends the original sample index back to SwiftUI state. Call `showAnimation()` when the data changes. On iOS 15 and later, line and bar charts expose audio graphs and VoiceOver summaries. VoiceOver adjustment reads the original samples or categories, including values omitted by audio-graph sampling.
+The [SwiftUI demo](../JHChartDemo/JHSwiftUIExample.swift) uses a `UIViewRepresentable` and sends the original sample index back to SwiftUI state. Its [SwiftUI overlay](chart-overlays.md#swiftui) follows the same sample when the data changes. Call `showAnimation()` when the data changes. On iOS 15 and later, line and bar charts expose audio graphs and VoiceOver summaries. VoiceOver adjustment reads the original samples or categories, including values omitted by audio-graph sampling.
 
 ## Interactive column and line combinations
 

@@ -65,6 +65,7 @@ In the UIKit demo, use the action button at the top right to enable logging. Reo
 | `layout` | First observed layout and subsequent bounds changes. Read `details[@"size"]`. |
 | `render` | Beginning and end of a drawing pass or layer rebuild. Read `source` and `size` in `details`. A single update may draw several components, such as candles, annotations and a crosshair. |
 | `clear` | Completion of an explicit `clear`. |
+| `overlay` | [Custom views](chart-overlays.md) report `add`, `layout`, `hide`, `tap`, `remove`, `tooltip` or `tooltipDismiss` in `details[@"source"]`. When available, read `identifier`, `index` and `secondaryIndex`. |
 | `status` | The status overlay shows a message, starts loading or disappears. |
 | `export` | A main-thread image, PNG, JPEG or PDF export ended or failed. Read `source` and `success`. The static CSV encoder has no chart instance. |
 

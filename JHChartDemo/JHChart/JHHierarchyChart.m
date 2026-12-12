@@ -276,11 +276,16 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
 /// Notify the delegate only on a valid node hit.
 - (void)handleTap:(UITapGestureRecognizer *)recognizer {
     JHHierarchyNode *node = [self nodeAtPoint:[recognizer locationInView:self]];
+    if (!node) { [self dismissTooltip]; return; }
     id<JHHierarchyChartDelegate> delegate = self.delegate;
-    if (node && [delegate respondsToSelector:@selector(hierarchyChart:didSelectNode:)]) {
+    if ([delegate respondsToSelector:@selector(hierarchyChart:didSelectNode:)]) {
         [delegate hierarchyChart:self didSelectNode:node];
     }
-    if (node && self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"node", @"node":node}];
+    if (self.observesChartEvents) {
+        NSUInteger i = 0;
+        while (i < _regions.count && _regions[i].node != node) i++;
+        [self emitChartEvent:JHChartEventSelection details:@{@"source":@"node", @"node":node, @"index":@(i)}];
+    }
 }
 
 /// Observe actual drawing, including redraws independent of data submission.
@@ -354,4 +359,13 @@ static UIBezierPath *JHHierarchySector(CGPoint center, CGFloat inner, CGFloat ou
     [self drawText:title andContext:context atPoint:label.origin WithColor:UIColor.whiteColor andFontSize:fontSize];
 }
 
+/// Match treemap and sunburst selections in projected region order. The center root comes last.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    [self updateLayout];
+    [layout enumerateRange:NSMakeRange(0,_regions.count) usingBlock:^(NSUInteger i) {
+        JHHierarchyRegion *region = self->_regions[i];
+        [layout addIndex:i secondary:NSNotFound point:region.labelCenter frame:region.bounds value:region.node.weight];
+    }];
+    if (_centerRadius > 0) [layout addIndex:_regions.count point:self.chartOrigin value:_renderedRoot.weight];
+}
 @end

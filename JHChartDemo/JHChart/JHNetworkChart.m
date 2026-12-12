@@ -433,6 +433,7 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 
 /// Report the effective transform after clamping the pinch or applying a translation.
 - (void)reportNetworkViewport {
+    [self invalidateOverlayPositions];
     if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
         details:@{@"source":@"network", @"scale":@(_magnification), @"offset":[NSValue valueWithCGPoint:_translation]}];
 }
@@ -462,5 +463,17 @@ static const CGFloat JHNetworkSelectedRadius = 7;
 /// Restore the initial viewport.
 - (void)resetViewport {
     [self setViewportScale:1 translation:CGPointZero];
+}
+
+/// Keep labels attached to the original nodes across overview and detail transforms.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = JHChartInsetPlot(self.bounds,self.contentInsets);
+    if (CGRectIsEmpty(plot)) return;
+    CGAffineTransform transform = [self networkTransform];
+    const CGPoint *points = _positions.bytes;
+    [layout enumerateRange:NSMakeRange(0,_positions.length/sizeof(CGPoint)) usingBlock:^(NSUInteger i) {
+        CGPoint p = CGPointApplyAffineTransform(points[i],transform);
+        if (CGRectContainsPoint(plot,p)) [layout addIndex:i point:p value:NAN];
+    }];
 }
 @end

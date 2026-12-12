@@ -9,6 +9,7 @@
 
 #import <UIKit/UIKit.h>
 #import "JHChartEvent.h"
+#import "JHChartOverlay.h"
 #import <Foundation/Foundation.h>
 
 @class AXChartDescriptor;
@@ -39,6 +40,28 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
 NS_ASSUME_NONNULL_BEGIN
 
 @interface JHChart : UIView
+
+/// Add a view to the visible chart. Supply a size or an intrinsic content size.
+- (JHChartOverlay *)addOverlayView:(UIView *)view position:(JHChartPosition)position;
+/// Follow a mark in the submitted data. A missing or offscreen anchor hides its view.
+- (JHChartOverlay *)addOverlayView:(UIView *)view atIndex:(NSUInteger)index;
+/// For two-dimensional inputs such as heatmap row/column or line sample/series.
+- (JHChartOverlay *)addOverlayView:(UIView *)view atIndex:(NSUInteger)index secondaryIndex:(NSUInteger)secondaryIndex;
+- (nullable JHChartOverlay *)overlayForIdentifier:(NSString *)identifier;
+/// Use the provider for many marks. Only visible marks request views. Reuse is scoped to this chart.
+@property (nonatomic, copy, nullable) JHChartViewProvider overlayViewProvider;
+/// Maximum simultaneously managed provider views. Defaults to 100. Individual attachments are independent.
+@property (nonatomic) NSUInteger maximumVisibleOverlays;
+/// Include visible attachments, provider views and the tooltip in image and PDF exports. Defaults to YES.
+@property (nonatomic) BOOL includesOverlaysInExport;
+/// Replace the native tooltip on a selection. Returning nil suppresses the tooltip for that selection.
+@property (nonatomic, copy, nullable) JHChartViewProvider tooltipViewProvider;
+/// Reconfigure the visible provider views and measure attachments again.
+- (void)reloadOverlays;
+/// Hide the custom tooltip without changing the chart's selection.
+- (void)dismissTooltip;
+/// Remove all attachments, provider views and custom tooltip providers.
+- (void)removeAllOverlays;
 
 /// Observe gestures, rendering and chart actions independently of existing selection handlers.
 @property (nonatomic, copy, nullable) JHChartEventHandler eventHandler;

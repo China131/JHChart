@@ -285,4 +285,12 @@ static void JHGaugeStrokeArc(CGContextRef context, CGPoint center, CGFloat radiu
         readings:@{@"Value":@(_displayedValue), @"Minimum":@(_renderedMinimum), @"Maximum":@(_renderedMaximum)}];
 }
 
+/// Follow the needle tip using the dial's clamped value.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (!_hasScale || !isfinite(_displayedValue)) return;
+    CGPoint center;
+    CGFloat radius = [self gaugeRadiusInPlot:JHChartInsetPlot(self.bounds,self.contentInsets) center:&center];
+    CGFloat angle = JHGaugeAngle(_displayedValue,_renderedMinimum,_renderedMaximum);
+    if (radius > 0) [layout addIndex:0 point:JHGaugePoint(center,radius*0.78,angle) value:_displayedValue];
+}
 @end

@@ -87,6 +87,8 @@
     if (!initial) {
         _visibleNodes = nodes;
         _visibleDepths = visibleDepths;
+        [self dismissTooltip];
+        [self reloadOverlays];
         [self performChartRender:@"tree" drawing:^{ [self->_treeTable reloadData]; }];
     }
 }
@@ -154,7 +156,18 @@
 
 /// Report table movement even when inertia continues after the drag.
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self invalidateOverlayPositions];
     if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
         details:@{@"source":@"tree", @"offset":[NSValue valueWithCGPoint:scrollView.contentOffset]}];
+}
+
+/// Limit work to visible table rows and preserve the row indexes sent by selection callbacks.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    for (NSIndexPath *path in _treeTable.indexPathsForVisibleRows) {
+        if (path.row >= _visibleNodes.count) continue;
+        CGRect frame = [_treeTable convertRect:[_treeTable rectForRowAtIndexPath:path] toView:self];
+        if (!CGRectContainsPoint(_treeTable.frame,JHOverlayCenter(frame))) continue;
+        [layout addIndex:path.row secondary:NSNotFound point:JHOverlayCenter(frame) frame:frame value:_visibleNodes[path.row].weight];
+    }
 }
 @end

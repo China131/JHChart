@@ -130,6 +130,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 @property (nonatomic, copy) NSArray<NSArray *> *layoutRows;
 @property (nonatomic,strong)NSMutableArray<UIView *> *contentViews;
 @property (nonatomic, strong) NSMutableData *rowBottoms;
+@property (nonatomic, strong) NSData *overlayRowBottoms;
 @property (nonatomic, copy) NSArray *viewportLayoutInputs;
 @property (nonatomic, copy) NSArray *fullHeightInputs;
 @property (nonatomic, copy) NSArray<NSArray *> *fullHeightRows;
@@ -301,6 +302,7 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context == JHTableViewportObservation) {
         [self updateViewport];
+        [self invalidateOverlayPositions];
         if (self.observesChartEvents && [keyPath isEqualToString:@"contentOffset"]) {
             [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
                 details:@{@"source":@"table", @"offset":[NSValue valueWithCGPoint:_viewportScrollView.contentOffset]}];
@@ -1020,7 +1022,9 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
 
 /// Expose the valid span returned by a tap at the same coordinates.
 - (JHTableCellSpan *)cellSpanAtRow:(NSUInteger)row column:(NSUInteger)column {
-    [self layoutThroughY:0];
+    if (!_cellSpans.count) return nil;
+    // During a provider callback the span index already belongs to the current projection.
+    if (!_overlayRowBottoms) [self layoutThroughY:0];
     return [self spanInRow:_spansByRow[@(row)] column:column];
 }
 
@@ -1048,14 +1052,108 @@ static BOOL JHTableHasSameRows(NSArray *current, NSArray *previous) {
     CGContextStrokePath(context);
 }
 
-/// Draw the anchor content and custom views even when the viewport starts inside a merged cell.
-- (void)drawMergedCell:(JHTableCellSpan *)span bottoms:(const CGFloat *)bottoms context:(CGContextRef)context {
+/// Use the same body origin for row and span geometry.
+- (CGFloat)bodyTop {
+    return _beginSpace + (_colTitleArr.count ? self.colTitleHeight : 0) +
+        (_tableTitleString.length ? _tableChartTitleItemsHeight : 0);
+}
+
+/// Compute the full merged rectangle in table-local coordinates, including any offscreen rows.
+- (CGRect)frameForSpan:(JHTableCellSpan *)span bottoms:(const CGFloat *)bottoms {
     const CGFloat *edges = _columnEdges.bytes;
     NSUInteger row = span.rows.location, column = span.columns.location;
-    CGFloat top = row ? bottoms[row - 1] : _beginSpace + (_colTitleArr.count ? self.colTitleHeight : 0) +
-        (_tableTitleString.length ? _tableChartTitleItemsHeight : 0);
-    CGRect frame = CGRectMake(edges[column], top, edges[NSMaxRange(span.columns)] - edges[column],
-                              bottoms[NSMaxRange(span.rows) - 1] - top);
+    CGFloat top = row ? bottoms[row - 1] : [self bodyTop];
+    return CGRectMake(edges[column],top,edges[NSMaxRange(span.columns)] - edges[column],
+                      bottoms[NSMaxRange(span.rows) - 1] - top);
+}
+
+/// Draw the anchor content and custom views even when the viewport starts inside a merged cell.
+- (void)drawMergedCell:(JHTableCellSpan *)span bottoms:(const CGFloat *)bottoms context:(CGContextRef)context {
+    NSUInteger row = span.rows.location, column = span.columns.location;
+    CGRect frame = [self frameForSpan:span bottoms:bottoms];
     [self drawDataCell:_layoutRows[row][column] frame:frame row:row column:column subRow:0 context:context];
+}
+
+/// The table tracks its external scroll view and virtualizes rows within its clipped bounds.
+- (CGRect)overlayBounds { return _viewportScrollView ? [self visibleReadoutBounds] : self.bounds; }
+
+/// Resolve headers and nested rows separately from the main row and column anchors.
+- (BOOL)resolveTooltip:(NSDictionary *)details frame:(CGRect *)frame {
+    CGFloat y = self.bounds.origin.y + _beginSpace;
+    if ([details[@"source"] isEqual:@"title"]) {
+        *frame = CGRectMake(self.bounds.origin.x + _beginSpace,y,_tableWidth,_tableChartTitleItemsHeight);
+        return YES;
+    }
+    BOOL cell = [details[@"source"] isEqual:@"cell"];
+    if (!cell && ![details[@"source"] isEqual:@"column"]) return NO;
+    NSUInteger row = [details[@"index"] unsignedIntegerValue];
+    NSUInteger column = cell ? [details[@"secondaryIndex"] unsignedIntegerValue] : row;
+    if (column >= _columnCount) return YES;
+    CGFloat height = self.colTitleHeight;
+    if (cell) {
+        if (row >= _rowBottoms.length / sizeof(CGFloat) || column >= _layoutRows[row].count) return NO;
+        NSArray *parts = _layoutRows[row][column];
+        if (![parts isKindOfClass:NSArray.class]) return NO;
+        NSUInteger subRow = [details[@"subRow"] unsignedIntegerValue];
+        if (subRow >= parts.count) return YES;
+        const CGFloat *bottoms = _rowBottoms.bytes;
+        CGFloat top = row ? bottoms[row - 1] : [self bodyTop];
+        height = (bottoms[row] - top) / parts.count;
+        y = self.bounds.origin.y + top + height * subRow;
+    } else {
+        if (column >= _colTitleArr.count) return YES;
+        if (_tableTitleString.length) y += _tableChartTitleItemsHeight;
+    }
+    CGFloat x = self.bounds.origin.x + _beginSpace;
+    for (NSUInteger i = 0; i < column; i++) x += [self widthForColumn:i];
+    *frame = CGRectMake(x,y,[self widthForColumn:column],height);
+    return YES;
+}
+
+/// Emit the owner only once even when the first visible row is a covered row.
+- (void)addMergedOverlay:(JHTableCellSpan *)span bottoms:(const CGFloat *)bottoms layout:(JHOverlayLayout *)layout {
+    CGRect frame = CGRectOffset([self frameForSpan:span bottoms:bottoms],self.bounds.origin.x,self.bounds.origin.y);
+    id raw = _layoutRows[span.rows.location][span.columns.location];
+    double value = [raw isKindOfClass:NSNumber.class] ? [raw doubleValue] : NAN;
+    [layout addIndex:span.rows.location secondary:span.columns.location point:JHOverlayCenter(frame) frame:frame value:value];
+}
+
+/// Use measured visible row heights, resolved widths and the top-left owner of each merged span.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (_renderingCleared || CGRectIsEmpty(layout.visibleRect)) return;
+    CGFloat bottom = CGRectGetMaxY(layout.visibleRect) - self.bounds.origin.y;
+    [self layoutThroughY:bottom];
+    NSUInteger start = [self firstRowEndingAfterY:CGRectGetMinY(layout.visibleRect)-self.bounds.origin.y];
+    [self measureMergedRowsFrom:start throughY:bottom];
+    // A provider may synchronously measure the full table, replacing the backing buffer.
+    _overlayRowBottoms = _rowBottoms;
+    const CGFloat *bottoms = _overlayRowBottoms.bytes;
+    NSUInteger end = MIN(_layoutRows.count,_overlayRowBottoms.length/sizeof(CGFloat));
+    // An intersecting span can have its owner above the viewport or in a longer source row.
+    for (JHTableCellSpan *span in _spansByRow[@(start)]) {
+        if (span.rows.location < start && [layout wantsIndex:span.rows.location])
+            [self addMergedOverlay:span bottoms:bottoms layout:layout];
+    }
+    for (NSUInteger row = start; row < end; row++) {
+        CGFloat top = row ? bottoms[row-1] : [self bodyTop];
+        if (top >= bottom) break;
+        if (![layout wantsIndex:row]) continue;
+        CGFloat x = _beginSpace;
+        NSArray *cells = _layoutRows[row];
+        for (NSUInteger col = 0; col < MIN(_columnCount,cells.count); col++) {
+            CGFloat width = [self widthForColumn:col];
+            JHTableCellSpan *span = [self spanInRow:_spansByRow[@(row)] column:col];
+            if (!span) {
+                CGRect frame = CGRectMake(self.bounds.origin.x+x,self.bounds.origin.y+top,width,bottoms[row]-top);
+                id raw = cells[col];
+                double value = [raw isKindOfClass:NSNumber.class] ? [raw doubleValue] : NAN;
+                [layout addIndex:row secondary:col point:JHOverlayCenter(frame) frame:frame value:value];
+            } else if (row == span.rows.location && col == span.columns.location) {
+                [self addMergedOverlay:span bottoms:bottoms layout:layout];
+            }
+            x += width;
+        }
+    }
+    _overlayRowBottoms = nil;
 }
 @end

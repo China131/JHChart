@@ -6,6 +6,8 @@
 @property (nonatomic, strong) UIColor *color;
 @property (nonatomic, strong) JHChartDataSelection *selection;
 @property (nonatomic) CGFloat strokeWidth;
+@property (nonatomic) CGPoint anchor;
+@property (nonatomic) BOOL hasAnchor;
 @property (nonatomic, strong) NSAttributedString *text;
 @property (nonatomic) CGRect textFrame;
 @end
@@ -67,6 +69,7 @@
 - (void)invalidatePlot {
     _projectedArea = CGRectNull;
     [self projectIfNeeded];
+    [self reloadOverlays];
 }
 
 /// Reuse geometry until the plot rectangle changes, including on views first submitted at zero size.
@@ -103,7 +106,7 @@
         [elements addObject:item];
     }
     self.accessibilityElements = elements;
-    return elements;
+    return [super accessibilityElements];
 }
 
 /// Cycle through the caller palette or a colorblind-conscious high-contrast default set.
@@ -183,6 +186,26 @@
         } else if ([mark.path containsPoint:point]) return mark.selection;
     }
     return nil;
+}
+
+/// Associate complex geometry with an actual point on the mark rather than its bounding box.
+- (void)anchorLastMarkAt:(CGPoint)point {
+    _marks.lastObject.anchor = point;
+    _marks.lastObject.hasAnchor = YES;
+}
+
+/// Resolve overlays from the same retained paths used for data inspection.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    [self projectIfNeeded];
+    for (JHPlotMark *mark in _marks) {
+        JHChartDataSelection *hit = mark.selection;
+        if (!hit || ![layout wantsIndex:hit.index]) continue;
+        CGRect frame = mark.path.bounds;
+        CGPoint p = mark.hasAnchor ? mark.anchor : JHOverlayCenter(frame);
+        NSNumber *value = hit.readings[@"Value"] ?: hit.readings[@"Flow"] ?: hit.readings[@"Intersection"]
+            ?: hit.readings[@"Height"];
+        [layout addIndex:hit.index secondary:hit.secondaryIndex point:p frame:frame value:value ? value.doubleValue : NAN];
+    }
 }
 @end
 

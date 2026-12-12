@@ -108,6 +108,10 @@ static NSData *JHMapReadRing(id ring) {
 @property (nonatomic, strong) UIBezierPath *path;
 @property (nonatomic) CGRect bounds;
 @property (nonatomic) CGRect labelRect;
+@property (nonatomic) NSUInteger sourceIndex;
+@property (nonatomic) BOOL resolvedAnchor;
+@property (nonatomic) CGPoint anchor;
+- (CGPoint)overlayAnchor;
 @property (nonatomic, strong) UIColor *fillColor;
 @property (nonatomic) double value;
 @property (nonatomic) CGRect maskRect;
@@ -116,6 +120,23 @@ static NSData *JHMapReadRing(id ring) {
 - (void)takeFillMask:(CGImageRef)fillMask borderMask:(CGImageRef)borderMask;
 @end
 @implementation JHMapShape
+
+/// Test holes once in projected coordinates, then reuse the result across scrolling and zoom.
+- (CGPoint)overlayAnchor {
+    if (_resolvedAnchor) return _anchor;
+    _resolvedAnchor = YES;
+    _anchor = JHOverlayCenter(_bounds);
+    if ([_path containsPoint:_anchor]) return _anchor;
+    CGFloat best = CGFLOAT_MAX;
+    _anchor = CGPointMake(NAN,NAN);
+    for (NSUInteger y = 1; y < 10; y++) for (NSUInteger x = 1; x < 10; x++) {
+        CGFloat distance = hypot((CGFloat)x-5,(CGFloat)y-5);
+        if (distance >= best) continue;
+        CGPoint p = CGPointMake(_bounds.origin.x+_bounds.size.width*x/10,_bounds.origin.y+_bounds.size.height*y/10);
+        if ([_path containsPoint:p]) { best = distance; _anchor = p; }
+    }
+    return _anchor;
+}
 
 /// Own both Create-rule masks and release the old pair when the size changes.
 - (void)takeFillMask:(CGImageRef)fillMask borderMask:(CGImageRef)borderMask {
@@ -252,7 +273,8 @@ static double JHMapLinearColorComponent(double component) {
     _maskScale = 0;
     NSMutableArray<JHMapShape *> *shapes = [NSMutableArray arrayWithCapacity:_regions.count];
     CGRect bounds = CGRectNull;
-    for (JHMapRegion *region in _regions) {
+    for (NSUInteger index = 0; index < _regions.count; index++) {
+        JHMapRegion *region = _regions[index];
         if (![region isKindOfClass:JHMapRegion.class]) continue;
         UIBezierPath *path = [UIBezierPath bezierPath];
         path.usesEvenOddFillRule = YES;
@@ -270,6 +292,7 @@ static double JHMapLinearColorComponent(double component) {
         if (CGRectIsEmpty(pathBounds)) continue;
         JHMapShape *shape = [JHMapShape new];
         shape.region = region;
+        shape.sourceIndex = index;
         shape.path = path;
         shape.bounds = pathBounds;
         bounds = CGRectUnion(bounds, pathBounds);
@@ -346,9 +369,10 @@ static double JHMapLinearColorComponent(double component) {
 /// Report the original region and its stable GeoJSON identifier on tap.
 - (void)handleTap:(UITapGestureRecognizer *)recognizer {
     JHMapRegion *region = [self regionAtPoint:[recognizer locationInView:self]];
+    if (!region) { [self dismissTooltip]; return; }
     id<JHMapChartDelegate> delegate = self.delegate;
-    if (region && [delegate respondsToSelector:@selector(mapChart:didSelectRegion:)]) [delegate mapChart:self didSelectRegion:region];
-    if (region && self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"region", @"region":region}];
+    if ([delegate respondsToSelector:@selector(mapChart:didSelectRegion:)]) [delegate mapChart:self didSelectRegion:region];
+    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection details:@{@"source":@"region", @"region":region, @"index":@([_projectedRegions indexOfObjectIdenticalTo:region])}];
 }
 
 /// Interpolate region colors in RGB and use the same mapping for the legend.
@@ -529,4 +553,18 @@ static double JHMapLinearColorComponent(double component) {
     }
 }
 
+/// Prefer the native label center and search inside concave regions or polygons with holes.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = [self mapRect];
+    if (!_shapes.count || CGRectIsEmpty(plot)) return;
+    CGAffineTransform transform = [self transformForRect:plot];
+    for (JHMapShape *shape in _shapes) {
+        if (![layout wantsIndex:shape.sourceIndex]) continue;
+        CGRect frame = shape.bounds;
+        CGPoint point = [shape overlayAnchor];
+        if (!isfinite(point.x)) continue;
+        [layout addIndex:shape.sourceIndex secondary:NSNotFound point:CGPointApplyAffineTransform(point,transform)
+                   frame:CGRectApplyAffineTransform(frame,transform) value:shape.value];
+    }
+}
 @end

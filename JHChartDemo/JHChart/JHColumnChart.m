@@ -787,6 +787,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// Mount newly visible content when the scroll view moves.
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self invalidateOverlayPositions];
     [self updateVisibleTilesAnimated:NO];
     if (self.observesChartEvents) [self emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
         details:@{@"source":@"columns", @"offset":[NSValue valueWithCGPoint:scrollView.contentOffset], @"scale":@(self.categoryScale)}];
@@ -1164,10 +1165,17 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         [other.view isDescendantOfView:_BGScrollView];
 }
 
+/// The pinned axis is a layer. Keep scrolling possible without activating bars hidden behind it.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (_pinnedAxis && CGRectContainsPoint(_pinnedAxis.frame,point) && [hit isDescendantOfView:_BGScrollView])
+        return _BGScrollView;
+    return hit;
+}
+
 /// Find the hit radius's left edge by binary search, then check screen distance to nearby markers.
 - (NSUInteger)linePointIndexAtPoint:(CGPoint)point {
-    if (!CGRectContainsPoint(self.bounds, point) ||
-        (_pinnedAxis && CGRectContainsPoint(_pinnedAxis.frame, point))) return NSNotFound;
+    if (![self isColumnPointVisible:point]) return NSNotFound;
     CGPoint content = [self convertPoint:point toView:_BGScrollView];
     CGFloat position = _renderedHorizontally ? content.y : content.x;
     CGFloat radius = 14;
@@ -1358,5 +1366,45 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         [parts addObject:[NSString stringWithFormat:@"%@ %@", NSLocalizedString(@"Line", nil), value]];
     }
     self.accessibilityValue = [parts componentsJoinedByString:@", "];
+}
+
+/// Align to the bar's rendered frame in either orientation.
+- (JHChartOverlay *)addOverlayView:(UIView *)view group:(NSUInteger)group row:(NSUInteger)row position:(JHChartPosition)position {
+    JHChartOverlay *item = [self addOverlayView:view atIndex:group secondaryIndex:row];
+    item.alignment = position;
+    return item;
+}
+
+/// Shared by line markers and bars that may scroll underneath the fixed value axis.
+- (BOOL)isColumnPointVisible:(CGPoint)point {
+    return CGRectContainsPoint(self.bounds,point) && !(_pinnedAxis && CGRectContainsPoint(_pinnedAxis.frame,point));
+}
+
+/// Anchor the mixed chart's line tooltip to its own point as the scroll view moves.
+- (BOOL)resolveTooltip:(NSDictionary *)details frame:(CGRect *)frame {
+    if (![details[@"source"] isEqual:@"overlay"]) return NO;
+    NSUInteger index = [_lineGroups indexOfObject:details[@"index"] inSortedRange:NSMakeRange(0,_lineGroups.count)
+        options:0 usingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) { return [a compare:b]; }];
+    if (index < _drawLineValue.count) {
+        CGPoint point = [self convertPoint:[_drawLineValue[index] CGPointValue] fromView:_BGScrollView];
+        if ([self isColumnPointVisible:point]) *frame = (CGRect){point,CGSizeZero};
+    }
+    return YES;
+}
+
+/// Visit mounted bars only. Offscreen tiles never request new views.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (!_BGScrollView) return;
+    NSArray *hosts = _tiles ? _visibleTiles.allValues : @[_BGScrollView];
+    for (UIView *host in hosts) for (UIView *view in host.subviews) {
+        if (![view isKindOfClass:JHColumnItem.class]) continue;
+        JHColumnItem *bar = (id)view;
+        NSUInteger group = bar.index.section, row = bar.index.row;
+        if (![layout wantsIndex:group] || group >= _displayGroups.count || row >= _displayGroups[group].count) continue;
+        CGRect frame = [bar convertRect:bar.bounds toView:self];
+        if (![self isColumnPointVisible:JHOverlayCenter(frame)]) continue;
+        double value = [self totalForColumn:_displayGroups[group][row]] * _valueUnit;
+        [layout addIndex:group secondary:row point:JHOverlayCenter(frame) frame:frame value:value];
+    }
 }
 @end

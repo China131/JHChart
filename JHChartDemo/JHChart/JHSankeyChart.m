@@ -365,11 +365,11 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
         return;
     }
     NSUInteger edge = [self linkIndexAtPoint:point];
-    if (edge == NSNotFound) return;
+    if (edge == NSNotFound) { [self dismissTooltip]; return; }
     JHSankeyLink *link = _renderedLinks[edge];
     if ([delegate respondsToSelector:@selector(sankeyChart:didSelectLink:index:)]) [delegate sankeyChart:self didSelectLink:link index:edge];
     if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
-        details:@{@"source":@"link", @"index":@(edge), @"link":link}];
+        details:@{@"source":@"link", @"index":@(edge), @"secondaryIndex":@1, @"link":link}];
 }
 
 /// Render dense, pixel-aligned ribbons in parallel tiles and fall back to vector drawing if any allocation fails.
@@ -480,4 +480,17 @@ static CGImageRef JHSankeyCreateTile(CGRect frame, CGFloat scale, CGColorSpaceRe
     return _renderedColors.count ? _renderedColors[index % _renderedColors.count] : [UIColor colorWithRed:0.15 green:0.42 blue:0.69 alpha:1];
 }
 
+/// Secondary index zero identifies nodes, one identifies links with the same input index.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    [self updateLayout];
+    [layout enumerateRange:NSMakeRange(0,_placements.count) usingBlock:^(NSUInteger i) {
+        CGRect frame = self->_placements[i].frame;
+        if (!CGRectIsEmpty(frame)) [layout addIndex:i secondary:0 point:JHOverlayCenter(frame) frame:frame value:NAN];
+    }];
+    const CGRect *bounds = _ribbonBounds.bytes;
+    [layout enumerateRange:NSMakeRange(0,_ribbons.count) usingBlock:^(NSUInteger i) {
+        if (CGRectIsEmpty(bounds[i])) return;
+        [layout addIndex:i secondary:1 point:JHOverlayCenter(bounds[i]) frame:bounds[i] value:self->_renderedLinks[i].value];
+    }];
+}
 @end

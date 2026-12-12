@@ -2,6 +2,12 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/China131/JHChart/releases)
 
+## Unreleased
+
+- Added [custom overlays](docs/chart-overlays.md) across all 40 chart classes. Attach UIKit views to nine fixed positions or to data, including candle time and price. Use the optional JHChartSwiftUI product for SwiftUI content.
+- Added reusable labels for visible marks, custom tooltips, touch handling, collision avoidance and export controls. Search the demo app for `overlay` to try three new examples.
+- Fixed taps reaching bars behind a pinned axis and controls behind the loading screen. Custom tooltips now follow linked line selections and stay on the selected candle when older history loads.
+
 ## 2.5.0 (2026-12-12)
 
 - Added a shared [event handler](docs/chart-events.md) for all 40 chart classes. Observe taps, double taps, long presses, drags, swipes, pinches and rotations alongside existing delegates and selection blocks.

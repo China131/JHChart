@@ -2927,6 +2927,12 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     XCTAssertTrue([chart.drawnText containsObject:@"Target  57"]);
     CGRect plot = [chart plotRect];
     CGPoint position = chart.lastMarkerPoint;
+    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(0,0,8,8)];
+    [chart addOverlayView:badge date:entry.date price:entry.close];
+    [chart layoutIfNeeded];
+    CGPoint projected = [badge convertPoint:CGPointMake(4,4) toView:chart];
+    XCTAssertEqualWithAccuracy(projected.x,position.x,0.001);
+    XCTAssertEqualWithAccuracy(projected.y,position.y,0.001);
     CGFloat expected = CGRectGetMinX(plot) + (plot.size.width - chart.rightMargin) * 5.5 / 20;
     XCTAssertEqualWithAccuracy(position.x, expected, 0.001);
     XCTAssertEqualWithAccuracy(position.y, [chart priceY:entry.close plot:plot], 0.001);
@@ -2935,6 +2941,10 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     DrawFinancialLayers(chart);
     XCTAssertEqualWithAccuracy(chart.lastMarkerPoint.x, position.x, 0.001);
     XCTAssertEqualWithAccuracy(chart.lastMarkerPoint.y, position.y, 0.001);
+    [chart layoutIfNeeded];
+    projected = [badge convertPoint:CGPointMake(4,4) toView:chart];
+    XCTAssertEqualWithAccuracy(projected.x,chart.lastMarkerPoint.x,0.001);
+    XCTAssertEqualWithAccuracy(projected.y,chart.lastMarkerPoint.y,0.001);
     [chart setPriceRangeFrom:80 to:110];
     [chart.drawnText removeAllObjects];
     chart.markerDraws = 0;

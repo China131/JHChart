@@ -198,7 +198,7 @@ typedef struct {
 - (void)handleTap:(UITapGestureRecognizer *)tap {
     id<JHGanttChartDelegate> delegate = self.delegate;
     NSUInteger index = [self taskIndexAtPoint:[tap locationInView:self]];
-    if (index == NSNotFound) return;
+    if (index == NSNotFound) { [self dismissTooltip]; return; }
     JHGanttTask *task = [self taskAtIndex:index];
     if ([delegate respondsToSelector:@selector(ganttChart:didSelectTask:index:)]) [delegate ganttChart:self didSelectTask:task index:index];
     if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
@@ -303,4 +303,15 @@ typedef struct {
     return _renderedTicks;
 }
 
+/// Use task and milestone frames from the submitted timeline.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = [self timelineRect];
+    if (CGRectIsEmpty(plot)) return;
+    [layout enumerateRange:NSMakeRange(0,_renderedTasks.count) usingBlock:^(NSUInteger i) {
+        JHGanttTask *task = [self taskAtIndex:i];
+        if (!task) return;
+        CGRect frame = [self frameForTask:task index:i inPlot:plot].frame;
+        if (!CGRectIsEmpty(frame)) [layout addIndex:i secondary:NSNotFound point:JHOverlayCenter(frame) frame:frame value:task.progress];
+    }];
+}
 @end

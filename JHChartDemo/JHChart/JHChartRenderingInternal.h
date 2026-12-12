@@ -1,4 +1,5 @@
 #import "JHChart.h"
+#import "JHChartOverlayInternal.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

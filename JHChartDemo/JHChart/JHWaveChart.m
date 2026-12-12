@@ -33,6 +33,8 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 @interface JHWaveChart ()
 @property (nonatomic, strong) NSData *inspectionSamples;
 @property (nonatomic) CGFloat inspectionStep;
+@property (nonatomic) double inspectionMaximum;
+@property (nonatomic) BOOL inspectionSigned;
 @property (nonatomic) JHWaveChartType waveChartType;
 @property (nonatomic, strong) CAShapeLayer *waveLayer;
 @property (nonatomic, strong) JHWaveCanvas *waveCanvas;
@@ -167,6 +169,8 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
 
     _inspectionSamples = samples;
     _inspectionStep = step;
+    _inspectionMaximum = maximum;
+    _inspectionSigned = signedWave;
     __attribute__((objc_precise_lifetime)) NSMutableData *geometry = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
     CGPoint *points = geometry.mutableBytes;
     CGFloat height = baseline - CGRectGetMinY(plot);
@@ -310,4 +314,17 @@ static const CGFloat JHWaveCanvasMaxPixels = 2000000;
     return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound title:title readings:@{@"Value":@(samples[index])}];
 }
 
+/// Project original samples even when the displayed path was downsampled.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = [self plotBounds];
+    const double *samples = _inspectionSamples.bytes;
+    CGFloat base = self.chartOrigin.y, height = base - plot.origin.y;
+    [layout enumerateRange:NSMakeRange(0,_inspectionSamples.length/sizeof(double)) usingBlock:^(NSUInteger i) {
+        double value = samples[i];
+        if (!isfinite(value)) return;
+        double plotted = self->_inspectionSigned ? value : MAX(0,value);
+        CGFloat y = self->_inspectionMaximum ? base - plotted/self->_inspectionMaximum*height : base;
+        [layout addIndex:i point:CGPointMake(plot.origin.x+i*self->_inspectionStep,y) value:value];
+    }];
+}
 @end

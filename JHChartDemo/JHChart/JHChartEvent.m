@@ -21,6 +21,7 @@ JHChartEventType const JHChartEventFilter = @"filter";
 JHChartEventType const JHChartEventHistory = @"history";
 JHChartEventType const JHChartEventStatus = @"status";
 JHChartEventType const JHChartEventExport = @"export";
+JHChartEventType const JHChartEventOverlay = @"overlay";
 
 @implementation JHChartEvent {
     BOOL _gestureEvent;

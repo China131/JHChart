@@ -141,4 +141,17 @@
     CGContextAddPath(context, line.CGPath);
     CGContextStrokePath(context);
 }
+
+/// Keep input identity when sorting categories by descending frequency.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = [self paretoPlot];
+    if (!_sortedCategoryIndexes.count || CGRectIsEmpty(plot)) return;
+    CGFloat step = plot.size.width/_sortedCategoryIndexes.count;
+    for (NSUInteger slot = 0; slot < _sortedCategoryIndexes.count; slot++) {
+        NSUInteger i = _sortedCategoryIndexes[slot].unsignedIntegerValue;
+        double value = _submittedValues[i].doubleValue;
+        CGFloat y = CGRectGetMaxY(plot) - (_maximum ? value/_maximum*plot.size.height : 0);
+        [layout addIndex:i point:CGPointMake(plot.origin.x+(slot+0.5)*step,y) value:value];
+    }
+}
 @end

@@ -1034,4 +1034,13 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         title:[@(selected + 1) stringValue] readings:readings];
 }
 
+/// Project by original point index for both vector markers and rasterized density layers.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (!_pointsLayer) return;
+    [layout enumerateRange:NSMakeRange(0,_renderedPoints.count) usingBlock:^(NSUInteger i) {
+        CGPoint raw = self->_renderedPoints[i].CGPointValue;
+        CGRect frame = [self dotBoundsForPoint:raw index:i];
+        if (!CGRectIsNull(frame)) [layout addIndex:i secondary:NSNotFound point:JHOverlayCenter(frame) frame:frame value:raw.y];
+    }];
+}
 @end

@@ -216,4 +216,16 @@ static double JHViolinQuantile(const double *values, NSUInteger count, double fr
         readings:@{@"Q1":q[0], @"Median":q[1], @"Q3":q[2]}];
 }
 
+/// Use the group's median and the same domain as the quartile indicator.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = [self violinPlot];
+    if (CGRectIsEmpty(plot) || _upper <= _lower) return;
+    [layout enumerateRange:NSMakeRange(0,_quartiles.count) usingBlock:^(NSUInteger i) {
+        if (self->_quartiles[i].count < 3) return;
+        double median = [self->_quartiles[i][1] doubleValue];
+        CGFloat x = plot.origin.x+(i+0.5)*plot.size.width/self->_quartiles.count;
+        CGFloat y = CGRectGetMaxY(plot)-(median/self->_unit-self->_lower)/(self->_upper-self->_lower)*plot.size.height;
+        [layout addIndex:i point:CGPointMake(x,y) value:median];
+    }];
+}
 @end

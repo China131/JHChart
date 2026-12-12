@@ -19,12 +19,16 @@ All chart classes inherit [JHChart](#jhchart). The [chart examples](chart-exampl
 
 ## JHChart
 
-[Readout formatting, status overlays and export methods](extended-charts.md#export-and-presentation)
+[Custom views, anchors and tooltips](chart-overlays.md) · [Readout formatting, status overlays and export methods](extended-charts.md#export-and-presentation)
 
 Shared view properties. Use the inherited UIKit `frame`, `bounds` and `backgroundColor` to control the view size, coordinate space and background. Each chart uses the shared drawing properties relevant to its layout.
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
+| `overlayViewProvider` | `JHChartViewProvider` | `nil` | Configure [reusable views for visible marks](chart-overlays.md#label-many-marks). |
+| `maximumVisibleOverlays` | `NSUInteger` | `100` | Limit batch views. Zero suspends the batch. Individual attachments and the tooltip are independent. |
+| `tooltipViewProvider` | `JHChartViewProvider` | `nil` | Supply a [custom tooltip](chart-overlays.md#replace-the-tooltip) for selected marks. |
+| `includesOverlaysInExport` | `BOOL` | `YES` | Include visible overlays in images and PDF. Set `includedInExport` on one attachment to opt it out. |
 | `eventHandler` | `JHChartEventHandler` | `nil` | Receive [gestures, rendering and chart actions](chart-events.md) on the main thread. |
 | `debugEnabled` | `BOOL` | `NO` | Log each event for this chart, with or without a handler. |
 | `debugLogHandler` | `JHChartDebugLogHandler` | `nil` | Redirect diagnostic messages from `NSLog` when debugging is on. |

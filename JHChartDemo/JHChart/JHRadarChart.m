@@ -407,7 +407,18 @@ static double JHRadarValue(id value) {
     if (y + height > CGRectGetMaxY(inset)) y = CGRectGetMinY(axis.frame) - height - 4;
     y = MIN(CGRectGetMaxY(inset) - height, MAX(CGRectGetMinY(inset), y));
     _axisValueLabel.frame = CGRectMake(x, y, width, height);
+    _axisValueLabel.hidden = self.tooltipViewProvider != nil;
     if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
         details:@{@"source":@"axis", @"index":@(index), @"values":[values copy]}];
+}
+
+/// Use projected axis directions, including when labels are drawn on the dense canvas.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    const CGPoint *axes = _axisDirections.bytes;
+    [layout enumerateRange:NSMakeRange(0,_axisDirections.length/sizeof(CGPoint)) usingBlock:^(NSUInteger i) {
+        CGPoint p = CGPointMake(self.chartOrigin.x + self->_chartRadius*axes[i].x,
+                                self.chartOrigin.y + self->_chartRadius*axes[i].y);
+        [layout addIndex:i point:p value:NAN];
+    }];
 }
 @end

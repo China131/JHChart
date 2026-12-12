@@ -82,6 +82,7 @@
         if (!readings.count) continue;
         JHChartDataSelection *hit = match ? JHPlotSelection(i,NSNotFound,[self rowTitle:i],readings) : nil;
         [self stroke:line color:ink width:match ? 2 : 1 selection:hit];
+        [self anchorLastMarkAt:line.currentPoint];
         [self fill:dots color:ink selection:hit];
     }
 }
@@ -182,6 +183,7 @@
             NSString *name = [NSString stringWithFormat:@"%@ → %@",[self rowTitle:i],[self rowTitle:j]];
             [self fill:ribbon color:[[self colorAt:i] colorWithAlphaComponent:0.55]
                 selection:JHPlotSelection(i,j,name,@{@"Flow":@(value)})];
+            [self anchorLastMarkAt:JHPolarPoint(center,radius*0.95,angles[i]+width/2)];
             angles[i] += width;
             angles[j] += width;
         }

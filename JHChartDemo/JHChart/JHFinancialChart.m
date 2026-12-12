@@ -941,6 +941,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 /// Update the legend when the price panel redraws and invalidate only the readout layer when the crosshair moves.
 - (void)setNeedsDisplay {
     [super setNeedsDisplay];
+    [self invalidateOverlayPositions];
     [_annotationView setNeedsDisplay];
     [_readout setNeedsDisplay];
 }
@@ -1139,6 +1140,9 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     // A prepend task that has not captured its snapshot must rebuild the entire average to include the revised last candle.
     _prependedAverageCount = 0;
     NSUInteger tail = _renderedSamples.count - 1;
+    if (previous && NSLocationInRange(tail,_visibleRange) && (self.overlayViewProvider || self.tooltipViewProvider)) {
+        [self reloadOverlayAtIndex:tail details:@{@"sample":sample}];
+    }
     _denseBarDirtyFrom = MIN(_denseBarDirtyFrom, tail);
     if (_barSummaries) JHFinancialRefreshBarSummaries(_barSummaries, _renderedSamples, tail);
     for (JHFinancialAverage *average in _priceAverages) [average updateAtIndex:tail samples:_renderedSamples replacing:previous];
@@ -1182,6 +1186,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     NSRange shifted = NSMakeRange(_visibleRange.location + count, _visibleRange.length);
     if (_requestedRange.location != NSNotFound) _requestedRange.location = shifted.location;
     [self applyVisibleRange:shifted];
+    [self refreshSubmittedOverlays];
     return count;
 }
 
@@ -1335,11 +1340,21 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     [self setNeedsDisplay];
 }
 
+/// A prepend shifts the crosshair index. Always use the model in the latest submitted window.
+- (NSDictionary *)retainedTooltipDetails {
+    JHFinancialSample *sample = [self sampleAtIndex:_selectedSampleIndex];
+    if (!sample) return nil;
+    return @{@"source":@"candle", @"index":@(_selectedSampleIndex), @"sample":sample};
+}
+
 /// Drive the crosshair solely from the original index within the visible range.
 - (void)selectSampleAtIndex:(NSUInteger)index {
     JHFinancialSample *sample = NSLocationInRange(index, _visibleRange) ? [self sampleAtIndex:index] : nil;
     NSUInteger selection = sample ? index : NSNotFound;
-    if (selection == _selectedSampleIndex) return;
+    if (selection == _selectedSampleIndex) {
+        if (sample && self.tooltipViewProvider) [self restoreTooltipIfNeeded:[self retainedTooltipDetails]];
+        return;
+    }
     NSUInteger previous = _selectedSampleIndex;
     _selectedSampleIndex = selection;
     [self updateSpokenCandle];
@@ -1524,10 +1539,11 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 
 /// Pan on horizontal plot drags and zoom on vertical price-axis drags. Let the outer container handle other vertical swipes.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
+    if (![super gestureRecognizerShouldBegin:recognizer]) return NO;
     if (recognizer == _longPress) {
         return _visibleRange.length > 0 && CGRectContainsPoint([self plotRect], [recognizer locationInView:self]);
     }
-    if (recognizer != _pan) return [super gestureRecognizerShouldBegin:recognizer];
+    if (recognizer != _pan) return YES;
     CGPoint velocity = [_pan velocityInView:self];
     if (fabs(velocity.y) > fabs(velocity.x)) {
         CGPoint point = [self startPointForPan:_pan];
@@ -2315,6 +2331,7 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
         [self drawLineWithContext:context andStarPoint:CGPointMake(plot.origin.x, y) andEndPoint:CGPointMake(CGRectGetMaxX(plot), y)
                  andIsDottedLine:YES andColor:color];
     }
+    if (self.tooltipViewProvider) return;
     NSString *date = [_dateFormatter stringFromDate:sample.date];
     NSString *prices = [NSString stringWithFormat:@"O %@  H %@  L %@  C %@", [self priceText:sample.open significantDigits:5],
                        [self priceText:sample.high significantDigits:5], [self priceText:sample.low significantDigits:5],
@@ -2406,4 +2423,43 @@ static void JHFinancialAppendIndicatorExtrema(CGContextRef context, JHFinancialE
     }];
 }
 
+/// Bind trading data by opening date so prepending a page does not move the marker.
+- (JHChartOverlay *)addOverlayView:(UIView *)view date:(NSDate *)date price:(double)price {
+    JHChartOverlay *overlay = [self addOverlayView:view atIndex:NSNotFound];
+    overlay.candleDate = date;
+    overlay.price = price;
+    return overlay;
+}
+
+/// Project only visible candles, using the same panel and axis as native markers.
+- (CGRect)overlayPricePlot {
+    CGRect plot = [self plotRect];
+    if (!_showingSamples || !_visibleRange.length || CGRectIsEmpty(plot)) return CGRectZero;
+    [self updateVisibleScaleInPlot:plot];
+    return isfinite(_automaticPriceMinimum) ? [self panelsInPlot:plot].price : CGRectZero;
+}
+
+/// Resolve an exact candle, leaving the automatic price limits unchanged.
+- (BOOL)resolveCandleDate:(NSDate *)date price:(double)value point:(CGPoint *)point {
+    CGRect price = [self overlayPricePlot];
+    if (CGRectIsEmpty(price) || !isfinite(value) || value < _priceMinimum || value > _priceMaximum) return NO;
+    NSUInteger i = JHFinancialDateBound(_renderedSamples,date,NO);
+    if (!NSLocationInRange(i,_visibleRange) || ![[self sampleAtIndex:i].date isEqualToDate:date]) return NO;
+    CGFloat width = [self dataWidthInPlot:price] / _visibleRange.length;
+    *point = CGPointMake(price.origin.x + (i-_visibleRange.location+0.5)*width,[self priceY:value plot:price]);
+    return YES;
+}
+
+/// Index-based providers follow each visible closing price.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect price = [self overlayPricePlot];
+    if (CGRectIsEmpty(price)) return;
+    CGFloat width = [self dataWidthInPlot:price] / _visibleRange.length;
+    [layout enumerateRange:_visibleRange usingBlock:^(NSUInteger i) {
+        JHFinancialSample *sample = [self sampleAtIndex:i];
+        if (!sample || sample.close < self->_priceMinimum || sample.close > self->_priceMaximum) return;
+        CGFloat x = price.origin.x + (i-self->_visibleRange.location+0.5)*width;
+        [layout addIndex:i point:CGPointMake(x,[self priceY:sample.close plot:price]) value:sample.close];
+    }];
+}
 @end

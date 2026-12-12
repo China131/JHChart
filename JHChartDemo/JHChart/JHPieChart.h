@@ -19,6 +19,9 @@ typedef NS_ENUM(NSInteger,JHPieChartDidClickType) {
 };
 
 @interface JHPieChart : JHChart
+/// Follow the angular center of the slice, including its selection offset.
+- (JHChartOverlay *)addOverlayView:(UIView *)view slice:(NSUInteger)index;
+
 
 /**
  *  Need to draw the specific values。Elements can be either NSString or NSNumber type

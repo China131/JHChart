@@ -6,6 +6,8 @@
 - (NSArray<NSArray *> *)snapshotRows;
 - (void)buildPlot:(CGRect)area;
 - (void)invalidatePlot;
+/// Override the center of a hit path for curved or asymmetrical marks.
+- (void)anchorLastMarkAt:(CGPoint)point;
 - (UIColor *)colorAt:(NSUInteger)index;
 - (void)fill:(UIBezierPath *)path color:(UIColor *)color selection:(JHChartDataSelection *)selection;
 - (void)stroke:(UIBezierPath *)path color:(UIColor *)color width:(CGFloat)width selection:(JHChartDataSelection *)selection;

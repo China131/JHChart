@@ -37,6 +37,24 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 }
 @end
 
+/// Preserve the chart's adjustable data browser while making overlay controls reachable by VoiceOver.
+@interface JHOverlayChartElement : UIAccessibilityElement <AXChart>
+@end
+
+@implementation JHOverlayChartElement
+@synthesize accessibilityChartDescriptor = _accessibilityChartDescriptor;
+/// Forward the original data navigation actions to the chart.
+- (void)accessibilityIncrement { [self.accessibilityContainer accessibilityIncrement]; }
+/// Read the previous value using the existing chart-specific logic.
+- (void)accessibilityDecrement { [self.accessibilityContainer accessibilityDecrement]; }
+/// Follow the chart's current value, including changes made by a VoiceOver adjustment.
+- (NSString *)accessibilityValue { return [self.accessibilityContainer accessibilityValue]; }
+/// Keep audio graph generation lazy.
+- (AXChartDescriptor *)accessibilityChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0)) {
+    return _accessibilityChartDescriptor ?: [(id<AXChart>)self.accessibilityContainer accessibilityChartDescriptor];
+}
+@end
+
 @interface JHChart () <AXChart>
 @property (nonatomic, strong) AXChartDescriptor *generatedChartDescriptor API_AVAILABLE(ios(15.0), macCatalyst(15.0));
 @property (nonatomic, strong) UITapGestureRecognizer *inspectionTap;
@@ -50,6 +68,9 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 @property (nonatomic) BOOL presentationPending;
 @property (nonatomic, strong) JHChartEventObserver *eventObserver;
 @property (nonatomic) CGRect lastEventBounds;
+@property (nonatomic, strong) JHChartOverlayManager *overlayManager;
+@property (nonatomic, strong) JHOverlayChartElement *spokenChart;
+@property (nonatomic) BOOL dataCleared;
 @end
 
 @implementation JHChart
@@ -75,6 +96,8 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     _contentInsets = UIEdgeInsetsMake(10, 20, 10, 10);
     _chartOrigin = CGPointMake(CGRectGetMinX(self.bounds) + _contentInsets.left, CGRectGetMaxY(self.bounds) - _contentInsets.bottom);
     _animationDuration = 2;
+    _maximumVisibleOverlays = 100;
+    _includesOverlaysInExport = YES;
 }
 
 /// Filter ticks by X coordinate and allocate nonoverlapping space for their labels.
@@ -154,6 +177,138 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     }
 }
 
+#pragma mark - Chart overlays
+
+/// Expose the chart and its controls as siblings when the chart normally speaks as one element.
+- (BOOL)isAccessibilityElement {
+    return [super isAccessibilityElement] && !_statusOverlay && !_overlayManager.subviews.count;
+}
+
+/// Preserve the chart summary, traits and descriptor alongside the original UIKit controls.
+- (NSArray *)accessibilityElements {
+    if (_statusOverlay) return @[_statusOverlay];
+    NSArray *elements = [super accessibilityElements];
+    if (!_overlayManager.subviews.count) return elements;
+    if (elements) return [@[_overlayManager] arrayByAddingObjectsFromArray:elements];
+    if (![super isAccessibilityElement]) return nil;
+    if (!_spokenChart) _spokenChart = [[JHOverlayChartElement alloc] initWithAccessibilityContainer:self];
+    _spokenChart.accessibilityLabel = self.accessibilityLabel;
+    _spokenChart.accessibilityHint = self.accessibilityHint;
+    _spokenChart.accessibilityTraits = self.accessibilityTraits;
+    _spokenChart.accessibilityFrame = UIAccessibilityConvertFrameToScreenCoordinates(self.bounds,self);
+    return @[_overlayManager,_spokenChart];
+}
+
+/// Lazily attach a single canvas so charts without overlays keep their existing view tree.
+- (JHChartOverlayManager *)ensureOverlayManager {
+    if (!_overlayManager) {
+        _overlayManager = [[JHChartOverlayManager alloc] initWithChart:self];
+        if (_dataCleared) [_overlayManager clearData];
+    }
+    return _overlayManager;
+}
+
+/// Exclude touches on interactive overlay controls from the chart's own recognizers.
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if (_statusOverlay) return NO;
+    if (_overlayManager && [_overlayManager hitTest:[gesture locationInView:_overlayManager] withEvent:nil]) return NO;
+    return [super gestureRecognizerShouldBegin:gesture];
+}
+
+/// Attach a control or decoration to the visible chart.
+- (JHChartOverlay *)addOverlayView:(UIView *)view position:(JHChartPosition)position {
+    return [[self ensureOverlayManager] attach:view position:position index:NSNotFound secondary:NSNotFound];
+}
+
+/// Select the first visible mark at an original input index.
+- (JHChartOverlay *)addOverlayView:(UIView *)view atIndex:(NSUInteger)index {
+    return [self addOverlayView:view atIndex:index secondaryIndex:NSNotFound];
+}
+
+/// Preserve both original indexes across scrolling, filtering and resubmission.
+- (JHChartOverlay *)addOverlayView:(UIView *)view atIndex:(NSUInteger)index secondaryIndex:(NSUInteger)secondary {
+    return [[self ensureOverlayManager] attach:view position:-1 index:index secondary:secondary];
+}
+
+/// Look up a caller-supplied identifier without creating the manager.
+- (JHChartOverlay *)overlayForIdentifier:(NSString *)identifier {
+    return [_overlayManager overlayForIdentifier:identifier];
+}
+
+/// Keep reuse pools isolated across provider changes.
+- (void)setOverlayViewProvider:(JHChartViewProvider)provider {
+    _overlayViewProvider = [provider copy];
+    if (provider) [self ensureOverlayManager];
+    [_overlayManager resetProvider];
+}
+
+/// Adjust the batch budget without discarding individual views.
+- (void)setMaximumVisibleOverlays:(NSUInteger)limit {
+    _maximumVisibleOverlays = limit;
+    [_overlayManager resetProvider];
+}
+
+/// Keep application event handlers independent from the tooltip's selection subscription.
+- (void)setTooltipViewProvider:(JHChartViewProvider)provider {
+    _tooltipViewProvider = [provider copy];
+    if (provider) {
+        [self ensureOverlayManager];
+        [_inspectionLabel removeFromSuperview];
+    }
+    [_overlayManager resetTooltip];
+    [self chartEventObservationDidChange];
+}
+
+/// Refresh provider contents after a model or theme change.
+- (void)reloadOverlays { [_overlayManager reload]; }
+/// Dismiss the custom selection view.
+- (void)dismissTooltip { [_overlayManager dismissTooltip]; }
+
+/// Release all framework-owned overlay views and the caller's provider blocks.
+- (void)removeAllOverlays {
+    _overlayViewProvider = nil;
+    _tooltipViewProvider = nil;
+    JHChartOverlayManager *manager = _overlayManager;
+    _overlayManager = nil;
+    _spokenChart = nil;
+    [manager removeAll];
+    [self chartEventObservationDidChange];
+}
+
+/// Rebind to the final input order after submission or insertion of historical data.
+- (void)refreshSubmittedOverlays { [_overlayManager prepareForSubmission]; }
+
+/// Charts that keep a native selection over a submission can supply its current identity.
+- (NSDictionary *)retainedTooltipDetails { return nil; }
+
+/// Access the active selection without re-emitting a gesture or waking an idle chart.
+- (NSDictionary *)activeTooltipDetails { return _overlayManager.selection; }
+
+/// A repeated hit may reopen a dismissed tooltip without notifying selection delegates again.
+- (void)restoreTooltipIfNeeded:(NSDictionary *)details {
+    if (_tooltipViewProvider && !_overlayManager.selection) [_overlayManager selectElement:details];
+}
+
+/// Schedule one geometry update per layout pass, independently of event logging.
+- (void)invalidateOverlayPositions { [_overlayManager setNeedsLayout]; }
+
+/// Invalidate only the affected provider view when a live chart replaces one value.
+- (void)reloadOverlayAtIndex:(NSUInteger)index details:(NSDictionary *)details {
+    [_overlayManager reloadIndex:index details:details];
+}
+
+/// Ordinary parent scroll views move the entire chart as a unit.
+- (CGRect)overlayBounds { return self.bounds; }
+
+/// Concrete charts supply the same coordinates as their rendered marks.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {}
+
+/// Most selections use the same projected element as an individual attachment.
+- (BOOL)resolveTooltip:(NSDictionary *)details frame:(CGRect *)frame { return NO; }
+
+/// Financial charts bind dates to their submitted candles.
+- (BOOL)resolveCandleDate:(NSDate *)date price:(double)price point:(CGPoint *)point { return NO; }
+
 #pragma mark - Rendering lifecycle
 
 /// Changing the callback must not replace or multiply active gesture recognizers.
@@ -171,7 +326,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 /// Keep idle charts free of observation overhead and leave their own recognizers intact.
 - (void)updateEventObservation {
     BOOL needed = _eventHandler != nil || _debugEnabled;
-    if (needed == self.observesChartEvents) return;
+    if (needed == (_eventObserver != nil)) return;
     if (needed) {
         _lastEventBounds = CGRectNull;
         _eventObserver = [[JHChartEventObserver alloc] initWithChart:self];
@@ -183,13 +338,17 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 }
 
 /// Let chart-specific handlers skip payload construction when nobody is listening.
-- (BOOL)observesChartEvents { return _eventObserver != nil; }
+- (BOOL)observesChartEvents { return _eventObserver != nil || _tooltipViewProvider != nil; }
 
 /// Subclasses with delegate-gated hit testing can update it when observation changes.
 - (void)chartEventObservationDidChange {}
 
 /// Discrete actions have a single completed phase.
 - (void)emitChartEvent:(JHChartEventType)type details:(NSDictionary *)details {
+    if (_tooltipViewProvider) {
+        if (details && [type isEqual:JHChartEventSelection]) [_overlayManager selectElement:details];
+        if ([type isEqual:JHChartEventDeselection]) [self dismissTooltip];
+    }
     [_eventObserver emit:type phase:UIGestureRecognizerStateEnded details:details];
 }
 
@@ -201,7 +360,9 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 /// Bracket a submission once, including empty input, cached paths and derived charts.
 - (void)showAnimation {
     [_eventObserver emit:JHChartEventSubmit phase:UIGestureRecognizerStateBegan details:nil];
+    _dataCleared = NO;
     [self submitChartContent];
+    [self refreshSubmittedOverlays];
     [_eventObserver emit:JHChartEventSubmit phase:UIGestureRecognizerStateEnded details:nil];
 }
 
@@ -219,7 +380,9 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 /// Internal rebuilding must not report that the caller cleared the chart.
 - (void)clear {
+    _dataCleared = YES;
     [self clearChartContent];
+    [_overlayManager clearData];
     [self emitChartEvent:JHChartEventClear details:nil];
 }
 
@@ -248,11 +411,19 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 /// Defer the entrance animation until Auto Layout supplies the chart size.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (_overlayManager) {
+        _overlayManager.frame = self.bounds;
+        _overlayManager.bounds = self.bounds;
+        if (self.subviews.lastObject != _overlayManager && !_statusOverlay) [self bringSubviewToFront:_overlayManager];
+        [_overlayManager setNeedsLayout];
+    }
     if (_eventObserver && !CGRectEqualToRect(_lastEventBounds, self.bounds)) {
         _lastEventBounds = self.bounds;
         [self emitChartEvent:JHChartEventLayout details:@{@"size":[NSValue valueWithCGSize:self.bounds.size]}];
     }
     if (_statusOverlay) {
+        // UIKit hit testing uses subview order, independently of CALayer.zPosition.
+        if (self.subviews.lastObject != _statusOverlay) [self bringSubviewToFront:_statusOverlay];
         _statusOverlay.frame = self.bounds;
         CGRect area = _statusOverlay.bounds;
         CGFloat offset = _statusSpinner.isAnimating ? 17 : 0;
@@ -331,11 +502,14 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     BOOL changed = !_selectedData || _selectedData.index != selection.index ||
         _selectedData.secondaryIndex != selection.secondaryIndex || ![_selectedData.readings isEqualToDictionary:selection.readings];
     _selectedData = selection;
-    [self displayDataSelection:selection nearPoint:point];
+    if (!_tooltipViewProvider) [self displayDataSelection:selection nearPoint:point];
+    else _inspectionBounds = self.bounds;
     if (changed && _dataSelectionHandler) _dataSelectionHandler(self, selection);
-    if (changed && _eventObserver) {
-        [self emitChartEvent:JHChartEventSelection details:@{@"source":@"readout", @"index":@(selection.index),
-             @"secondaryIndex":@(selection.secondaryIndex), @"selection":selection}];
+    if ((changed && self.observesChartEvents) || (_tooltipViewProvider && !_overlayManager.selection)) {
+        NSDictionary *details = @{@"source":@"readout", @"index":@(selection.index),
+                                  @"secondaryIndex":@(selection.secondaryIndex), @"selection":selection};
+        if (changed) [self emitChartEvent:JHChartEventSelection details:details];
+        else [_overlayManager selectElement:details];
     }
     return YES;
 }
@@ -358,6 +532,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
     label.textAlignment = NSTextAlignmentCenter;
     label.numberOfLines = 0;
     label.userInteractionEnabled = NO;
+    label.layer.zPosition = 6;
     label.accessibilityIdentifier = @"chart-data-readout";
     label.layer.cornerRadius = 5;
     label.clipsToBounds = YES;
@@ -403,7 +578,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
     JHChartDataSelection *previous = _selectedData;
     _selectedData = nil;
     [_inspectionLabel removeFromSuperview];
-    if (previous && _eventObserver) [self emitChartEvent:JHChartEventDeselection
+    if (previous && self.observesChartEvents) [self emitChartEvent:JHChartEventDeselection
         details:@{@"source":@"readout", @"index":@(previous.index), @"selection":previous}];
 }
 
@@ -412,6 +587,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 /// Cover the previous plot while a request is pending or no records are available.
 - (void)showStatusMessage:(NSString *)message loading:(BOOL)loading {
     [self clearDataSelection];
+    [self dismissTooltip];
     if (!_statusOverlay) {
         _statusOverlay = [[UIView alloc] initWithFrame:self.bounds];
         _statusOverlay.accessibilityViewIsModal = YES;
@@ -458,7 +634,9 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 /// Use model layers so exports during an entrance animation show the full chart.
 - (void)renderChartForExport {
     [self.layer displayIfNeeded];
-    [self.layer renderInContext:UIGraphicsGetCurrentContext()];
+    if (_overlayManager) {
+        [_overlayManager performExport:^{ [self.layer renderInContext:UIGraphicsGetCurrentContext()]; }];
+    } else [self.layer renderInContext:UIGraphicsGetCurrentContext()];
 }
 
 /// Report one result per public export, even when a PNG reuses the bitmap implementation.
@@ -636,7 +814,7 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 /// Reset VoiceOver navigation to the summary when data or the summary changes.
 - (void)invalidateChartAccessibility {
     [self invalidateGeneratedDescriptor];
-    if (self.isAccessibilityElement) self.accessibilityValue = _chartAccessibilitySummary;
+    if ([super isAccessibilityElement]) self.accessibilityValue = _chartAccessibilitySummary;
 }
 
 /// Refresh the generated audio graph descriptor when the chart title changes.

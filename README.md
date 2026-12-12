@@ -8,13 +8,51 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 [![Swift Package Manager](https://img.shields.io/badge/SwiftPM-supported-F05138)](#swift-package-manager)
 [![MIT license](https://img.shields.io/github/license/China131/JHChart)](LICENSE)
 
-[Chart gallery](#detailed-usage) · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [Interactions and animations](docs/chart-interactions.md) · [Chart events](docs/chart-events.md) · [API reference](docs/chart-parameters.md)
+[Chart gallery](#detailed-usage) · **[Custom overlays](#custom-overlays)** · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [Interactions and animations](docs/chart-interactions.md) · [Chart events](docs/chart-events.md) · [API reference](docs/chart-parameters.md)
 
 ## Detailed usage
 
 [Common charts](#common-charts) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
 
 Each card comes from the runnable Demo App. Select a chart for sample data and code. See [extended charts](docs/extended-charts.md) for the 23 examples added in 2.4.0 and [export options](docs/extended-charts.md#export-and-presentation) for PNG, JPEG, PDF and CSV.
+
+### Custom overlays
+
+**Add your own views to any of the 40 chart types.** Pin a button to the viewport, place a summary in a ring, or attach a badge to a data point. JHChart keeps it aligned during scrolling, zooming and layout changes.
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-overlays.md#track-a-data-point"><img src="docs/previews/en/overlay-line.png" width="248" alt="A Launch tag follows the April sample. A button toggles the tag."><br>Point tag and button</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-overlays.md#pin-a-view"><img src="docs/previews/en/overlay-ring.png" width="248" alt="A custom stack shows 78 percent used in the center of a ring."><br>Custom center view</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-overlays.md#label-many-marks"><img src="docs/previews/en/overlay-heatmap.png" width="248" alt="Reused labels show ticket counts in each visible heatmap cell."><br>Reusable cell labels</a>
+    </td>
+  </tr>
+</table>
+
+**Objective-C** · Place a custom summary inside a ring or pin a label to the fourth sample in the first line series.
+
+```objc
+[ring addOverlayView:summaryView position:JHChartPositionCenter];
+[line addOverlayView:badge series:0 index:3].offset = CGPointMake(0, -22);
+```
+
+**Swift** · Try the same sample on the [monthly line chart](#quick-start). Indexes start at zero.
+
+```swift
+let badge = UILabel()
+badge.text = "Launch"
+let tag = chart.addOverlayView(badge, at: 3, secondaryIndex: 0)
+tag.offset = CGPoint(x: 0, y: -22)
+```
+
+**[Overlay guide](docs/chart-overlays.md)** · [Objective-C](docs/chart-overlays.md#track-a-data-point) · [SwiftUI](docs/chart-overlays.md#swiftui) · [Custom tooltips](docs/chart-overlays.md#replace-the-tooltip) · [K-line markers](docs/chart-overlays.md#anchor-a-candle-by-time-and-price) · [Index reference](docs/chart-overlays.md#anchor-reference)
+
+**Unreleased** · Use this checkout as a local Swift package or open the [demo app](#run-the-demo-app) and search for `overlay` to try all three examples.
 
 ### Common charts
 
@@ -343,7 +381,7 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 
 In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.5.0`, and add the **JHChart** product to your target.
 
-SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+.
+SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+. The optional [JHChartSwiftUI product](docs/chart-overlays.md#swiftui) in this checkout hosts SwiftUI content on iOS 13+ and Mac Catalyst 14+.
 
 ### CocoaPods
 
@@ -404,7 +442,7 @@ func addLineChart(to container: UIView) {
 
 ## Run the Demo App
 
-Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 69 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
+Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 72 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
 
 Search by the localized name, English card title or gallery filename without the extension. For example, enter `parallel` to explore filtering and export. Use the action button to export a single UIKit chart or turn on [event logging](docs/chart-events.md) for an individual chart. In the SwiftUI example, touch and hold **Change data** to open the logging menu.
 

@@ -72,25 +72,34 @@
         }
         CGRect slot = CGRectMake(p.x-step/2, area.origin.y, step, area.size.height);
         [self hitPath:[UIBezierPath bezierPathWithRect:slot] selection:[self selectionAt:i]];
+        [self anchorLastMarkAt:p];
         connected = YES;
         last = p;
     }
 }
 @end
 
-/// Reserve a tick row and color key while keeping original observation positions.
-static CGRect JHBandArea(JHMatrixPlot *plot, CGRect area, BOOL key) {
-    if (key && plot.columnCount && area.size.height > 68) {
-        CGFloat step = area.size.width / plot.columnCount;
-        for (NSUInteger j = 0; j < plot.columnCount && step >= 27; j++) {
-            [plot caption:[plot columnTitle:j] center:CGPointMake(area.origin.x+(j+0.5)*step, area.origin.y+9)
-                    width:step-2 size:11 color:[plot colorAt:j]];
-        }
+/// Compute the band bounds without adding captions during overlay layout.
+static CGRect JHBandArea(CGRect area, BOOL key) {
+    if (key && area.size.height > 68) {
         area.origin.y += 24;
         area.size.height -= 24;
     }
     area.size.height = MAX(0, area.size.height - 22);
     return area;
+}
+
+/// Add the color key once, when the chart rebuilds its paths.
+static CGRect JHBuildBandArea(JHMatrixPlot *plot, CGRect area, BOOL key) {
+    CGRect bands = JHBandArea(area, key && plot.columnCount);
+    if (bands.origin.y > area.origin.y) {
+        CGFloat step = area.size.width / plot.columnCount;
+        for (NSUInteger j = 0; j < plot.columnCount && step >= 27; j++) {
+            [plot caption:[plot columnTitle:j] center:CGPointMake(area.origin.x+(j+0.5)*step, area.origin.y+9)
+                    width:step-2 size:11 color:[plot colorAt:j]];
+        }
+    }
+    return bands;
 }
 
 /// Normalize positive category weights before summation, preserving blank and zero categories.
@@ -125,7 +134,7 @@ static double JHStackTotal(JHMatrixPlot *plot, NSUInteger row, double unit) {
 - (void)buildPlot:(CGRect)area {
     BOOL variable = _displayedStyle == JHMekkoStyleVariwide;
     if (!self.columnCount || (variable && self.columnCount != 2)) return;
-    area = JHBandArea(self, area, !variable);
+    area = JHBuildBandArea(self, area, !variable);
     double unit = JHMatrixUnit(self);
     if (CGRectIsEmpty(area) || !unit) return;
     double totalWidth = 0, maxHeight = 0;
@@ -177,12 +186,16 @@ static double JHStackTotal(JHMatrixPlot *plot, NSUInteger row, double unit) {
 }
 @end
 
-@implementation JHStreamgraphChart
+@implementation JHStreamgraphChart {
+    double _stackUnit;
+    double _stackPeak;
+}
 
 /// Interpolate adjacent stacks with monotone horizontal tangents. Split hits at the nearest time step.
 - (void)buildPlot:(CGRect)area {
+    _stackPeak = 0;
     if (self.rowCount < 2 || !self.columnCount) return;
-    area = JHBandArea(self, area, YES);
+    area = JHBuildBandArea(self, area, YES);
     double unit = JHMatrixUnit(self);
     if (!unit || CGRectIsEmpty(area)) return;
     NSMutableData *storage = [NSMutableData dataWithLength:self.rowCount*sizeof(double)];
@@ -192,6 +205,8 @@ static double JHStackTotal(JHMatrixPlot *plot, NSUInteger row, double unit) {
         base[i] = JHStackTotal(self,i,unit);
         peak = MAX(peak, base[i]);
     }
+    _stackUnit = unit;
+    _stackPeak = peak;
     CGFloat step = area.size.width/(self.rowCount-1);
     NSUInteger stride = MAX(1, (NSUInteger)ceil(27/step));
     for (NSUInteger i = 0; i < self.rowCount; i++) {
@@ -222,6 +237,25 @@ static double JHStackTotal(JHMatrixPlot *plot, NSUInteger row, double unit) {
         [band closePath];
         [self fill:band color:[self colorAt:j] selection:JHPlotSelection(NSNotFound,j,[self columnTitle:j],@{})];
     }
+}
+
+/// Reuse normalized stack totals to place a view in the center of its original band.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (self.rowCount < 2 || !self.columnCount) return;
+    CGRect area = JHBandArea(JHChartInsetPlot(self.bounds,self.contentInsets),YES);
+    double unit = _stackUnit, peak = _stackPeak;
+    if (peak <= 0 || CGRectIsEmpty(area)) return;
+    [layout enumerateRange:NSMakeRange(0,self.rowCount) usingBlock:^(NSUInteger i) {
+        CGFloat bottom = 0.5 + JHStackTotal(self,i,unit) / peak / 2;
+        for (NSUInteger j = 0; j < self.columnCount; j++) {
+            double value = [self valueAtRow:i column:j];
+            if (!(value > 0)) continue;
+            CGFloat height = value / unit / peak;
+            CGPoint p = JHPlotPoint(area,(double)i/(self.rowCount-1),bottom-height/2);
+            [layout addIndex:i secondary:j point:p value:value];
+            bottom -= height;
+        }
+    }];
 }
 
 /// Test the curved band before resolving its nearest original time step.

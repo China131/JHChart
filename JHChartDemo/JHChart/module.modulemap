@@ -5,6 +5,7 @@ module JHChart {
     exclude header "JHFinancialIndicatorsInternal.h"
     exclude header "JHChartAccessibilityInternal.h"
     exclude header "JHChartRenderingInternal.h"
+    exclude header "JHChartOverlayInternal.h"
     exclude header "JHPlotInternal.h"
     exclude header "JHStatisticsInternal.h"
     export *

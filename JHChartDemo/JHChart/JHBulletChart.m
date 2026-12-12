@@ -144,4 +144,18 @@
         title:item.title readings:readings] : nil;
 }
 
+/// Use the actual reading, falling back to the target if that is the only available value.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = JHChartInsetPlot(self.bounds,self.contentInsets);
+    if (!_displayItems.count || CGRectIsEmpty(plot) || _maximum <= _minimum) return;
+    CGFloat label = floor(plot.size.width*0.25);
+    CGFloat height = (plot.size.height-(plot.size.height >= 55 ? 16 : 0))/_displayItems.count;
+    [layout enumerateRange:NSMakeRange(0,_displayItems.count) usingBlock:^(NSUInteger i) {
+        JHBulletItem *item = self->_displayItems[i];
+        double value = isfinite(item.value) ? item.value : item.target;
+        double t = (value/self->_scaleUnit-self->_minimum)/(self->_maximum-self->_minimum);
+        CGFloat x = plot.origin.x + label + (plot.size.width-label)*t;
+        [layout addIndex:i point:CGPointMake(x,plot.origin.y+(i+0.5)*height) value:value];
+    }];
+}
 @end

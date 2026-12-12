@@ -194,4 +194,17 @@ static NSUInteger JHPriceBin(const double *edges, NSUInteger count, double price
         readings:@{@"Lower price":_binEdges[index], @"Upper price":_binEdges[index + 1], @"Volume":_binVolumes[index]}];
 }
 
+/// Use the visible end of each volume bar on the reversed price axis.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = JHChartInsetPlot(self.bounds,self.contentInsets);
+    if (!_normalizedVolumes.length || CGRectIsEmpty(plot) || _peakVolume <= 0) return;
+    const double *bins = _normalizedVolumes.bytes;
+    CGFloat label = MIN(70,plot.size.width*0.28);
+    CGFloat height = plot.size.height/_binVolumes.count;
+    [layout enumerateRange:NSMakeRange(0,_binVolumes.count) usingBlock:^(NSUInteger i) {
+        CGFloat x = plot.origin.x+label+(plot.size.width-label)*(bins[i]/self->_peakVolume);
+        CGFloat y = CGRectGetMaxY(plot)-(i+0.5)*height;
+        [layout addIndex:i point:CGPointMake(x,y) value:self->_binVolumes[i].doubleValue];
+    }];
+}
 @end

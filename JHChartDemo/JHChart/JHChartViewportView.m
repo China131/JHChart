@@ -85,6 +85,7 @@
 
 /// Route the viewport through its own chart's observer without changing the scroll delegate.
 - (void)reportViewport:(NSString *)source {
+    [_chart invalidateOverlayPositions];
     if (_chart.observesChartEvents) [_chart emitChartEvent:JHChartEventViewport phase:UIGestureRecognizerStateChanged
         details:@{@"source":source, @"offset":[NSValue valueWithCGPoint:self.contentOffset], @"scale":@(self.zoomScale)}];
 }

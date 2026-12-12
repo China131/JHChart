@@ -92,7 +92,10 @@ static const JHDemoExample JHDemoExamples[] = {
     {@"regression", @"Sales and visits", @"Least-squares fit · visits vs. orders", JHDemoDistribution},
     {@"correlation", @"Metric correlations", @"Pearson coefficients · revenue and traffic drivers", JHDemoDistribution},
     {@"heikin-ashi", @"Heikin-Ashi", @"Synthetic daily OHLC with original volume", JHDemoMarket},
-    {@"renko", @"Renko", @"Close-based bricks · 1.5 points per box", JHDemoMarket}
+    {@"renko", @"Renko", @"Close-based bricks · 1.5 points per box", JHDemoMarket},
+    {@"overlay-line", @"Product revenue", @"Tap for details · pinch to follow the launch tag", JHDemoTime},
+    {@"overlay-ring", @"Storage usage", @"A custom summary inside a ring · 78 of 100 GB", JHDemoOperations},
+    {@"overlay-heatmap", @"Support requests", @"Tickets by weekday and hour · pinch to zoom", JHDemoDistribution}
 };
 
 /// Build demo colors from RGB values independently of system appearance and device palettes.
@@ -246,6 +249,9 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
         case 66: [self showCorrelation]; break;
         case 67: [self showDerivedCandles:NO]; break;
         case 68: [self showDerivedCandles:YES]; break;
+        case 69: [self showOverlayLine]; break;
+        case 70: [self showOverlayRing]; break;
+        case 71: [self showOverlayHeatmap]; break;
         default: break;
     }
 }
@@ -392,6 +398,107 @@ static void JHStyleDemoLine(JHLineChart *chart, NSArray<UIColor *> *colors) {
     chart.showYLevelLine = YES;
     chart.showValueLeadingLine = NO;
     chart.showPointDescription = NO;
+}
+
+/// Build a compact badge that can be used for a data mark or a shared tooltip.
+static UILabel *JHDemoBadge(CGFloat width, UIColor *color) {
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0,0,width,26)];
+    label.font = [UIFont boldSystemFontOfSize:12];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.backgroundColor = color;
+    label.textColor = UIColor.whiteColor;
+    label.layer.cornerRadius = 7;
+    label.clipsToBounds = YES;
+    return label;
+}
+
+/// A fixed control, a badge that follows its sample and one reusable selection view.
+- (void)showOverlayLine {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
+    JHStyleDemoLine(chart, @[JHDemoPalette()[0]]);
+    chart.xLineDataArr = @[@"Jan", @"Feb", @"Mar", @"Apr", @"May", @"Jun", @"Jul"];
+    chart.valueArr = @[@[@10, @15, @13, @26, @22, @31, @34]];
+    chart.contentFill = YES;
+    chart.accessibilityIdentifier = @"overlay-line";
+
+    UILabel *badge = JHDemoBadge(64,JHDemoColor(0x087C70));
+    badge.text = @"Launch";
+    JHChartOverlay *tag = [chart addOverlayView:badge series:0 index:3];
+    tag.identifier = @"launch";
+    tag.offset = CGPointMake(0,-23);
+
+    UIButton *toggle = [UIButton buttonWithType:UIButtonTypeSystem];
+    toggle.bounds = CGRectMake(0,0,78,32);
+    toggle.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    toggle.backgroundColor = JHDemoColor(0xEDF1FF);
+    toggle.tintColor = JHDemoPalette()[0];
+    toggle.layer.cornerRadius = 8;
+    [toggle setTitle:@"Hide tag" forState:UIControlStateNormal];
+    [toggle addTarget:self action:@selector(toggleLaunchTag:) forControlEvents:UIControlEventTouchUpInside];
+    JHChartOverlay *control = [chart addOverlayView:toggle position:JHChartPositionTopLeft];
+    control.offset = CGPointMake(40,4);
+    control.interactionEnabled = YES;
+    control.includedInExport = NO;
+
+    chart.tooltipViewProvider = ^UIView *(JHChartElement *sample, UIView *reusable) {
+        UILabel *label = (UILabel *)reusable ?: JHDemoBadge(96,JHDemoColor(0x192943));
+        label.text = [NSString stringWithFormat:@"%@ · $%@k",sample.details[@"x"],sample.formattedValue];
+        label.accessibilityIdentifier = @"overlay-tooltip";
+        return label;
+    };
+    [self showExampleChart:chart];
+}
+
+/// Change one attachment without redrawing the data or retaining a second reference.
+- (void)toggleLaunchTag:(UIButton *)sender {
+    JHChartOverlay *tag = [self.exampleChart overlayForIdentifier:@"launch"];
+    tag.hidden = !tag.hidden;
+    [sender setTitle:tag.hidden ? @"Show tag" : @"Hide tag" forState:UIControlStateNormal];
+}
+
+/// A self-sizing view stack fits inside the ring without subclassing it.
+- (void)showOverlayRing {
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
+    ring.valueDataArr = @[@78,@22];
+    ring.labelPosition = JHRingChartLabelPositionHidden;
+    ring.ringWidth = 15;
+    ring.segmentSpacingDegrees = 3;
+    ring.fillColorArray = @[JHDemoColor(0x087C70),JHDemoColor(0xDCEFEA)];
+    UILabel *value = [UILabel new];
+    value.text = @"78%";
+    value.font = [UIFont boldSystemFontOfSize:21];
+    value.textColor = JHDemoColor(0x17233A);
+    UILabel *caption = [UILabel new];
+    caption.text = @"USED";
+    caption.font = [UIFont boldSystemFontOfSize:10];
+    caption.textColor = JHDemoColor(0x087C70);
+    UIStackView *summary = [[UIStackView alloc] initWithArrangedSubviews:@[value,caption]];
+    summary.axis = UILayoutConstraintAxisVertical;
+    summary.alignment = UIStackViewAlignmentCenter;
+    [ring addOverlayView:summary position:JHChartPositionCenter];
+    [self showExampleChart:ring];
+}
+
+/// Supply labels only for visible cells and reuse them as the user pans.
+- (void)showOverlayHeatmap {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:[self exampleFrameWithHeight:228]];
+    chart.minimumColor = JHDemoColor(0xF2EEFF);
+    chart.maximumColor = JHDemoColor(0x4B309E);
+    chart.colorDomain = @[@0,@60];
+    chart.xLabels = @[@"08:00", @"10:00", @"12:00", @"14:00", @"16:00", @"18:00"];
+    chart.yLabels = @[@"Mon", @"Tue", @"Wed", @"Thu", @"Fri"];
+    chart.values = @[@[@10,@28,@37,@53,@39,@12], @[@15,@33,@45,@57,@34,@16],
+                     @[@9,@40,@51,@60,@44,@13], @[@12,@34,@39,@49,@37,@14],
+                     @[@17,@29,@32,@42,@32,@21]];
+    chart.dataInspectionEnabled = YES;
+    chart.overlayViewProvider = ^UIView *(JHChartElement *cell, UIView *reusable) {
+        UILabel *label = (UILabel *)reusable ?: [UILabel new];
+        label.font = [UIFont boldSystemFontOfSize:13];
+        label.textColor = cell.value >= 34 ? UIColor.whiteColor : JHDemoColor(0x211744);
+        label.text = cell.formattedValue;
+        return label;
+    };
+    [self showExampleChart:chart];
 }
 
 /// Show a smoothed monthly trend and its target line.

@@ -74,6 +74,9 @@ typedef void (^JHLineChartDomainSelectionHandler)(JHLineChart *chart, id xValue,
 typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, id upperX);
 
 @interface JHLineChart :JHChart
+/// Follow the original sample, including irregular dates and sampled paths.
+- (JHChartOverlay *)addOverlayView:(UIView *)view series:(NSUInteger)series index:(NSUInteger)index;
+
 
 /**
  *  X axis scale data of a broken line graph, the proposed use of NSNumber or the number of strings

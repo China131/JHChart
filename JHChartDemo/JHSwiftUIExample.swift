@@ -108,6 +108,15 @@ private struct TrendChart: UIViewRepresentable {
         chart.chartAccessibilityXTitle = "Time"
         chart.chartAccessibilityYTitle = "Milliseconds"
         chart.chartAccessibilitySeriesNames = ["Latency"]
+        let marker = chart.addOverlay(at: 219, secondaryIndex: 0) {
+            Text("Deploy")
+                .font(.system(size: 12, weight: .bold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .foregroundColor(.white)
+                .background(Capsule().fill(Color(red: 0.03, green: 0.46, blue: 0.41)))
+        }
+        marker.offset = CGPoint(x: 0, y: -29)
         return chart
     }
 

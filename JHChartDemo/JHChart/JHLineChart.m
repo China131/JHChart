@@ -441,7 +441,8 @@ typedef struct {
     _renderGeneration++;
     [_plotLayer removeFromSuperlayer];
     _plotLayer = nil;
-    [self clearPointSelection];
+    _selectionGuide.hidden = YES;
+    _selectionText.hidden = YES;
     _isEndAnimation = NO;
     for (CALayer *layer in _layerArr) {
         [layer removeAllAnimations];
@@ -985,6 +986,7 @@ typedef struct {
 
 /// Reproject the legend using submitted series without reading pending data.
 - (void)refreshSubmittedSeriesWithDuration:(NSTimeInterval)duration {
+    [self dismissTooltip];
     _leftSeriesCount = _submittedLeftSeries.count;
     NSArray *right = [self hasRightAxis] ? _submittedRightSeries : @[];
     NSMutableArray *visible = [NSMutableArray arrayWithCapacity:_leftSeriesCount + right.count];
@@ -999,6 +1001,7 @@ typedef struct {
     [self invalidateChartAccessibility];
     [self updateSeriesLegend];
     [self renderLineWithDuration:duration];
+    [self reloadOverlays];
 }
 
 /// Reproject submitted data on first layout and resize without restarting animations.
@@ -1007,6 +1010,16 @@ typedef struct {
     if (_pointSeries && (_viewportDirty || !CGRectEqualToRect(_renderedBounds, self.bounds) ||
                          _renderedScale != self.contentScaleFactor)) {
         [self renderLineWithDuration:0];
+        // The manager repositions the custom view independently. Keep its native guide aligned too.
+        NSDictionary *selection = [self activeTooltipDetails];
+        if (selection) {
+            NSUInteger index = [selection[@"index"] unsignedIntegerValue];
+            NSUInteger series = [selection[@"secondaryIndex"] unsignedIntegerValue];
+            CGPoint point = [self displayedPointAtIndex:index series:series];
+            CGRect plot = [self selectionPlot];
+            if (isfinite(point.y) && CGRectContainsPoint(CGRectInset(plot,-0.5,-0.5),point))
+                [self showSelectionAtPoint:point plot:plot text:_selectionText.string];
+        }
     }
 }
 
@@ -1503,9 +1516,10 @@ typedef struct {
 
 /// Allow horizontal browsing without taking vertical gestures from the parent scroll view.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if (![super gestureRecognizerShouldBegin:gesture]) return NO;
     BOOL pan = [gesture isKindOfClass:UIPanGestureRecognizer.class];
     if (![_lineGestures containsObject:gesture] || (!pan && ![gesture isKindOfClass:UIPinchGestureRecognizer.class])) {
-        return [super gestureRecognizerShouldBegin:gesture];
+        return YES;
     }
     if ([self hasNegativeX]) return NO;
     if (pan) {
@@ -1567,7 +1581,7 @@ typedef struct {
 - (BOOL)selectSampleNearPoint:(CGPoint)point {
     CGRect plot = CGRectMake(CGRectGetMinX(self.bounds) + self.contentInsets.left,
                              CGRectGetMinY(self.bounds) + self.contentInsets.top, _xLength, _yLength);
-    if (!CGRectContainsPoint(plot, point)) return NO;
+    if (!CGRectContainsPoint(plot, point)) { [self dismissTooltip]; return NO; }
     if (_sampledViewport) return [self selectOriginalViewportPoint:point plot:plot];
     NSUInteger series = NSNotFound, index = NSNotFound;
     CGPoint selected = CGPointZero;
@@ -1642,7 +1656,7 @@ typedef struct {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _selectionGuide.hidden = NO;
-    _selectionText.hidden = NO;
+    _selectionText.hidden = self.tooltipViewProvider != nil;
     _selectionGuide.path = path.CGPath;
     _selectionText.contentsScale = self.contentScaleFactor;
     _selectionText.string = text;
@@ -1894,18 +1908,31 @@ static double JHLineDomainValue(id value, BOOL dates) {
         text = callout;
     }
     [self showSelectionAtPoint:point plot:plot text:text];
-    if (!notify) return;
     id domain = _xLabels[index];
-    if (_selectionHandler) _selectionHandler(self, series, index, value);
-    if (_domainSelectionHandler) _domainSelectionHandler(self, domain, values);
-    if (self.observesChartEvents) [self emitChartEvent:JHChartEventSelection
-        details:@{@"source":@"point", @"index":@(index), @"secondaryIndex":@(series), @"x":domain, @"value":@(value)}];
+    if (notify && _selectionHandler) _selectionHandler(self, series, index, value);
+    if (notify && _domainSelectionHandler) _domainSelectionHandler(self, domain, values);
+    if (!self.observesChartEvents) return;
+    NSDictionary *details = @{@"source":@"point", @"index":@(index), @"secondaryIndex":@(series), @"x":domain, @"value":@(value)};
+    if (notify) [self emitChartEvent:JHChartEventSelection details:details];
+    else [self restoreTooltipIfNeeded:details];
 }
 
 /// Clear the readout so a linked chart without a corresponding sample does not show a stale selection.
 - (void)clearPointSelection {
+    [self dismissTooltip];
     _selectionGuide.hidden = YES;
     _selectionText.hidden = YES;
+}
+
+/// Look up the actual displayed sample, excluding neighbors kept solely for drawing continuity.
+- (CGPoint)displayedPointAtIndex:(NSUInteger)index series:(NSUInteger)series {
+    if (series >= _displaySeries.count || series >= _pointSeries.count || index >= [_displaySeries[series] count] ||
+        index < _firstDataIndex || !NSLocationInRange(index,[self viewportIndexesIncludingNeighbors:NO]))
+        return CGPointMake(NAN,NAN);
+    if (_sampledViewport) return [self viewportPointForSeries:series index:index];
+    NSData *points = _pointSeries[series];
+    NSUInteger offset = index - _firstDataIndex;
+    return offset < JHLinePointCount(points) ? ((const CGPoint *)points.bytes)[offset] : CGPointMake(NAN,NAN);
 }
 
 /// Synchronize by domain coordinate without re-emitting programmatic selections.
@@ -1923,13 +1950,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     NSNumber *key = [[values.allKeys sortedArrayUsingSelector:@selector(compare:)] firstObject];
     if (!key) return NO;
     NSUInteger series = key.unsignedIntegerValue;
-    CGPoint point;
-    if (_sampledViewport) {
-        point = [self viewportPointForSeries:series index:index];
-    } else {
-        const CGPoint *points = _pointSeries[series].bytes;
-        point = points[index - _firstDataIndex];
-    }
+    CGPoint point = [self displayedPointAtIndex:index series:series];
     if (!isfinite(point.y)) return NO;
     [self presentSelection:index series:series value:[values[key] doubleValue] point:point
                       plot:[self selectionPlot] notify:NO];
@@ -2262,4 +2283,34 @@ static NSArray *JHLineStreamBatch(NSArray *batch) {
     return YES;
 }
 
+/// Retain the source series number when the legend hides other series.
+- (JHChartOverlay *)addOverlayView:(UIView *)view series:(NSUInteger)series index:(NSUInteger)index {
+    return [self addOverlayView:view atIndex:index secondaryIndex:series];
+}
+
+/// Use the same points as nearest-sample selection, including the dense path projection.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (!_displaySeries.count) return;
+    NSRange visible = [self viewportIndexesIncludingNeighbors:NO];
+    CGRect plot = CGRectInset([self selectionPlot],-0.5,-0.5);
+    for (NSUInteger series = 0; series < _displaySeries.count; series++) {
+        NSArray *values = _displaySeries[series];
+        NSUInteger end = MIN(NSMaxRange(visible),values.count);
+        NSUInteger start = MAX(visible.location,_firstDataIndex);
+        if (end <= start) continue;
+        NSData *data = series < _pointSeries.count ? _pointSeries[series] : nil;
+        [layout enumerateRange:NSMakeRange(start,end-start) usingBlock:^(NSUInteger i) {
+            CGPoint point;
+            if (self->_sampledViewport) {
+                point = [self viewportPointForSeries:series index:i];
+            } else {
+                NSUInteger offset = i - self->_firstDataIndex;
+                if (offset >= JHLinePointCount(data)) return;
+                point = ((const CGPoint *)data.bytes)[offset];
+            }
+            if (CGRectContainsPoint(plot,point))
+                [layout addIndex:i secondary:series point:point value:JHLineSampleValue(values[i])];
+        }];
+    }
+}
 @end

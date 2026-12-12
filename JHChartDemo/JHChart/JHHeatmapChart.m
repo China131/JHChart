@@ -561,4 +561,25 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
         readings:isfinite(value) ? @{@"Value":@(value)} : @{}];
 }
 
+/// Visit visible cells only. Calendar padding outside the submitted range has no anchor.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = [self gridRect], visible = CGRectIntersection(plot,layout.visibleRect);
+    if (CGRectIsEmpty(visible) || !_rowCount || !_columnCount) return;
+    CGFloat w = plot.size.width / _columnCount, h = plot.size.height / _rowCount;
+    CGFloat gutter = MIN(1,MIN(w,h)/4);
+    NSUInteger first = MAX(0,floor((CGRectGetMinX(visible)-plot.origin.x)/w));
+    NSUInteger end = MIN(_columnCount,ceil((CGRectGetMaxX(visible)-plot.origin.x)/w));
+    NSUInteger row = MAX(0,floor((CGRectGetMinY(visible)-plot.origin.y)/h));
+    NSUInteger limit = MIN(_rowCount,ceil((CGRectGetMaxY(visible)-plot.origin.y)/h));
+    [layout enumerateRange:NSMakeRange(row,limit-row) usingBlock:^(NSUInteger i) {
+        NSData *data = i < self->_renderedRows.count ? self->_renderedRows[i] : nil;
+        const double *values = data.bytes;
+        [layout enumerateColumns:NSMakeRange(first,end-first) row:i usingBlock:^(NSUInteger j) {
+            if (self->_renderedPlacementCalendar && !NSLocationInRange(j*7+i,self->_renderedCalendarDays)) return;
+            CGRect frame = CGRectMake(plot.origin.x+j*w,plot.origin.y+i*h,w-gutter,h-gutter);
+            double value = j < data.length/sizeof(double) ? values[j] : NAN;
+            [layout addIndex:i secondary:j point:JHOverlayCenter(frame) frame:frame value:value];
+        }];
+    }];
+}
 @end

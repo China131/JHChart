@@ -175,4 +175,16 @@ static NSArray<UIColor *> *JHFunnelPalette(void) {
     return [[JHChartDataSelection alloc] initWithIndex:index secondaryIndex:NSNotFound title:title readings:readings];
 }
 
+/// Anchor to the center of each stage, outside its optional label column.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = JHChartInsetPlot(self.bounds,self.contentInsets);
+    NSUInteger count = _renderedValues.length/sizeof(double);
+    if (!count || CGRectIsEmpty(plot)) return;
+    const double *values = _renderedValues.bytes;
+    CGFloat x = plot.origin.x + plot.size.width*(_showsLabels ? 0.315 : 0.5);
+    [layout enumerateRange:NSMakeRange(0,count) usingBlock:^(NSUInteger i) {
+        if (!isfinite(values[i])) return;
+        [layout addIndex:i point:CGPointMake(x,plot.origin.y+(i+0.5)*plot.size.height/count) value:values[i]];
+    }];
+}
 @end

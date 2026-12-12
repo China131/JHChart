@@ -477,4 +477,14 @@ static void JHIntervalAppendLine(UIBezierPath *path, CGFloat x1, CGFloat y1, CGF
         title:_renderedLabels[index] readings:readings];
 }
 
+/// Use the estimate or median when present and the middle of the range otherwise.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    if (CGRectIsEmpty([self plotRect])) return;
+    [layout enumerateRange:NSMakeRange(0,_renderedSamples.count) usingBlock:^(NSUInteger i) {
+        JHIntervalSample *sample = [self sampleAtIndex:i];
+        if (!sample) return;
+        double value = isfinite(sample.estimate) ? sample.estimate : sample.lowerValue/2 + sample.upperValue/2;
+        [layout addIndex:i point:CGPointMake([self xAtIndex:i],[self yForValue:value]) value:value];
+    }];
+}
 @end

@@ -179,4 +179,16 @@ typedef struct {
         title:_renderedLabels[index] readings:readings];
 }
 
+/// Place the attachment on the running total after each visible step.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = JHChartInsetPlot(self.bounds,self.contentInsets);
+    if (CGRectIsEmpty(plot)) return;
+    const JHWaterfallStep *steps = _renderedSteps.bytes;
+    NSUInteger count = _renderedSteps.length/sizeof(JHWaterfallStep);
+    [layout enumerateRange:NSMakeRange(0,count) usingBlock:^(NSUInteger i) {
+        if (!steps[i].visible) return;
+        CGFloat x = plot.origin.x+(i+0.5)*plot.size.width/count;
+        [layout addIndex:i point:CGPointMake(x,[self yForValue:steps[i].end plot:plot]) value:steps[i].end];
+    }];
+}
 @end

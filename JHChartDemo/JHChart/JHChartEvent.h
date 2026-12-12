@@ -27,6 +27,8 @@ FOUNDATION_EXPORT JHChartEventType const JHChartEventFilter;
 FOUNDATION_EXPORT JHChartEventType const JHChartEventHistory;
 FOUNDATION_EXPORT JHChartEventType const JHChartEventStatus;
 FOUNDATION_EXPORT JHChartEventType const JHChartEventExport;
+/// Overlay lifecycle and interaction. Check details[@"source"] for the action.
+FOUNDATION_EXPORT JHChartEventType const JHChartEventOverlay;
 
 /// A retained snapshot. Neither the chart nor a live gesture recognizer is retained.
 @interface JHChartEvent : NSObject

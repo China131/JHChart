@@ -23,6 +23,9 @@ typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
 };
 
 @interface JHColumnChart : JHChart
+/// Align to an edge or center of a visible bar in its original group.
+- (JHChartOverlay *)addOverlayView:(UIView *)view group:(NSUInteger)group row:(NSUInteger)row position:(JHChartPosition)position;
+
 
 /// Defaults to vertical columns. Horizontal bars reuse grouping, stacking, colors, and tap handling, and show negative values left of zero.
 @property (nonatomic, assign) JHColumnChartOrientation orientation;

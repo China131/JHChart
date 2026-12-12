@@ -96,6 +96,9 @@ typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nul
 
 /// Use the UIKit view and quote update methods on the main thread. The history completion can run on any thread.
 @interface JHFinancialChart : JHChart
+/// Follow an exact candle opening time and price when history is prepended.
+- (JHChartOverlay *)addOverlayView:(UIView *)view date:(NSDate *)date price:(double)price;
+
 
 /// Submit equal-period data in ascending time order and call showAnimation to refresh. Reads return an immutable snapshot.
 @property (nonatomic, copy, nullable) NSArray<JHFinancialSample *> *samples;

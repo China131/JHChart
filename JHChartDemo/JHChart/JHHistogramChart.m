@@ -264,4 +264,17 @@ static NSUInteger JHHistogramBinIndex(const double *edges, NSUInteger bins, doub
         title:NSLocalizedString(@"Histogram bin", nil) readings:readings];
 }
 
+/// Use each bin's actual edges and height, including unequal widths and probability density.
+- (void)collectOverlayElements:(JHOverlayLayout *)layout {
+    CGRect plot = [self plotRect];
+    if (!_binHeights.count || CGRectIsEmpty(plot)) return;
+    double lower = _resolvedBinEdges.firstObject.doubleValue, upper = _resolvedBinEdges.lastObject.doubleValue;
+    [layout enumerateRange:NSMakeRange(0,_binHeights.count) usingBlock:^(NSUInteger i) {
+        CGFloat a = JHHistogramFraction(self->_resolvedBinEdges[i].doubleValue,lower,upper);
+        CGFloat b = JHHistogramFraction(self->_resolvedBinEdges[i+1].doubleValue,lower,upper);
+        double value = self->_binHeights[i].doubleValue;
+        CGFloat y = CGRectGetMaxY(plot) - value/self->_yMaximum*plot.size.height;
+        [layout addIndex:i point:CGPointMake(plot.origin.x+(a+b)*plot.size.width/2,y) value:value];
+    }];
+}
 @end

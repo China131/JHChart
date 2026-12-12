@@ -89,6 +89,7 @@ static UIBezierPath *JHSector(CGPoint center, CGFloat inner, CGFloat outer, CGFl
                                                    @{@"Value":@(value), @"Target":@(_displayedTarget)});
         [self fill:JHSector(center, inner, outer, -M_PI_2, M_PI) color:[ink colorWithAlphaComponent:0.12] selection:hit];
         CGFloat end = -M_PI_2 + 1.5 * M_PI * MIN(1, value / _displayedTarget);
+        [self anchorLastMarkAt:JHPolarPoint(center,(inner+outer)/2,(end-M_PI_2)/2)];
         if (value > 0) [self fill:JHSector(center, inner, outer, -M_PI_2, end) color:ink selection:hit];
         if (slot >= 13) {
             NSString *title = [NSString stringWithFormat:@"%@  %.3g", [self labelAt:i], value];
