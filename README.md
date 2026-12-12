@@ -14,7 +14,7 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 
 [Common charts](#common-charts) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
 
-Each card comes from the runnable Demo App. Select a chart to see its code, data, and styling options.
+Each card comes from the runnable Demo App. Select a chart for sample data and code. See [extended charts](docs/extended-charts.md) for the 23 new examples in this checkout and [export options](docs/extended-charts.md#export-and-presentation) for PNG, JPEG, PDF and CSV. These additions are unreleased.
 
 ### Common charts
 
@@ -107,6 +107,12 @@ The demo covers basic charts in UIKit and includes a SwiftUI integration example
     <td width="33%" align="center" valign="top">
       <a href="docs/chart-examples.md#order-book-depth"><img src="docs/previews/en/order-book-depth.png" width="248" alt=""><br>Order book depth</a>
     </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#derived-candles"><img src="docs/previews/en/heikin-ashi.png" width="248" alt=""><br>Heikin-Ashi</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#derived-candles"><img src="docs/previews/en/renko.png" width="248" alt=""><br>Renko</a>
+    </td>
   </tr>
 </table>
 
@@ -143,6 +149,28 @@ The financial chart supports live candle updates, history pagination, date navig
     </td>
     <td width="33%" align="center" valign="top">
       <a href="docs/chart-examples.md#swiftui-trend-chart"><img src="docs/previews/en/swiftui-trend.png" width="248" alt=""><br>SwiftUI trend</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#column-widths-and-streams"><img src="docs/previews/en/streamgraph.png" width="248" alt=""><br>Streamgraph</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#compact-trends"><img src="docs/previews/en/baseline.png" width="248" alt=""><br>Baseline chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#compact-trends"><img src="docs/previews/en/sparkline.png" width="248" alt=""><br>Line sparkline</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#compact-trends"><img src="docs/previews/en/spark-area.png" width="248" alt=""><br>Area sparkline</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#compact-trends"><img src="docs/previews/en/spark-column.png" width="248" alt=""><br>Column sparkline</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#compact-trends"><img src="docs/previews/en/win-loss.png" width="248" alt=""><br>Win/loss sparkline</a>
     </td>
   </tr>
 </table>
@@ -185,6 +213,28 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
       <a href="docs/chart-examples.md#pareto-chart"><img src="docs/previews/en/pareto.png" width="248" alt=""><br>Pareto chart</a>
     </td>
   </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#statistics"><img src="docs/previews/en/regression.png" width="248" alt=""><br>Linear regression</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#statistics"><img src="docs/previews/en/correlation.png" width="248" alt=""><br>Correlation matrix</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#composition"><img src="docs/previews/en/packed-bubbles.png" width="248" alt=""><br>Packed bubbles</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#multivariate-data"><img src="docs/previews/en/parallel.png" width="248" alt=""><br>Parallel coordinates</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#multivariate-data"><img src="docs/previews/en/ternary.png" width="248" alt=""><br>Ternary plot</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#composition"><img src="docs/previews/en/venn.png" width="248" alt=""><br>Venn diagram</a>
+    </td>
+  </tr>
 </table>
 
 ### Dashboard charts
@@ -207,6 +257,31 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
     </td>
     <td width="33%" align="center" valign="top">
       <a href="docs/chart-examples.md#merged-table-cells"><img src="docs/previews/en/merged-table.png" width="248" alt=""><br>Merged table cells</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#composition"><img src="docs/previews/en/waffle.png" width="248" alt=""><br>Waffle chart</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#column-widths-and-streams"><img src="docs/previews/en/percent-columns.png" width="248" alt=""><br>100% stacked columns</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#column-widths-and-streams"><img src="docs/previews/en/marimekko.png" width="248" alt=""><br>Marimekko</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#column-widths-and-streams"><img src="docs/previews/en/variwide.png" width="248" alt=""><br>Variable-width columns</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#composition"><img src="docs/previews/en/rose.png" width="248" alt=""><br>Nightingale rose</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#composition"><img src="docs/previews/en/radial-bars.png" width="248" alt=""><br>Radial bars</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#composition"><img src="docs/previews/en/pyramid.png" width="248" alt=""><br>Pyramid</a>
     </td>
   </tr>
 </table>
@@ -239,6 +314,12 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
   <tr>
     <td width="33%" align="center" valign="top">
       <a href="docs/chart-examples.md#collapsible-tree"><img src="docs/previews/en/collapsible-tree.png" width="248" alt=""><br>Collapsible tree</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#multivariate-data"><img src="docs/previews/en/chord.png" width="248" alt=""><br>Chord diagram</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/extended-charts.md#composition"><img src="docs/previews/en/word-cloud.png" width="248" alt=""><br>Word cloud</a>
     </td>
   </tr>
 </table>
@@ -323,7 +404,9 @@ func addLineChart(to container: UIView) {
 
 ## Run the Demo App
 
-Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 46 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
+Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 69 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
+
+Search by the localized name, English card title or gallery filename without the extension. For example, enter `parallel` to explore filtering and export. The share button on a single UIKit chart opens the available file formats.
 
 The gallery uses the chart configurations and card layouts from the app. Run `bash docs/capture-previews.sh` with an iPhone simulator booted to refresh the full set. [UIKit examples and sample data](JHChartDemo/JHShowController.m) · [SwiftUI example](JHChartDemo/JHSwiftUIExample.swift)
 

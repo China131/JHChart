@@ -1,4 +1,5 @@
 #import "JHHeatmapChart.h"
+#import "JHStatisticsInternal.h"
 #import "JHChartRenderingInternal.h"
 
 typedef struct { CGFloat components[4]; } JHHeatmapColor;
@@ -113,6 +114,31 @@ static NSDate *JHHeatmapLocalDay(NSCalendar *calendar, NSCalendar *civilCalendar
     _civilCalendar = nil;
     _firstWeek = nil;
     _calendarDays = NSMakeRange(0, 0);
+}
+
+/// Mirror the upper triangle and skip incomplete pairs without shifting observation indexes.
+- (void)setCorrelationSeries:(NSArray<NSArray *> *)series labels:(NSArray<NSString *> *)labels {
+    NSMutableArray<NSArray *> *matrix = [NSMutableArray array];
+    for (NSUInteger i = 0; i < series.count; i++) {
+        NSArray *a = [series[i] isKindOfClass:NSArray.class] ? series[i] : @[];
+        NSMutableArray *row = [NSMutableArray arrayWithCapacity:series.count];
+        for (NSUInteger j = 0; j < i; j++) [row addObject:matrix[j][i]];
+        for (NSUInteger j = i; j < series.count; j++) {
+            NSArray *b = [series[j] isKindOfClass:NSArray.class] ? series[j] : @[];
+            JHLinearFit fit = JHFitPairs(MIN(a.count,b.count), ^BOOL(NSUInteger k, double *x, double *y) {
+                if (![a[k] isKindOfClass:NSNumber.class] || ![b[k] isKindOfClass:NSNumber.class]) return NO;
+                *x = [a[k] doubleValue];
+                *y = [b[k] doubleValue];
+                return YES;
+            });
+            [row addObject:isfinite(fit.correlation) ? @(fit.correlation) : NSNull.null];
+        }
+        [matrix addObject:[row copy]];
+    }
+    self.values = matrix;
+    self.xLabels = labels;
+    self.yLabels = labels;
+    self.colorDomain = @[@(-1), @1];
 }
 
 /// Explicit column labels also apply in matrix mode.

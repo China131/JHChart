@@ -97,12 +97,28 @@ NS_ASSUME_NONNULL_BEGIN
 /// Enables tap and long-press inspection on charts implementing dataSelectionAtPoint:.
 @property (nonatomic) BOOL dataInspectionEnabled;
 @property (nonatomic, copy, nullable) JHChartDataSelectionHandler dataSelectionHandler;
+/// Customize a shared readout. Returning nil keeps the standard title and numeric readings.
+@property (nonatomic, copy, nullable) NSString * _Nullable (^dataReadoutFormatter)(JHChartDataSelection *selection);
 @property (nonatomic, strong, readonly, nullable) JHChartDataSelection *selectedData;
 /// Hit-tests the submitted data in this view's coordinates, without displaying or selecting it.
 - (nullable JHChartDataSelection *)dataSelectionAtPoint:(CGPoint)point;
 /// Displays the readout and calls the selection handler. A miss clears the previous readout.
 - (BOOL)selectDataAtPoint:(CGPoint)point;
 - (void)clearDataSelection;
+
+/// Show an explicit loading or empty-state message without discarding the last submitted plot.
+- (void)showStatusMessage:(NSString *)message loading:(BOOL)loading;
+/// Remove the message and restore access to the plot.
+- (void)hideStatusMessage;
+
+/// Capture the chart's current bounds on the main thread, including visible readouts. Invalid sizes return nil.
+- (nullable UIImage *)chartImageWithScale:(CGFloat)scale;
+- (nullable NSData *)chartPNGDataWithScale:(CGFloat)scale;
+- (nullable NSData *)chartJPEGDataWithScale:(CGFloat)scale quality:(CGFloat)quality;
+/// Single-page PDF sized in points. Bitmap-backed layers remain bitmaps.
+- (nullable NSData *)chartPDFData;
+/// Encode application-supplied rows as UTF-8 CSV. Escape formula-like text and preserve numeric cells.
++ (NSData *)CSVDataForRows:(NSArray<NSArray *> *)rows;
 
 
 /**

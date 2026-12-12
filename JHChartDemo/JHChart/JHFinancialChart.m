@@ -9,6 +9,69 @@ static const NSUInteger JHFinancialBarSummarySize = 16;
 
 @implementation JHFinancialSample
 
+/// Preserve dates and volumes while deriving synthetic OHLC values from the previous smoothed candle.
++ (NSArray<JHFinancialSample *> *)heikinAshiFromSamples:(NSArray<JHFinancialSample *> *)samples {
+    NSMutableArray<JHFinancialSample *> *result = [NSMutableArray arrayWithCapacity:samples.count];
+    for (JHFinancialSample *raw in samples) {
+        JHFinancialSample *previous = result.lastObject;
+        if (![raw isKindOfClass:JHFinancialSample.class] ||
+            (previous && [raw.date compare:previous.date] != NSOrderedDescending)) return nil;
+        JHFinancialSample *base = previous ?: raw;
+        double open = base.open * 0.5 + base.close * 0.5;
+        double close = raw.open * 0.25 + raw.high * 0.25 + raw.low * 0.25 + raw.close * 0.25;
+        JHFinancialSample *item = [[JHFinancialSample alloc] initWithDate:raw.date open:open
+            high:MAX(raw.high,MAX(open,close)) low:MIN(raw.low,MIN(open,close)) close:close volume:raw.volume];
+        if (!item) return nil;
+        [result addObject:item];
+    }
+    return [result copy];
+}
+
+/// Work in integer box coordinates relative to the first close to avoid cumulative price drift.
++ (NSArray<JHFinancialSample *> *)renkoFromSamples:(NSArray<JHFinancialSample *> *)samples boxSize:(double)boxSize {
+    if (!isfinite(boxSize) || boxSize <= 0) return nil;
+    NSMutableArray *result = [NSMutableArray array];
+    NSDate *previous = nil;
+    double anchor = 0;
+    const NSUInteger maxBricks = 100000;
+    NSInteger level = 0, direction = 0;
+    for (JHFinancialSample *raw in samples) {
+        if (![raw isKindOfClass:JHFinancialSample.class] ||
+            (previous && [raw.date compare:previous] != NSOrderedDescending)) return nil;
+        if (!previous) anchor = raw.close;
+        previous = raw.date;
+        double coordinate = (raw.close - anchor) / boxSize;
+        if (!isfinite(coordinate)) return nil;
+        // Correct subtraction noise at decimal box boundaries but never invent a half-box move.
+        double tolerance = MIN(1e-7, 4 * DBL_EPSILON * MAX(fabs(raw.close),fabs(anchor)) / boxSize);
+        if (fabs(coordinate - round(coordinate)) <= tolerance) coordinate = round(coordinate);
+        NSInteger step = coordinate >= level ? 1 : -1;
+        BOOL reversal = direction && step != direction;
+        double completed = floor(fabs(coordinate - level)) - (reversal ? 1 : 0);
+        if (completed <= 0) continue;
+        // Check the bounded output count before converting a large price move to an integer.
+        if (completed > maxBricks - result.count) {
+#if DEBUG
+            NSLog(@"JHChart: Renko output exceeds 100,000 bricks. Increase the box size.");
+#endif
+            return nil;
+        }
+        if (reversal) level += step;
+        for (NSUInteger i = 0; i < (NSUInteger)completed; i++) {
+            double open = fma(level,boxSize,anchor);
+            level += step;
+            double close = fma(level,boxSize,anchor);
+            if (close == open) return nil;
+            JHFinancialSample *brick = [[JHFinancialSample alloc] initWithDate:raw.date open:open
+                high:MAX(open,close) low:MIN(open,close) close:close volume:0];
+            if (!brick) return nil;
+            [result addObject:brick];
+        }
+        direction = step;
+    }
+    return [result copy];
+}
+
 /// Store an immutable quote sample and reject invalid price ranges.
 - (instancetype)initWithDate:(NSDate *)date open:(double)open high:(double)high low:(double)low
                         close:(double)close volume:(double)volume {

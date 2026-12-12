@@ -7,6 +7,7 @@
 //
 
 #import "JHScatterChart.h"
+#import "JHStatisticsInternal.h"
 #import "JHChartRenderingInternal.h"
 #import "JHMarkerPixels.h"
 
@@ -662,6 +663,8 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 @property (nonatomic, copy) NSArray<NSValue *> *renderedPoints;
 @property (nonatomic, copy) NSArray<NSNumber *> *renderedBubbleSizes;
 @property (nonatomic) CGFloat renderedRadius;
+@property (nonatomic, strong) UIColor *renderedTrendlineColor;
+@property (nonatomic) JHLinearFit fit;
 @property (nonatomic, strong) JHScatterStampCache *stampCache;
 @end
 
@@ -681,6 +684,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 
 /// Share styling between both initializers.
 - (void)configureScatterDefaults {
+    _fit = (JHLinearFit){NAN,NAN,NAN};
     _maxRadius = 15;
     self.backgroundColor = UIColor.whiteColor;
 }
@@ -789,6 +793,8 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     [super clear];
     _hasRendered = NO;
     _renderedInputs = nil;
+    _renderedTrendlineColor = nil;
+    _fit = (JHLinearFit){NAN,NAN,NAN};
     _renderedTicks = nil;
     _renderedLevelValues = nil;
     _renderedLevelColors = nil;
@@ -806,6 +812,22 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     if (!_hasRendered) return;
     CGContextRef context = UIGraphicsGetCurrentContext();
     CGPoint origin = _renderedOrigin;
+    if (_renderedTrendlineColor && isfinite(_fit.slope) && isfinite(_fit.intercept) && _maxX > _minX) {
+        double first = fma(_minX, _fit.slope, _fit.intercept);
+        double last = fma(_maxX, _fit.slope, _fit.intercept);
+        CGFloat a = [self yForFraction:JHScatterFraction(first, _minY, _maxY)];
+        CGFloat b = [self yForFraction:JHScatterFraction(last, _minY, _maxY)];
+        if (isfinite(a) && isfinite(b)) {
+            CGContextSaveGState(context);
+            CGContextClipToRect(context, CGRectMake(origin.x,origin.y-_plotHeight,_plotWidth,_plotHeight));
+            [_renderedTrendlineColor setStroke];
+            CGContextSetLineWidth(context, 2);
+            CGContextMoveToPoint(context, [self xForValue:_minX], a);
+            CGContextAddLineToPoint(context, [self xForValue:_maxX], b);
+            CGContextStrokePath(context);
+            CGContextRestoreGState(context);
+        }
+    }
     [self drawLineWithContext:context andStarPoint:origin andEndPoint:CGPointMake(origin.x, CGRectGetMinY(self.bounds) + self.contentInsets.top)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
     [self drawLineWithContext:context andStarPoint:origin
@@ -833,11 +855,19 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     } context:context];
 }
 
+/// Return the submitted slope independently of the viewport.
+- (double)trendlineSlope { return _fit.slope; }
+/// Return the predicted value at x = 0.
+- (double)trendlineIntercept { return _fit.intercept; }
+/// Constant series do not have a defined coefficient of determination.
+- (double)trendlineRSquared { return _fit.correlation * _fit.correlation; }
+
 /// Snapshot the point data and its encoding once, before any size-dependent projection.
 - (void)showAnimation {
     _renderedPoints = [_valueDataArray copy] ?: @[];
     _renderedBubbleSizes = [_bubbleSizeArray copy];
     _renderedRadius = _maxRadius;
+    _renderedTrendlineColor = _trendlineColor;
     _renderedTicks = [[NSArray alloc] initWithArray:_xLineDataArray ?: @[] copyItems:YES];
     _renderedLevelColors = _levelEnable ? ([_levelColorArray copy] ?: @[]) : @[];
     _renderedLevelValues = _levelEnable ? [[NSArray alloc] initWithArray:_levelValueArray ?: @[] copyItems:YES] : @[];
@@ -858,6 +888,16 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     [self clearDataSelection];
     _renderedBounds = self.bounds;
     [self updateScaleWithTicks:_renderedTicks];
+    _fit = (JHLinearFit){NAN,NAN,NAN};
+    if (_renderedTrendlineColor && _displayTicks.count) {
+        _fit = JHFitPairs(_renderedPoints.count, ^BOOL(NSUInteger i, double *x, double *y) {
+            CGPoint point = self->_renderedPoints[i].CGPointValue;
+            if (CGRectIsNull([self dotBoundsForPoint:point index:i])) return NO;
+            *x = point.x;
+            *y = point.y;
+            return YES;
+        });
+    }
     [self setNeedsDisplay];
     if (_displayTicks.count && _renderedPoints.count >= JHDenseScatterPointCount && !CGRectIsEmpty(self.bounds)) {
         [self drawDensePoints];
@@ -887,7 +927,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
              @(self.contentScaleFactor), @(_renderedRadius),
              @[@(self.xDescTextFontSize), @(self.yDescTextFontSize), self.xAndYLineColor ?: NSNull.null],
              _renderedPoints, _renderedTicks, _renderedLevelValues, _renderedLevelColors,
-             _renderedBubbleSizes ?: NSNull.null, self.traitCollection];
+             _renderedBubbleSizes ?: NSNull.null, _renderedTrendlineColor ?: NSNull.null, self.traitCollection];
 }
 
 /// Update the point canvas and ticks together when Auto Layout changes the size.

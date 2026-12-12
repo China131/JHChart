@@ -13,7 +13,13 @@ All chart classes inherit [JHChart](#jhchart). The [chart examples](chart-exampl
 | Financial and scheduling charts | [Candlestick, OHLC and K-line indicators](#jhfinancialchart) · [Gantt](#jhganttchart) |
 | Relationships and geography | [Treemap and sunburst](#jhhierarchychart) · [Sankey](#jhsankeychart) · [Geographic map](#jhmapchart) |
 
+## JHPlotChart
+
+[Shared table and palette](extended-charts.md#shared-data) · [Composition](extended-charts.md#composition) · [Column widths and streams](extended-charts.md#column-widths-and-streams) · [Compact trends](extended-charts.md#compact-trends) · [Multivariate data](extended-charts.md#multivariate-data)
+
 ## JHChart
+
+[Readout formatting, status overlays and export methods](extended-charts.md#export-and-presentation)
 
 Shared view properties. Use the inherited UIKit `frame`, `bounds` and `backgroundColor` to control the view size, coordinate space and background. Each chart uses the shared drawing properties relevant to its layout.
 
@@ -99,6 +105,8 @@ Draws a smoothed wave from evenly spaced samples. Default insets are `(10, 10, 1
 [Public header](../JHChartDemo/JHChart/JHWaveChart.h)
 
 ## JHScatterChart
+
+Set `trendlineColor` to opt into a [linear fit and coefficient readout](extended-charts.md#statistics).
 
 Set `bubbleSizeArray` for a bubble chart. Omit it for the legacy scatter mode, which uses positive Y values to scale the marker radius.
 
@@ -254,6 +262,8 @@ Bins raw observations by value. Default insets are `(16, 42, 28, 14)`.
 
 ## JHHeatmapChart
 
+Use `setCorrelationSeries:labels:` for a [pairwise Pearson matrix](extended-charts.md#statistics).
+
 Draws a value matrix or a calendar with one column per week. Default insets are `(10, 42, 24, 12)`.
 
 | Property | Type | Default | Effect |
@@ -297,6 +307,8 @@ Factories return `nil` for invalid bounds or when no usable observations are ava
 [Public header](../JHChartDemo/JHChart/JHIntervalChart.h)
 
 ## JHFinancialChart
+
+Use the [Heikin-Ashi and Renko transformations](extended-charts.md#derived-candles) to generate synthetic samples for the same chart.
 
 Displays candlesticks or OHLC bars with panning, pinch zoom, volume, and a shared crosshair. Tap to select a candle. Long-press and slide to inspect adjacent candles. Default insets are `(24, 46, 22, 12)`. Use the view and update methods on the main thread.
 

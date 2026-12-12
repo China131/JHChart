@@ -37,3 +37,7 @@
 #import "JHOrderBookDepthChart.h"
 #import "JHDumbbellChart.h"
 #import "JHTreeChart.h"
+#import "JHPlotChart.h"
+#import "JHCompositionCharts.h"
+#import "JHTrendCharts.h"
+#import "JHMultivariateCharts.h"

@@ -51,4 +51,10 @@
  *  Maximum radius. Defaults to 15.0.
  */
 @property (nonatomic,assign) float maxRadius;
+/// Set a color and submit to fit a least-squares line to drawable observations.
+@property (nonatomic, strong, nullable) UIColor *trendlineColor;
+/// Undefined coefficients and R² are NaN.
+@property (nonatomic, readonly) double trendlineSlope;
+@property (nonatomic, readonly) double trendlineIntercept;
+@property (nonatomic, readonly) double trendlineRSquared;
 @end

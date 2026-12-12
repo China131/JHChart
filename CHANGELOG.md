@@ -2,6 +2,12 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/China131/JHChart/releases)
 
+## Unreleased
+
+- Added 23 [examples and chart modes](docs/extended-charts.md) for composition, compact trends, relationships, statistics and synthetic candles.
+- Added readout formatting, loading and empty states, image and PDF snapshots, and CSV export.
+- Added catalog search and a share menu to the Demo App. The [gallery](README.md#detailed-usage) includes all 76 previews.
+
 ## 2.3.0 (2026-12-10)
 
 - **Time series.** Added step rendering, date and numeric axes, bounded streaming updates, linked point and range selection, and a legend that toggles individual series. [Time-series examples](docs/chart-examples.md#linked-and-streaming-line-charts)

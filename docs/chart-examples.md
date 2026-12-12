@@ -2,6 +2,8 @@
 
 [README](../README.md) · [Installation](../README.md#installation) · [Chart parameters](chart-parameters.md) · [Runnable UIKit examples](../JHChartDemo/JHShowController.m)
 
+See [extended charts](extended-charts.md) for compact trends, percentage columns, composition and multivariate charts, statistical overlays, derived candles and file export.
+
 ## Swift line chart
 
 ```swift

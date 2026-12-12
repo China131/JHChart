@@ -69,7 +69,30 @@ static const JHDemoExample JHDemoExamples[] = {
     {@"pareto", @"Incident drivers", @"Ranked causes and cumulative share", JHDemoDistribution},
     {@"order-book-depth", @"Order book depth", @"Cumulative bid and ask liquidity", JHDemoMarket},
     {@"dumbbell", @"Regional change", @"Sales comparison across two months", JHDemoDistribution},
-    {@"collapsible-tree", @"Product organization", @"Expand Engineering to reveal its teams", JHDemoStructure}
+    {@"collapsible-tree", @"Product organization", @"Expand Engineering to reveal its teams", JHDemoStructure},
+    {@"percent-columns", @"Revenue share", @"Channel mix by region · each column totals 100%", JHDemoComparison},
+    {@"marimekko", @"Regional markets", @"Width shows market size · height shows product mix", JHDemoComparison},
+    {@"variwide", @"Cost per shipment", @"Height shows cost in dollars · width shows volume", JHDemoComparison},
+    {@"rose", @"Seasonal demand", @"Sector area shows monthly bookings", JHDemoComparison},
+    {@"radial-bars", @"Quarterly targets", @"Completion by team · target of 100", JHDemoOperations},
+    {@"pyramid", @"Customer tiers", @"Area represents the number of members in each tier", JHDemoOperations},
+    {@"waffle", @"Delivery outcomes", @"Each square represents 1% of deliveries", JHDemoOperations},
+    {@"packed-bubbles", @"Cloud spending", @"Monthly cost by service · $k", JHDemoDistribution},
+    {@"word-cloud", @"Product feedback", @"Most frequent keywords in survey responses", JHDemoDistribution},
+    {@"venn", @"Active customers", @"Customers by device · the overlap uses both", JHDemoDistribution},
+    {@"parallel", @"Plan comparison", @"Each line traces one plan across four metrics", JHDemoDistribution},
+    {@"ternary", @"Traffic mix", @"Each point splits visits across three sources", JHDemoDistribution},
+    {@"chord", @"Team handoffs", @"Ribbon width shows tickets · color identifies sender", JHDemoStructure},
+    {@"streamgraph", @"Service demand", @"Daily requests by product · thousands", JHDemoTime},
+    {@"baseline", @"Daily change", @"Gains and losses relative to the opening price", JHDemoTime},
+    {@"sparkline", @"Weekly signups", @"Daily values · a gap indicates missing data", JHDemoTime},
+    {@"spark-area", @"Page views", @"Hourly visits from midnight to midnight", JHDemoTime},
+    {@"spark-column", @"Daily balance", @"Net changes over four weeks", JHDemoTime},
+    {@"win-loss", @"Win and loss record", @"One bar per match · flat marks indicate draws", JHDemoTime},
+    {@"regression", @"Sales and visits", @"Least-squares fit · visits vs. orders", JHDemoDistribution},
+    {@"correlation", @"Metric correlations", @"Pearson coefficients · revenue and traffic drivers", JHDemoDistribution},
+    {@"heikin-ashi", @"Heikin-Ashi", @"Synthetic daily OHLC with original volume", JHDemoMarket},
+    {@"renko", @"Renko", @"Close-based bricks · 1.5 points per box", JHDemoMarket}
 };
 
 /// Build demo colors from RGB values independently of system appearance and device palettes.
@@ -129,6 +152,14 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
 
 @implementation JHShowController
 
+/// Resolve search terms from the same metadata used for the in-app cards and the gallery.
++ (NSString *)searchTermsForExample:(NSUInteger)index {
+    if (index >= sizeof(JHDemoExamples) / sizeof(JHDemoExamples[0])) return @"SwiftUI";
+    JHDemoExample example = JHDemoExamples[index];
+    return [NSString stringWithFormat:@"%@ %@ %@",example.title,example.slug,
+        [example.slug stringByReplacingOccurrencesOfString:@"-" withString:@" "]];
+}
+
 /// Load the chart example at the catalog index.
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -137,6 +168,12 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
     if (@available(iOS 13, *)) self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     self.view.backgroundColor = JHDemoCategoryColor(self.example.category, YES);
     self.view.tintColor = JHDemoCategoryColor(self.example.category, NO);
+    if (!self.capturesPreview && self.index != 41) {
+        UIBarButtonItem *export = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction
+                                                                               target:self action:@selector(showExportOptions:)];
+        export.accessibilityIdentifier = @"chart-export";
+        self.navigationItem.rightBarButtonItem = export;
+    }
     switch (self.index) {
         case 0: [self showFirstQuardrant]; break;
         case 1: [self showFirstAndSecondQuardrant]; break;
@@ -184,6 +221,29 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
         case 43: [self showOrderBookDepth]; break;
         case 44: [self showDumbbellChart]; break;
         case 45: [self showTreeChart]; break;
+        case 46: [self showMekko:JHMekkoStylePercent]; break;
+        case 47: [self showMekko:JHMekkoStyleMarimekko]; break;
+        case 48: [self showMekko:JHMekkoStyleVariwide]; break;
+        case 49: [self showComposition:JHRoseChart.class]; break;
+        case 50: [self showComposition:JHRadialBarChart.class]; break;
+        case 51: [self showComposition:JHPyramidChart.class]; break;
+        case 52: [self showComposition:JHWaffleChart.class]; break;
+        case 53: [self showComposition:JHPackedBubbleChart.class]; break;
+        case 54: [self showComposition:JHWordCloudChart.class]; break;
+        case 55: [self showComposition:JHVennChart.class]; break;
+        case 56: [self showParallel]; break;
+        case 57: [self showTernary]; break;
+        case 58: [self showChord]; break;
+        case 59: [self showStreamgraph]; break;
+        case 60: [self showSparkline:JHSparklineStyleBaseline]; break;
+        case 61: [self showSparkline:JHSparklineStyleLine]; break;
+        case 62: [self showSparkline:JHSparklineStyleArea]; break;
+        case 63: [self showSparkline:JHSparklineStyleColumn]; break;
+        case 64: [self showSparkline:JHSparklineStyleWinLoss]; break;
+        case 65: [self showRegression]; break;
+        case 66: [self showCorrelation]; break;
+        case 67: [self showDerivedCandles:NO]; break;
+        case 68: [self showDerivedCandles:YES]; break;
         default: break;
     }
 }
@@ -1589,6 +1649,210 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
     JHHierarchyNode *engine = [[JHHierarchyNode alloc] initWithTitle:@"Engineering" children:@[mobile, web]];
     JHHierarchyNode *support = [[JHHierarchyNode alloc] initWithTitle:@"Support" weight:2];
     chart.root = [[JHHierarchyNode alloc] initWithTitle:@"Product" children:@[engine, support]];
+    [self showExampleChart:chart];
+}
+
+/// Keep the original chart data intact while sharing a user-selected local file.
+- (void)showExportOptions:(UIBarButtonItem *)sender {
+    JHChart *chart = self.exampleChart ?: self.financialChart;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"导出图表" message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *formats = [chart isKindOfClass:JHPlotChart.class] ? @[@"PNG",@"JPEG",@"PDF",@"CSV"] : @[@"PNG",@"JPEG",@"PDF"];
+    __weak typeof(self) owner = self;
+    for (NSString *format in formats) {
+        [sheet addAction:[UIAlertAction actionWithTitle:format style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSData *data;
+            if ([format isEqualToString:@"PDF"]) data = [chart chartPDFData];
+            else if ([format isEqualToString:@"CSV"]) data = [JHChart CSVDataForRows:((JHPlotChart *)chart).submittedRows];
+            else if ([format isEqualToString:@"JPEG"]) data = [chart chartJPEGDataWithScale:2 quality:0.92];
+            else data = [chart chartPNGDataWithScale:2];
+            NSString *file = [NSString stringWithFormat:@"chart-%@.%@",NSUUID.UUID.UUIDString,format.lowercaseString];
+            NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:file]];
+            NSError *error = nil;
+            if (!data || ![data writeToURL:url options:NSDataWritingAtomic error:&error]) {
+                NSLog(@"JHChart demo export failed for %@: %@", format, error);
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"导出失败"
+                    message:error.localizedDescription ?: @"请检查图表尺寸后重试" preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
+                [owner presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+            share.popoverPresentationController.barButtonItem = sender;
+            share.completionWithItemsHandler = ^(UIActivityType type, BOOL done, NSArray *items, NSError *failure) {
+                [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+            };
+            [owner presentViewController:share animated:YES completion:nil];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+/// Use a consistent readable palette, tap inspection, and margins across the additional demos.
+- (void)showPlot:(JHPlotChart *)chart {
+    chart.palette = JHDemoPalette();
+    chart.contentInsets = UIEdgeInsetsMake(14, 6, 8, 6);
+    chart.dataInspectionEnabled = YES;
+    chart.accessibilityIdentifier = self.example.slug;
+    [self showExampleChart:chart];
+}
+
+/// Compare the same channel mix with equal and market-weighted widths.
+- (void)showMekko:(JHMekkoStyle)style {
+    JHMekkoChart *chart = [[JHMekkoChart alloc] initWithFrame:[self exampleFrameWithHeight:248]];
+    chart.style = style;
+    chart.rowTitles = @[@"North", @"West", @"East", @"South"];
+    chart.columnTitles = @[@"Direct", @"Retail", @"Partner"];
+    chart.rows = @[@[@38,@30,@12], @[@12,@27,@21], @[@23,@10,@7], @[@13,@19,@18]];
+    if (style == JHMekkoStyleVariwide) {
+        chart.columnTitles = @[@"Cost", @"Volume"];
+        chart.rows = @[@[@18,@25], @[@27,@14], @[@14,@42], @[@23,@19]];
+    }
+    [self showPlot:chart];
+}
+
+/// Supply each composition chart with the labels and magnitudes needed for its encoding.
+- (void)showComposition:(Class)type {
+    JHValuePlot *chart = [[type alloc] initWithFrame:[self exampleFrameWithHeight:254]];
+    if (type == JHRoseChart.class) {
+        chart.labels = @[@"Jan",@"Feb",@"Mar",@"Apr",@"May",@"Jun",@"Jul",@"Aug",@"Sep",@"Oct",@"Nov",@"Dec"];
+        chart.values = @[@15,@23,@32,@28,@42,@68,@90,@75,@52,@38,@29,@18];
+    } else if (type == JHRadialBarChart.class) {
+        chart.labels = @[@"Design",@"Sales",@"Support",@"Ops"];
+        chart.values = @[@92,@76,@64,@48];
+        chart.dataReadoutFormatter = ^NSString *(JHChartDataSelection *hit) {
+            return [NSString stringWithFormat:@"%@ · %@%%",hit.title,hit.readings[@"Value"]];
+        };
+    } else if (type == JHPyramidChart.class) {
+        chart.labels = @[@"Elite",@"Gold",@"Silver",@"Basic"];
+        chart.values = @[@12,@38,@65,@125];
+    } else if (type == JHWaffleChart.class) {
+        chart.labels = @[@"On time",@"Early",@"Delayed",@"Returned"];
+        chart.values = @[@62,@18,@14,@6];
+    } else if (type == JHPackedBubbleChart.class) {
+        chart.labels = @[@"Compute",@"Storage",@"Network",@"Search",@"Logs",@"Queue",@"DNS",@"Mail"];
+        chart.values = @[@74,@45,@38,@25,@14,@11,@7,@4];
+    } else if (type == JHWordCloudChart.class) {
+        chart.labels = @[@"Speed",@"Design",@"Search",@"Support",@"Reports",@"Data",@"Offline",@"Privacy",
+                         @"Sync",@"Mobile",@"Tags",@"Teams",@"Export",@"Maps",@"Notes",@"Themes",@"Alerts",@"Logs"];
+        chart.values = @[@92,@67,@56,@38,@27,@24,@20,@17,@16,@15,@13,@12,@11,@10,@9,@8,@7,@6];
+    } else if (type == JHVennChart.class) {
+        chart.labels = @[@"Desktop",@"Mobile",@"Both"];
+        chart.values = @[@78,@104,@32];
+    }
+    [self showPlot:chart];
+}
+
+/// Offer an inclusive price filter without changing the source matrix.
+- (void)showParallel {
+    JHParallelChart *chart = [[JHParallelChart alloc] initWithFrame:[self exampleFrameWithHeight:240]];
+    chart.columnTitles = @[@"Price", @"Seats", @"Storage", @"Uptime"];
+    chart.rowTitles = @[@"Solo",@"Basic",@"Plus",@"Pro",@"Studio"];
+    chart.rows = @[@[@10,@4,@28,@96], @[@20,@12,@40,@93], @[@26,@8,@95,@98],
+                   @[@40,@24,@74,@97], @[@55,@18,@120,@99]];
+    [self showPlot:chart];
+    UIBarButtonItem *toggle = [[UIBarButtonItem alloc] initWithTitle:@"筛选" style:UIBarButtonItemStylePlain
+                                                               target:self action:@selector(filterPlans:)];
+    if (!self.capturesPreview) self.navigationItem.rightBarButtonItems = @[self.navigationItem.rightBarButtonItem, toggle];
+}
+
+/// Alternate between plans priced at most 30 and the complete set.
+- (void)filterPlans:(UIBarButtonItem *)sender {
+    JHParallelChart *chart = (JHParallelChart *)self.exampleChart;
+    if (sender.tag) [chart clearFilter];
+    else [chart filterColumn:0 minimum:0 maximum:30];
+    sender.tag = !sender.tag;
+    sender.title = sender.tag ? @"清除" : @"筛选";
+}
+
+/// Normalize traffic sources separately for each cohort.
+- (void)showTernary {
+    JHTernaryChart *chart = [[JHTernaryChart alloc] initWithFrame:[self exampleFrameWithHeight:262]];
+    chart.columnTitles = @[@"Search",@"Direct",@"Social"];
+    chart.rowTitles = @[@"Jan",@"Feb",@"Mar",@"Apr",@"May",@"Jun",@"Jul",@"Aug",@"Sep",@"Oct",@"Nov",@"Dec"];
+    chart.rows = @[@[@65,@20,@15],@[@54,@14,@32],@[@28,@51,@21],@[@43,@44,@13],@[@26,@33,@41],@[@8,@19,@73],
+                   @[@70,@8,@22],@[@30,@17,@53],@[@16,@61,@23],@[@41,@27,@32],@[@15,@76,@9],@[@52,@32,@16]];
+    [self showPlot:chart];
+}
+
+/// The matrix maps each originating team to its receiving teams.
+- (void)showChord {
+    JHChordChart *chart = [[JHChordChart alloc] initWithFrame:[self exampleFrameWithHeight:280]];
+    chart.rowTitles = @[@"Sales",@"Ops",@"Care",@"Dev",@"QA"];
+    chart.columnTitles = chart.rowTitles;
+    chart.rows = @[@[@0,@14,@8,@0,@0],@[@4,@0,@0,@8,@9],@[@8,@0,@0,@19,@4],
+                   @[@0,@12,@0,@0,@14],@[@0,@2,@7,@10,@0]];
+    [self showPlot:chart];
+}
+
+/// Show a time-varying mix using a centered baseline.
+- (void)showStreamgraph {
+    JHStreamgraphChart *chart = [[JHStreamgraphChart alloc] initWithFrame:[self exampleFrameWithHeight:225]];
+    chart.columnTitles = @[@"Web",@"API",@"Files",@"Chat"];
+    chart.rowTitles = @[@"M",@"T",@"W",@"T",@"F",@"S",@"S",@"M",@"T"];
+    chart.rows = @[@[@3,@8,@2,@1],@[@9,@12,@4,@7],@[@7,@9,@14,@3],@[@4,@3,@10,@9],
+                   @[@8,@6,@7,@5],@[@5,@9,@3,@2],@[@2,@6,@4,@1],@[@9,@12,@8,@7],@[@11,@7,@9,@4]];
+    [self showPlot:chart];
+}
+
+/// Let one submission drive compact lines, columns, and sign-aware baseline views.
+- (void)showSparkline:(JHSparklineStyle)style {
+    JHSparklineChart *chart = [[JHSparklineChart alloc] initWithFrame:[self exampleFrameWithHeight:style == JHSparklineStyleBaseline ? 186 : 116]];
+    chart.style = style;
+    chart.values = @[@4,@8,@5,@2,@(-1),@(-4),@0,@2,@(-2),@(-6),@(-4),@(-8),@(-2),@1,
+                     @4,@2,@8,@6,@0,@(-4),@(-2),@4,@1,@6,@9,@7,@11,@14];
+    if (style == JHSparklineStyleLine) chart.values = @[@12,@15,@10,@17,@21,@18,NSNull.null,@15,@21,@18,@24,@29,@27,@34];
+    if (style == JHSparklineStyleArea) chart.values = @[@1,@2,@3,@2,@1,@5,@12,@10,@18,@15,@22,@24,@11,@16,@24,@12,@14,@18,@21,@10,@8,@5,@3,@1];
+    [self showPlot:chart];
+}
+
+/// Fit the submitted sales samples and use the shared viewport for navigation.
+- (void)showRegression {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:[self exampleFrameWithHeight:230]];
+    chart.dataInspectionEnabled = YES;
+    chart.trendlineColor = JHDemoPalette()[3];
+    chart.xLineDataArray = @[@0,@20,@40,@60,@80,@100];
+    chart.maxRadius = 6;
+    chart.levelEnable = YES;
+    chart.levelColorArray = @[JHDemoPalette()[0]];
+    chart.contentInsets = UIEdgeInsetsMake(14,40,22,8);
+    chart.xDescTextFontSize = chart.yDescTextFontSize = 10;
+    NSMutableArray *points = [NSMutableArray array];
+    for (NSUInteger i = 1; i <= 30; i++) {
+        CGFloat x = 3*i+2, y = 7+0.48*x+sin(i*0.9)*8+cos(i*2.1)*4;
+        [points addObject:[NSValue valueWithCGPoint:CGPointMake(x,y)]];
+    }
+    chart.valueDataArray = points;
+    [self showExampleChart:chart];
+}
+
+/// Compare variables over the same six observations, retaining the fixed [-1, 1] color domain.
+- (void)showCorrelation {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:[self exampleFrameWithHeight:276]];
+    chart.dataInspectionEnabled = YES;
+    chart.minimumColor = JHDemoColor(0xF6D8C7);
+    chart.maximumColor = JHDemoPalette()[0];
+    chart.xDescTextFontSize = chart.yDescTextFontSize = 10;
+    chart.contentInsets = UIEdgeInsetsMake(12,46,20,8);
+    [chart setCorrelationSeries:@[@[@3,@5,@4,@7,@8,@9],@[@4,@3,@2,@5,@7,@8],@[@6,@8,@3,@4,@2,@1],
+                                  @[@8,@4,@7,@9,@5,@6],@[@1,@4,@6,@2,@3,@8]]
+                         labels:@[@"Sales",@"Visits",@"Churn",@"Spend",@"Leads"]];
+    [self showExampleChart:chart];
+}
+
+/// Use the standard crosshair and viewport with transformed prices and no synthetic trading volume.
+- (void)showDerivedCandles:(BOOL)renko {
+    NSArray *samples = JHFinancialDemoPage(86400, 600, 660);
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:[self exampleFrameWithHeight:255]];
+    chart.samples = renko ? [JHFinancialSample renkoFromSamples:samples boxSize:1.5] :
+                            [JHFinancialSample heikinAshiFromSamples:samples];
+    chart.showsVolume = !renko;
+    chart.showsCrosshairLabels = YES;
+    chart.priceMovingAveragePeriods = @[];
+    chart.volumeMovingAveragePeriods = @[];
+    chart.visibleRange = NSMakeRange(NSNotFound, 42);
     [self showExampleChart:chart];
 }
 

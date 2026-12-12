@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) UIColor *missingColor;
 @property (nonatomic, assign) BOOL showsColorScale;
 
+/// Pairwise Pearson correlations, with one array per variable. Undefined cells are missing.
+- (void)setCorrelationSeries:(NSArray<NSArray *> *)series labels:(nullable NSArray<NSString *> *)labels;
+
 /// Group dates into week columns using the calendar's time zone and first weekday. Both endpoints are included. The latest entry wins for a day.
 /// Call showAnimation after configuration. Set values directly to return to a matrix and clear generated date labels.
 - (void)setCalendarValues:(NSDictionary<NSDate *, NSNumber *> *)values

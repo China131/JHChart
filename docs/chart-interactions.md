@@ -4,6 +4,8 @@
 
 Call `showAnimation` on the main thread after assigning data. Set `animationDuration` to zero for an immediate display. The chart also respects the system Reduce Motion setting when a presentation starts. Layout and viewport gestures preserve the current data without replaying its entrance. Use `clear` to remove the submitted content, selection, and framework animations.
 
+[Readout formatting, loading and empty states, and export](extended-charts.md#export-and-presentation) work with the shared chart API. [Parallel coordinates](extended-charts.md#multivariate-data) also support filtering a dimension by range.
+
 ## Tap and long-press readout
 
 Charts with the shared readout support `dataInspectionEnabled`. Set it to `YES` to enable tap and long-press inspection. Move an active long press across the plot to inspect additional elements. A miss clears the previous readout. The optional `dataSelectionHandler` runs when a different element is selected.

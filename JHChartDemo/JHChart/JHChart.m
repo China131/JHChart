@@ -43,6 +43,9 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 @property (nonatomic, strong) UILongPressGestureRecognizer *inspectionPress;
 @property (nonatomic, strong) JHChartDataSelection *selectedData;
 @property (nonatomic, strong) UILabel *inspectionLabel;
+@property (nonatomic, strong) UIView *statusOverlay;
+@property (nonatomic, strong) UILabel *statusText;
+@property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
 @property (nonatomic) CGRect inspectionBounds;
 @property (nonatomic) BOOL presentationPending;
 @end
@@ -156,6 +159,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 /// Cancel the framework's animations and readouts while preserving caller-owned layers and animations.
 - (void)clear {
+    [self hideStatusMessage];
     _presentationPending = NO;
     [self cancelChartAppearanceOnLayer:self.layer];
     [self clearDataSelection];
@@ -178,6 +182,13 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 /// Defer the entrance animation until Auto Layout supplies the chart size.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (_statusOverlay) {
+        _statusOverlay.frame = self.bounds;
+        CGRect area = _statusOverlay.bounds;
+        CGFloat offset = _statusSpinner.isAnimating ? 17 : 0;
+        _statusText.frame = CGRectMake(6, CGRectGetMidY(area) - 24 + offset, MAX(0, area.size.width - 12), 48);
+        _statusSpinner.center = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area) - 22);
+    }
     if (_selectedData && !CGRectEqualToRect(_inspectionBounds, self.bounds)) [self clearDataSelection];
     if (_presentationPending && !CGRectIsEmpty(self.bounds)) {
         _presentationPending = NO;
@@ -241,6 +252,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 /// Use the same highlighted readout for hit tests and gestures.
 - (BOOL)selectDataAtPoint:(CGPoint)point {
+    if (_statusOverlay) return NO;
     JHChartDataSelection *selection = [self dataSelectionAtPoint:point];
     if (!selection) {
         [self clearDataSelection];
@@ -293,7 +305,8 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 - (void)displayDataSelection:(JHChartDataSelection *)selection nearPoint:(CGPoint)point {
     if (!_inspectionLabel) _inspectionLabel = [self makeInspectionLabel];
     if (!_inspectionLabel.superview) [self addSubview:_inspectionLabel];
-    _inspectionLabel.text = JHChartReadoutText(selection);
+    NSString *custom = _dataReadoutFormatter ? _dataReadoutFormatter(selection) : nil;
+    _inspectionLabel.text = custom ?: JHChartReadoutText(selection);
     CGRect visibleBounds = [self visibleReadoutBounds];
     if (CGRectIsEmpty(visibleBounds) || visibleBounds.size.width <= 8 || visibleBounds.size.height <= 8) {
         _inspectionLabel.hidden = YES;
@@ -315,6 +328,118 @@ static NSString *JHChartReadoutText(JHChartDataSelection *selection) {
 - (void)clearDataSelection {
     _selectedData = nil;
     [_inspectionLabel removeFromSuperview];
+}
+
+#pragma mark - Status and export
+
+/// Cover the previous plot while a request is pending or no records are available.
+- (void)showStatusMessage:(NSString *)message loading:(BOOL)loading {
+    [self clearDataSelection];
+    if (!_statusOverlay) {
+        _statusOverlay = [[UIView alloc] initWithFrame:self.bounds];
+        _statusOverlay.accessibilityViewIsModal = YES;
+        _statusOverlay.clipsToBounds = YES;
+        _statusOverlay.layer.zPosition = 10;
+        _statusText = [UILabel new];
+        _statusText.numberOfLines = 2;
+        _statusText.font = [UIFont systemFontOfSize:14];
+        _statusText.textAlignment = NSTextAlignmentCenter;
+        _statusText.accessibilityIdentifier = @"chart-status";
+        _statusSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+        [_statusOverlay addSubview:_statusText];
+        [_statusOverlay addSubview:_statusSpinner];
+        [self addSubview:_statusOverlay];
+    }
+    _statusOverlay.backgroundColor = UIColor.whiteColor;
+    _statusText.textColor = UIColor.darkGrayColor;
+    _statusText.text = message;
+    if (loading) [_statusSpinner startAnimating];
+    else [_statusSpinner stopAnimating];
+    [self setNeedsLayout];
+}
+
+/// Release the temporary overlay and its activity indicator together.
+- (void)hideStatusMessage {
+    [_statusSpinner stopAnimating];
+    [_statusOverlay removeFromSuperview];
+    _statusOverlay = nil;
+    _statusText = nil;
+    _statusSpinner = nil;
+}
+
+/// Keep snapshots within a bounded bitmap allocation and reject invalid sizes before creating a context.
+- (BOOL)canExportAtScale:(CGFloat)scale {
+    if (!NSThread.isMainThread || !isfinite(scale) || scale <= 0) return NO;
+    [self layoutIfNeeded];
+    CGFloat width = ceil(self.bounds.size.width * scale), height = ceil(self.bounds.size.height * scale);
+    return width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 16777216;
+}
+
+/// Use model layers so exports during an entrance animation show the full chart.
+- (void)renderChartForExport {
+    [self.layer displayIfNeeded];
+    [self.layer renderInContext:UIGraphicsGetCurrentContext()];
+}
+
+/// Capture transparent backgrounds and let the caller choose the pixel scale.
+- (UIImage *)chartImageWithScale:(CGFloat)scale {
+    if (![self canExportAtScale:scale]) return nil;
+    UIGraphicsBeginImageContextWithOptions(self.bounds.size, NO, scale);
+    [self renderChartForExport];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
+/// Preserve alpha when exporting a chart to PNG.
+- (NSData *)chartPNGDataWithScale:(CGFloat)scale {
+    UIImage *image = [self chartImageWithScale:scale];
+    return image ? UIImagePNGRepresentation(image) : nil;
+}
+
+/// Flatten transparent pixels onto white for JPEG output.
+- (NSData *)chartJPEGDataWithScale:(CGFloat)scale quality:(CGFloat)quality {
+    if (!isfinite(quality) || quality < 0 || quality > 1 || ![self canExportAtScale:scale]) return nil;
+    UIGraphicsBeginImageContextWithOptions(self.bounds.size, YES, scale);
+    [UIColor.whiteColor setFill];
+    UIRectFill((CGRect){CGPointZero, self.bounds.size});
+    [self renderChartForExport];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image ? UIImageJPEGRepresentation(image, quality) : nil;
+}
+
+/// Render one chart per PDF page at its current dimensions.
+- (NSData *)chartPDFData {
+    if (![self canExportAtScale:1]) return nil;
+    NSMutableData *pdf = [NSMutableData data];
+    UIGraphicsBeginPDFContextToData(pdf, (CGRect){CGPointZero, self.bounds.size}, nil);
+    UIGraphicsBeginPDFPage();
+    [self renderChartForExport];
+    UIGraphicsEndPDFContext();
+    return pdf;
+}
+
+/// Encode each field separately so commas, quotes and embedded newlines survive spreadsheet import.
++ (NSData *)CSVDataForRows:(NSArray<NSArray *> *)rows {
+    NSMutableString *csv = [NSMutableString string];
+    NSCharacterSet *formula = [NSCharacterSet characterSetWithCharactersInString:@"=+-@"];
+    for (NSArray *row in rows) {
+        NSMutableArray *fields = [NSMutableArray arrayWithCapacity:row.count];
+        for (id cell in row) {
+            if (cell == NSNull.null || [cell isKindOfClass:NSNumber.class]) {
+                [fields addObject:cell != NSNull.null && isfinite([cell doubleValue]) ? [cell stringValue] : @""];
+                continue;
+            }
+            NSString *value = [cell description];
+            NSString *trimmed = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (trimmed.length && [formula characterIsMember:[trimmed characterAtIndex:0]]) value = [@"'" stringByAppendingString:value];
+            value = [value stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""];
+            [fields addObject:[NSString stringWithFormat:@"\"%@\"", value]];
+        }
+        [csv appendFormat:@"%@\r\n", [fields componentsJoinedByString:@","]];
+    }
+    return [csv dataUsingEncoding:NSUTF8StringEncoding];
 }
 
 #pragma mark - Drawing helpers

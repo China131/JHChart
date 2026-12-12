@@ -34,10 +34,35 @@
     XCUIElement *table = self.app.tables.firstMatch;
     XCTAssertTrue([table waitForExistenceWithTimeout:10]);
     XCUIElement *cell = [table.cells containingType:XCUIElementTypeStaticText identifier:name].firstMatch;
-    for (NSUInteger pass = 0; pass < 8 && !cell.hittable; pass++) [table swipeUp];
+    for (NSUInteger pass = 0; pass < 15 && !cell.hittable; pass++) [table swipeUp];
     XCTAssertTrue(cell.hittable);
     [cell tap];
     XCTAssertTrue([self.app.navigationBars[name] waitForExistenceWithTimeout:5]);
+}
+
+/// Open an English search result, exercise its data filter, then inspect available local export formats.
+- (void)testPlotFilterAndExportMenu {
+    XCUIElement *search = self.app.searchFields.firstMatch;
+    XCTAssertTrue([search waitForExistenceWithTimeout:5]);
+    [search tap];
+    [search typeText:@"parallel"];
+    XCUIElement *cell = self.app.tables.cells.staticTexts[@"平行坐标图"];
+    XCTAssertTrue([cell waitForExistenceWithTimeout:5]);
+    [cell tap];
+    XCUIElement *filter = self.app.navigationBars.buttons[@"筛选"];
+    XCTAssertTrue([filter waitForExistenceWithTimeout:5]);
+    [filter tap];
+    [self.app.navigationBars.buttons[@"清除"] tap];
+    [self.app.navigationBars.buttons[@"chart-export"] tap];
+    for (NSString *name in @[@"PNG",@"JPEG",@"PDF",@"CSV"]) XCTAssertTrue([self.app.buttons[name] waitForExistenceWithTimeout:3]);
+    // On iOS 26 a bar-button popover can omit the explicit cancel action.
+    XCUIElement *cancel = self.app.buttons[@"取消"];
+    if (cancel.exists && cancel.hittable) [cancel tap];
+    else [[self.app.windows.firstMatch coordinateWithNormalizedOffset:CGVectorMake(0.1,0.8)] tap];
+    NSPredicate *gone = [NSPredicate predicateWithFormat:@"exists == NO"];
+    XCTNSPredicateExpectation *closed = [[XCTNSPredicateExpectation alloc] initWithPredicate:gone object:self.app.buttons[@"PNG"]];
+    XCTAssertEqual([XCTWaiter waitForExpectations:@[closed] timeout:5],XCTWaiterResultCompleted);
+    XCTAssertTrue(filter.hittable);
 }
 
 /// Tap the center of the one-minute segment and confirm the interval control receives the touch.

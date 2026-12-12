@@ -39,6 +39,12 @@ typedef NS_OPTIONS(NSUInteger, JHFinancialIndicators) {
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
+/// Derive chronological Heikin-Ashi candles. Return nil for invalid or unsorted input.
++ (nullable NSArray<JHFinancialSample *> *)heikinAshiFromSamples:(NSArray<JHFinancialSample *> *)samples;
+/// Close-only Renko with fixed boxes and two-box reversals. Each brick uses the triggering date and zero volume.
+/// Returns nil for invalid input, unrepresentable prices or more than 100,000 bricks.
++ (nullable NSArray<JHFinancialSample *> *)renkoFromSamples:(NSArray<JHFinancialSample *> *)samples boxSize:(double)boxSize;
+
 /// Time, prices, and volume must be finite. Return nil if an open or close falls outside the high-low range or volume is negative.
 - (nullable instancetype)initWithDate:(NSDate *)date open:(double)open high:(double)high low:(double)low
                                  close:(double)close volume:(double)volume NS_DESIGNATED_INITIALIZER;
