@@ -10,9 +10,32 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)emit:(JHChartEventType)type phase:(UIGestureRecognizerState)phase details:(nullable NSDictionary *)details;
 @end
 
+/// Both line and combined charts track visibility in source order.
+@protocol JHChartSeriesVisibility <NSObject>
+@property (nonatomic, copy, nullable) NSIndexSet *hiddenSeriesIndexes;
+@end
+
+/// A chart owns its scrollable legend and may place it in any container.
+@interface JHChartSeriesLegend : UIScrollView
+- (instancetype)initWithChart:(JHChart<JHChartSeriesVisibility> *)chart;
+- (void)updateItems:(NSArray<NSArray *> *)items;
+@end
+
+/// Backing layer for charts that can put every visible mark in sublayers.
+@interface JHChartCanvasLayer : CALayer
+@end
+
+/// A client's drawRect: override can paint additional decorations even on an otherwise empty chart.
+static inline Class JHCanvasLayerClass(Class chart, Class base) {
+    SEL draw = @selector(drawRect:);
+    return [chart instanceMethodForSelector:draw] == [base instanceMethodForSelector:draw]
+        ? JHChartCanvasLayer.class : CALayer.class;
+}
+
 /// Shared rendering lifecycle for chart implementations.
 @interface JHChart (RenderingInternal)
 @property (nonatomic, readonly) BOOL observesChartEvents;
+- (BOOL)needsChartCanvas;
 - (void)chartEventObservationDidChange;
 - (void)emitChartEvent:(JHChartEventType)type details:(nullable NSDictionary *)details;
 - (void)emitChartEvent:(JHChartEventType)type phase:(UIGestureRecognizerState)phase details:(nullable NSDictionary *)details;
@@ -26,6 +49,24 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)drawBoundedAxisLabel:(NSString *)text frame:(CGRect)frame color:(UIColor *)color
                         font:(UIFont *)font context:(CGContextRef)context;
 @end
+
+/// Keep small opaque charts as vector shapes. Large series share a bitmap to cap layer count.
+static const NSUInteger JHChartVectorSectorLimit = 64;
+
+/// Mount a precomputed sector without a separate backing bitmap.
+static inline void JHChartAddSector(CALayer *parent, UIBezierPath *path, CGColorRef color) {
+    CAShapeLayer *layer = [CAShapeLayer layer];
+    layer.path = path.CGPath;
+    layer.fillColor = color;
+    [parent addSublayer:layer];
+}
+
+/// A nil template denotes the fast, filled circle. Other shapes use a shared unit path centered at zero.
+FOUNDATION_EXPORT UIBezierPath * _Nullable JHChartMarkerTemplate(JHChartMarkerShape shape, CGFloat holeRatio);
+/// Append a projected solid marker to a batch. Hollow markers must paint separately.
+FOUNDATION_EXPORT void JHChartAppendMarker(CGMutablePathRef path, UIBezierPath * _Nullable shape, CGRect bounds);
+FOUNDATION_EXPORT void JHChartSetMarker(CAShapeLayer *layer, UIBezierPath * _Nullable shape, CGRect bounds);
+FOUNDATION_EXPORT void JHChartPaintMarker(CGContextRef context, UIBezierPath * _Nullable shape, CGRect bounds);
 
 /// Return an empty plot when insets consume the available space, since CGRect normalizes negative dimensions.
 static inline CGRect JHChartInsetPlot(CGRect bounds, UIEdgeInsets insets) {

@@ -65,33 +65,171 @@ static UIBezierPath *JHSector(CGPoint center, CGFloat inner, CGFloat outer, CGFl
 
 @interface JHRadialBarChart ()
 @property (nonatomic) double displayedTarget;
+@property (nonatomic) CGFloat displayedWidth;
+@property (nonatomic) CGFloat displayedSpacing;
+@property (nonatomic) BOOL displaysFullCircle;
+@property (nonatomic) BOOL displaysRoundedEnds;
+@property (nonatomic, strong) UIColor *displayedTrackColor;
+@property (nonatomic, strong) UIColor *displayedGradientStartColor;
+@property (nonatomic, strong) CALayer *progressLayer;
 @end
 
 @implementation JHRadialBarChart
 
-/// Keep a pending target change from affecting a previously submitted set of rings.
-- (NSArray *)snapshotRows {
-    _displayedTarget = isfinite(_target) && _target > 0 ? _target : 100;
-    return [super snapshotRows];
+/// Allow the backing layer to draw only the submitted plot.
++ (Class)layerClass { return JHCanvasLayerClass(self, JHRadialBarChart.class); }
+
+/// In full circle mode the tracks and progress are retained paths, and all hit targets stay in the plot.
+- (BOOL)needsChartCanvas { return !_progressLayer; }
+
+/// Release vector tracks with their associated readouts.
+- (void)clearChartContent {
+    [self resetProgressLayer];
+    _displayedTrackColor = nil;
+    _displayedGradientStartColor = nil;
+    [super clearChartContent];
 }
 
-/// Reserve the upper-left quadrant for the labels. Values beyond the target fill the entire track.
+/// Reuse a filled outline on redraw, including the round caps on partial progress arcs.
+static UIBezierPath *JHProgressOutline(CGPoint center, CGFloat radius, CGFloat width, CGFloat fraction, BOOL rounded) {
+    CGFloat half = width / 2;
+    if (fraction == 1) {
+        UIBezierPath *ring = JHPlotCircle(center, radius + half);
+        [ring appendPath:JHPlotCircle(center, radius - half)];
+        ring.usesEvenOddFillRule = YES;
+        return ring;
+    }
+    CGFloat end = 2 * M_PI * fraction - M_PI_2;
+    if (!rounded) return JHSector(center, radius - half, radius + half, -M_PI_2, end);
+
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path addArcWithCenter:center radius:radius + half startAngle:-M_PI_2 endAngle:end clockwise:YES];
+    [path addArcWithCenter:JHPolarPoint(center, radius, end) radius:half
+                startAngle:end endAngle:end + M_PI clockwise:YES];
+    [path addArcWithCenter:center radius:radius - half startAngle:end endAngle:-M_PI_2 clockwise:NO];
+    [path addArcWithCenter:JHPolarPoint(center, radius, -M_PI_2) radius:half
+                startAngle:M_PI_2 endAngle:3 * M_PI_2 clockwise:YES];
+    [path closePath];
+    return path;
+}
+
+/// Share the same progress geometry for solid color and gradient tracks.
+- (void)addArcAt:(CGPoint)center radius:(CGFloat)radius width:(CGFloat)width
+        fraction:(CGFloat)fraction color:(UIColor *)color gradientStart:(UIColor *)start rounded:(BOOL)rounded {
+    UIBezierPath *path = JHProgressOutline(center, radius, width, fraction, rounded);
+    CAShapeLayer *arc = [CAShapeLayer layer];
+    arc.path = path.CGPath;
+    if (path.usesEvenOddFillRule) arc.fillRule = kCAFillRuleEvenOdd;
+    if (!start) {
+        arc.fillColor = color.CGColor;
+        [_progressLayer addSublayer:arc];
+        return;
+    }
+    CAGradientLayer *gradient = [CAGradientLayer layer];
+    gradient.frame = self.bounds;
+    gradient.startPoint = CGPointMake(0,0.5);
+    gradient.endPoint = CGPointMake(1,0.5);
+    gradient.colors = @[(__bridge id)start.CGColor, (__bridge id)color.CGColor];
+    arc.bounds = self.bounds;
+    arc.frame = gradient.bounds;
+    gradient.mask = arc;
+    [_progressLayer addSublayer:gradient];
+}
+
+/// Resolve dynamic palette and track colors again for the current appearance.
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (_progressLayer && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous])
+            [self invalidatePlot];
+    }
+}
+
+/// Discard obsolete vectors when Auto Layout shrinks the plot to an empty rectangle.
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect area = JHChartInsetPlot(self.bounds, self.contentInsets);
+    if (area.size.width < 2 || area.size.height < 2) [self resetProgressLayer];
+}
+
+/// Remove geometry even when a new submission is empty, or before projecting a zero-size view.
+- (void)resetProgressLayer {
+    [_progressLayer removeFromSuperlayer];
+    _progressLayer = nil;
+}
+
+/// Keep a pending target change from affecting a previously submitted set of rings.
+- (NSArray *)snapshotRows {
+    [self resetProgressLayer];
+    _displayedTarget = isfinite(_target) && _target > 0 ? _target : 100;
+    _displayedWidth = isfinite(_ringWidth) ? MAX(0, _ringWidth) : 0;
+    _displayedSpacing = isfinite(_ringSpacing) ? MAX(0, _ringSpacing) : 0;
+    _displaysFullCircle = _fullCircle;
+    _displaysRoundedEnds = _roundedEnds;
+    _displayedTrackColor = _trackColor;
+    _displayedGradientStartColor = _progressGradientStartColor;
+    NSArray *rows = [super snapshotRows];
+    if (!_targetValues.count) return rows;
+
+    NSMutableArray *table = [NSMutableArray arrayWithObject:[rows.firstObject arrayByAddingObject:@"Target"]];
+    for (NSUInteger i = 0; i + 1 < rows.count; i++) {
+        id entry = i < _targetValues.count ? _targetValues[i] : nil;
+        double target = [entry isKindOfClass:NSNumber.class] ? [entry doubleValue] : 0;
+        if (!(target > 0) || !isfinite(target)) target = _displayedTarget;
+        [table addObject:[rows[i + 1] arrayByAddingObject:@(target)]];
+    }
+    return table;
+}
+
+/// Scale all rings uniformly to keep the center hole and preserve original data indexes.
 - (void)buildPlot:(CGRect)area {
-    CGFloat radius = MIN(area.size.width, area.size.height) * 0.48;
+    CGFloat radius = MIN(area.size.width, area.size.height) * (_displaysFullCircle ? 0.5 : 0.48);
     CGFloat slot = radius * 0.86 / self.valueCount;
+    CGFloat width = slot * 0.72;
+    if (_displayedWidth > 0) {
+        CGFloat requested = _displayedWidth + _displayedSpacing;
+        width = _displayedWidth * MIN(1, slot / requested);
+        slot = MIN(slot, requested);
+    }
+    [self resetProgressLayer];
+    if (_displaysFullCircle && (self.valueCount <= 32 || _displayedGradientStartColor)) {
+        _progressLayer = [CALayer layer];
+        [self.layer insertSublayer:_progressLayer atIndex:0];
+    }
+    CGFloat sweep = _displaysFullCircle ? 2 * M_PI : 1.5 * M_PI;
     CGPoint center = JHPlotPoint(area, 0.5, 0.5);
     for (NSUInteger i = 0; i < self.valueCount; i++) {
         double value = [self valueAt:i];
         if (!(value >= 0)) continue;
-        CGFloat outer = radius - i * slot, inner = outer - slot * 0.72;
+        CGFloat outer = radius - i * slot, inner = outer - width;
+        CGFloat mid = (outer + inner) / 2;
+        NSArray *row = self.submittedRows[i + 1];
+        double target = row.count > 2 ? [row[2] doubleValue] : _displayedTarget;
         UIColor *ink = [self colorAt:i];
         JHChartDataSelection *hit = JHPlotSelection(i, NSNotFound, [self labelAt:i],
-                                                   @{@"Value":@(value), @"Target":@(_displayedTarget)});
-        [self fill:JHSector(center, inner, outer, -M_PI_2, M_PI) color:[ink colorWithAlphaComponent:0.12] selection:hit];
-        CGFloat end = -M_PI_2 + 1.5 * M_PI * MIN(1, value / _displayedTarget);
-        [self anchorLastMarkAt:JHPolarPoint(center,(inner+outer)/2,(end-M_PI_2)/2)];
-        if (value > 0) [self fill:JHSector(center, inner, outer, -M_PI_2, end) color:ink selection:hit];
-        if (slot >= 13) {
+                                                   @{@"Value":@(value), @"Target":@(target)});
+        UIBezierPath *track = JHSector(center, inner, outer, -M_PI_2, sweep - M_PI_2);
+        CGFloat fraction = MIN(1, value / target);
+        CGFloat end = sweep * fraction - M_PI_2;
+        UIColor *background = _displayedTrackColor ?: [ink colorWithAlphaComponent:0.12];
+        if (_progressLayer) {
+            [self hitPath:track selection:hit];
+            [self anchorLastMarkAt:JHPolarPoint(center, mid, (end - M_PI_2) / 2)];
+            [self addArcAt:center radius:mid width:width fraction:1 color:background gradientStart:nil rounded:NO];
+            if (value > 0) [self addArcAt:center radius:mid width:width fraction:fraction color:ink
+                         gradientStart:_displayedGradientStartColor rounded:_displaysRoundedEnds && value < target];
+            continue;
+        }
+        [self fill:track color:background selection:hit];
+        [self anchorLastMarkAt:JHPolarPoint(center, mid, (end - M_PI_2) / 2)];
+        if (_displaysRoundedEnds && value > 0 && (!_displaysFullCircle || value < target)) {
+            UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:center radius:mid
+                                                            startAngle:-M_PI_2 endAngle:end clockwise:YES];
+            [self stroke:arc color:ink width:width selection:nil];
+        } else if (value > 0) {
+            [self fill:JHSector(center, inner, outer, -M_PI_2, end) color:ink selection:nil];
+        }
+        if (!_displaysFullCircle && slot >= 13) {
             NSString *title = [NSString stringWithFormat:@"%@  %.3g", [self labelAt:i], value];
             [self caption:title center:CGPointMake(center.x-radius/2, center.y-(outer+inner)/2)
                     width:radius-6 size:11 color:ink];

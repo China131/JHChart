@@ -6,6 +6,7 @@
 // Process small batches synchronously and send long-history calculations and summaries to the background.
 static const NSUInteger JHFinancialBackgroundThreshold = 4096;
 static const NSUInteger JHFinancialBarSummarySize = 16;
+static const CGFloat JHFinancialWickWidth = 1.1;
 
 @implementation JHFinancialSample
 
@@ -479,6 +480,11 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @property (nonatomic, weak) JHFinancialChart *chart;
 @end
 
+/// Compact charts keep price marks on a transparent surface, below annotations and crosshairs.
+@interface JHFinancialPriceLayer : CALayer
+@property (nonatomic, weak) JHFinancialChart *chart;
+@end
+
 @interface JHFinancialChart () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) NSMutableArray<JHFinancialSample *> *renderedSamples;
 @property (nonatomic, copy) NSArray<JHFinancialSample *> *pendingSamples;
@@ -538,8 +544,27 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 @property (nonatomic, strong) UITapGestureRecognizer *tap;
 @property (nonatomic, strong) UITapGestureRecognizer *resetAxisTap;
 @property (nonatomic, strong) UILongPressGestureRecognizer *longPress;
+@property (nonatomic, strong) JHFinancialPriceLayer *priceLayer;
+- (void)drawChartContentInRect:(CGRect)rect;
+- (BOOL)displayPricePaths;
 - (void)drawReadout;
 - (void)drawAnnotations;
+@end
+
+@implementation JHFinancialPriceLayer
+/// Submit independent line segments directly when neighboring price slots do not overlap.
+- (void)display {
+    self.sublayers = nil;
+    if ([_chart displayPricePaths]) self.contents = nil;
+    else [super display];
+}
+
+/// Reuse all price, indicator and clipping logic from the labelled renderer.
+- (void)drawInContext:(CGContextRef)context {
+    UIGraphicsPushContext(context);
+    [_chart drawChartContentInRect:self.bounds];
+    UIGraphicsPopContext();
+}
 @end
 
 @implementation JHFinancialAnnotationView
@@ -564,6 +589,44 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 
 @synthesize visibleRange = _visibleRange;
 
+/// Preserve UIKit drawing for apps that subclass the financial chart to draw custom decorations.
++ (Class)layerClass {
+    return JHCanvasLayerClass(self, JHFinancialChart.class);
+}
+
+/// A price-only view can leave the root layer free of a duplicate screen-sized bitmap.
+- (BOOL)needsChartCanvas { return !_priceLayer; }
+
+/// Retain normal draw events whenever an observer is active.
+- (void)chartEventObservationDidChange {
+    [self updatePriceSurface];
+}
+
+/// Compact charts use the same data and coordinates as the labelled version.
+- (void)setShowsAxes:(BOOL)showsAxes {
+    if (_showsAxes == showsAxes) return;
+    _showsAxes = showsAxes;
+    [self updatePriceSurface];
+}
+
+/// Insert price marks behind all existing annotations, including when switching modes after a submission.
+- (void)updatePriceSurface {
+    BOOL compact = !_showsAxes && !self.observesChartEvents && [self.layer isKindOfClass:JHChartCanvasLayer.class];
+    if (compact && !_priceLayer) {
+        _priceLayer = [JHFinancialPriceLayer layer];
+        _priceLayer.chart = self;
+        _priceLayer.needsDisplayOnBoundsChange = YES;
+        _priceLayer.contentsScale = self.contentScaleFactor;
+        _priceLayer.bounds = self.bounds;
+        _priceLayer.frame = self.bounds;
+        [self.layer insertSublayer:_priceLayer atIndex:0];
+    } else if (!compact) {
+        [_priceLayer removeFromSuperlayer];
+        _priceLayer = nil;
+    }
+    [self setNeedsDisplay];
+}
+
 /// Initialize a programmatically created financial chart.
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) [self configureFinancialChart];
@@ -583,6 +646,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     self.contentMode = UIViewContentModeRedraw;
     _requestedRange = NSMakeRange(NSNotFound, 60);
     _selectedSampleIndex = NSNotFound;
+    _showsAxes = YES;
     _showsVolume = YES;
     _hasMoreHistory = YES;
     _priceMovingAveragePeriods = @[];
@@ -629,6 +693,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     _readout.chart = self;
     _readout.userInteractionEnabled = NO;
     _readout.opaque = NO;
+    _readout.hidden = YES;
     _readout.contentMode = UIViewContentModeRedraw;
     [self addSubview:_readout];
 }
@@ -941,14 +1006,44 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
 /// Update the legend when the price panel redraws and invalidate only the readout layer when the crosshair moves.
 - (void)setNeedsDisplay {
     [super setNeedsDisplay];
+    [_priceLayer setNeedsDisplay];
     [self invalidateOverlayPositions];
     [_annotationView setNeedsDisplay];
-    [_readout setNeedsDisplay];
+    [self refreshReadout];
+}
+
+/// UIKit may invalidate a subregion without going through setNeedsDisplay.
+- (void)setNeedsDisplayInRect:(CGRect)rect {
+    [super setNeedsDisplayInRect:rect];
+    [_priceLayer setNeedsDisplayInRect:rect];
+}
+
+/// Refresh compact price paths on a light or dark appearance change.
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous])
+            [_priceLayer setNeedsDisplay];
+    }
+}
+
+/// Do not allocate or composite a second transparent screen when there is no live legend or crosshair.
+- (void)refreshReadout {
+    BOOL visible = _visibleRange.length && (_selectedSampleIndex != NSNotFound ||
+        _priceAverages.count || (_showsVolume && _volumeAverages.count) || _indicators);
+    _readout.hidden = !visible;
+    if (visible) [_readout setNeedsDisplay];
 }
 
 /// Keep the readout layer in the main panel's coordinate system, including rotation and custom bounds origins.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (_priceLayer && _priceLayer.contentsScale != self.contentScaleFactor) {
+        _priceLayer.contentsScale = self.contentScaleFactor;
+        [_priceLayer setNeedsDisplay];
+    }
+    _priceLayer.bounds = self.bounds;
+    _priceLayer.frame = self.bounds;
     _readout.bounds = self.bounds;
     _readout.frame = self.bounds;
     _annotationView.bounds = self.bounds;
@@ -1358,7 +1453,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     NSUInteger previous = _selectedSampleIndex;
     _selectedSampleIndex = selection;
     [self updateSpokenCandle];
-    [_readout setNeedsDisplay];
+    [self refreshReadout];
     if (sample && [_delegate respondsToSelector:@selector(financialChart:didSelectSample:index:)]) {
         [_delegate financialChart:self didSelectSample:sample index:selection];
     }
@@ -1703,27 +1798,96 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
     return JHFinancialY(_logarithmicPriceAxis ? log(price) : price, _axisMinimum, _axisMaximum, plot);
 }
 
+/// Project all four values once for both the compact and the full panel renderer.
+- (JHFinancialBar)projectBar:(JHFinancialBar)bar price:(CGRect)price {
+    return (JHFinancialBar){[self priceY:bar.open plot:price], [self priceY:bar.high plot:price],
+                            [self priceY:bar.low plot:price], [self priceY:bar.close plot:price], bar.volume};
+}
+
+/// Give flat and very small candles the same visible body in every renderer.
+static CGRect JHFinancialCandleBody(CGFloat x, CGFloat halfWidth, CGFloat open, CGFloat close) {
+    CGFloat height = MAX(1.2, fabs(close - open));
+    return CGRectMake(x - halfWidth, (open + close - height) / 2, 2 * halfWidth, height);
+}
+
+/// Group separated ticks or candles by color. Keep panels, clipping and dense bars on the canvas.
+- (BOOL)displayPricePaths {
+    if (!_visibleRange.length || _showsVolume || _showsLatestPrice ||
+        _priceAverages.count || _indicators || _fixedPriceRange) return NO;
+    CGRect plot = [self plotRect];
+    CGFloat slot = [self dataWidthInPlot:plot] / _visibleRange.length;
+    if (CGRectIsEmpty(plot) || slot < 3) return NO;
+    [self updateVisibleScaleInPlot:plot];
+    if (!isfinite(_automaticPriceMinimum)) return NO;
+    self.chartOrigin = CGPointMake(plot.origin.x, CGRectGetMaxY(plot));
+    CGRect price = [self panelsInPlot:plot].price;
+    CGFloat half = MIN(10, slot * 0.33);
+    UIBezierPath *paths[3] = {nil}, *bodies[3] = {nil};
+    for (NSUInteger i = 0; i < _visibleRange.length; i++) {
+        JHFinancialBar raw = JHFinancialBarInRange(_renderedSamples, NSMakeRange(_visibleRange.location + i, 1), NULL);
+        if (!isfinite(raw.open)) continue;
+        NSUInteger index = raw.close > raw.open ? 0 : (raw.close < raw.open ? 1 : 2);
+        if (!paths[index]) paths[index] = [UIBezierPath bezierPath];
+        UIBezierPath *path = paths[index];
+        JHFinancialBar bar = [self projectBar:raw price:price];
+        CGFloat x = plot.origin.x + (i + 0.5) * slot;
+        [path moveToPoint:CGPointMake(x, bar.low)];
+        [path addLineToPoint:CGPointMake(x, bar.high)];
+        if (_style == JHFinancialChartStyleCandlestick) {
+            if (!bodies[index]) bodies[index] = [UIBezierPath bezierPath];
+            CGRect body = JHFinancialCandleBody(x, half, bar.open, bar.close);
+            [bodies[index] appendPath:[UIBezierPath bezierPathWithRect:body]];
+            continue;
+        }
+        [path moveToPoint:CGPointMake(x - half, bar.open)];
+        [path addLineToPoint:CGPointMake(x, bar.open)];
+        [path moveToPoint:CGPointMake(x, bar.close)];
+        [path addLineToPoint:CGPointMake(x + half, bar.close)];
+    }
+    UIColor *colors[] = {_risingColor, _fallingColor, _flatColor};
+    for (NSUInteger i = 0; i < 3; i++) {
+        if (!paths[i]) continue;
+        CAShapeLayer *layer = [CAShapeLayer layer];
+        layer.path = paths[i].CGPath;
+        layer.strokeColor = colors[i].CGColor;
+        layer.lineWidth = JHFinancialWickWidth;
+        layer.fillColor = nil;
+        [_priceLayer addSublayer:layer];
+        if (bodies[i]) {
+            CAShapeLayer *body = [CAShapeLayer layer];
+            body.path = bodies[i].CGPath;
+            body.fillColor = colors[i].CGColor;
+            [_priceLayer addSublayer:body];
+        }
+    }
+    return YES;
+}
+
 /// Draw a candle or bucket with volume and price sharing the same horizontal center.
 - (void)drawBar:(JHFinancialBar)bar atX:(CGFloat)x halfWidth:(CGFloat)halfWidth
              price:(CGRect)price volume:(CGRect)volume context:(CGContextRef)context {
     UIColor *color = bar.close > bar.open ? _risingColor : (bar.close < bar.open ? _fallingColor : _flatColor);
-    CGFloat open = [self priceY:bar.open plot:price], close = [self priceY:bar.close plot:price];
-    CGFloat high = [self priceY:bar.high plot:price], low = [self priceY:bar.low plot:price];
+    JHFinancialBar projected = [self projectBar:bar price:price];
+    CGFloat open = projected.open, close = projected.close, high = projected.high, low = projected.low;
     CGFloat top = CGRectGetMinY(price), bottom = CGRectGetMaxY(price);
     if (!_fixedPriceRange || (low >= top && high <= bottom)) {
-        CGContextSetStrokeColorWithColor(context, color.CGColor);
-        CGContextSetLineWidth(context, 1.1);
-        JHFinancialStroke(context, x, _fixedPriceRange ? MIN(low, bottom) : low,
-                          x, _fixedPriceRange ? MAX(high, top) : high);
+        CGFloat wickTop = _fixedPriceRange ? MAX(high, top) : high;
+        CGFloat wickBottom = _fixedPriceRange ? MIN(low, bottom) : low;
         if (_style == JHFinancialChartStyleOHLC) {
+            CGContextSetStrokeColorWithColor(context, color.CGColor);
+            CGContextSetLineWidth(context, JHFinancialWickWidth);
+            JHFinancialStroke(context, x, wickBottom, x, wickTop);
             if (!_fixedPriceRange || (open >= top && open <= bottom)) JHFinancialStroke(context, x - halfWidth, open, x, open);
             if (!_fixedPriceRange || (close >= top && close <= bottom)) JHFinancialStroke(context, x, close, x + halfWidth, close);
-        }
-        CGContextStrokePath(context);
-        if (_style == JHFinancialChartStyleCandlestick) {
+            CGContextStrokePath(context);
+        } else {
+            // A vertical wick with flat ends is exactly a rectangle. Avoid stroking a separate path for each bucket.
             CGContextSetFillColorWithColor(context, color.CGColor);
-            CGFloat height = MAX(1.2, fabs(close - open));
-            CGRect body = CGRectMake(x - halfWidth, (open + close - height) / 2, 2 * halfWidth, height);
+            if (wickBottom > wickTop) {
+                CGRect wick = CGRectMake(x - JHFinancialWickWidth / 2, wickTop, JHFinancialWickWidth, wickBottom - wickTop);
+                CGContextFillRect(context, wick);
+            }
+            CGRect body = JHFinancialCandleBody(x, halfWidth, open, close);
             if (_fixedPriceRange) body = CGRectIntersection(price, body);
             if (!CGRectIsEmpty(body)) CGContextFillRect(context, body);
         }
@@ -1787,7 +1951,7 @@ static const JHFinancialIndicators JHFinancialOverlayFlags = JHFinancialIndicato
         }
     }
     if (_gesturesEnabled) [self drawPanelHandles:panels context:context];
-    [self drawAxesInPlot:plot price:panels.price volume:panels.volume slotWidth:slotWidth context:context];
+    if (_showsAxes) [self drawAxesInPlot:plot price:panels.price volume:panels.volume slotWidth:slotWidth context:context];
     if (_showsLatestPrice && NSMaxRange(_visibleRange) == _renderedSamples.count) {
         [self drawLatestPriceInPlot:panels.price context:context];
     }

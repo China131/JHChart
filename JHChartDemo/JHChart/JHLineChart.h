@@ -67,6 +67,16 @@ typedef NS_ENUM(NSInteger, JHLineChartStepMode) {
     JHLineChartStepModeCenter,
 };
 
+/// A dashed threshold on the left Y axis or an event at an original X sample index.
+@interface JHLineChartGuide : NSObject
+/// Pass nil for the title to draw an unlabelled horizontal line.
++ (instancetype)horizontalAtValue:(double)value title:(NSString *)title color:(UIColor *)color;
+/// Use the original sample index. A nil title omits the label.
++ (instancetype)verticalAtIndex:(NSUInteger)index title:(NSString *)title color:(UIColor *)color;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+@end
+
 @class JHLineChart;
 typedef void (^JHLineChartSelectionHandler)(JHLineChart *chart, NSUInteger series, NSUInteger index, double value);
 
@@ -74,6 +84,23 @@ typedef void (^JHLineChartDomainSelectionHandler)(JHLineChart *chart, id xValue,
 typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, id upperX);
 
 @interface JHLineChart :JHChart
+/// Draw axis lines, ticks and their labels. Defaults to YES. Set before showAnimation.
+@property (nonatomic) BOOL showsAxes;
+/// Optional stroke point budget. Zero uses pixel density. Retain extrema and gap endpoints
+/// even when that exceeds the target. Markers and interaction always use the original data.
+@property (nonatomic) NSUInteger maximumRenderedPoints;
+/// Marker style for hasPoint. The default is a solid 2.5 point radius circle.
+@property (nonatomic) CGFloat markerRadius;
+@property (nonatomic) JHChartMarkerShape markerShape;
+/// Optional hollow center as a 0...0.95 size ratio for circles, squares, diamonds and triangles.
+@property (nonatomic) CGFloat markerHoleRatio;
+/// Stroke dash lengths per series. Missing or empty arrays draw a solid stroke.
+@property (nonatomic, copy) NSArray<NSArray<NSNumber *> *> *lineDashPatterns;
+/// Horizontal stroke and vertical area gradients per series. Supply at least two colors for a gradient.
+@property (nonatomic, copy) NSArray<NSArray<UIColor *> *> *lineGradientColors;
+@property (nonatomic, copy) NSArray<NSArray<UIColor *> *> *areaGradientColors;
+/// Optional annotation text by original series, point index and unscaled value. An empty result hides the label.
+@property (nonatomic, copy) NSString *(^pointLabelFormatter)(NSUInteger series, NSUInteger index, double value);
 /// Follow the original sample, including irregular dates and sampled paths.
 - (JHChartOverlay *)addOverlayView:(UIView *)view series:(NSUInteger)series index:(NSUInteger)index;
 
@@ -205,6 +232,15 @@ typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, 
  *  whether this chart shows the Y level lines or not.Default is NO
  */
 @property (nonatomic,assign) BOOL showYLevelLine;
+/// Draw vertical guides at visible X ticks. Defaults to NO. Zero uses one guide per visible tick.
+@property (nonatomic) BOOL showXLevelLine;
+@property (nonatomic) NSUInteger xGridLineCount;
+@property (nonatomic) BOOL xGridLinesDashed;
+/// A shared tint for both grid directions. Defaults to the axis color.
+@property (nonatomic, strong) UIColor *gridLineColor;
+/// Optional X/Y labels. X receives a submitted index and its original category, number or date.
+@property (nonatomic, copy) NSString *(^xAxisLabelFormatter)(NSUInteger index, id value);
+@property (nonatomic, copy) NSString *(^yAxisLabelFormatter)(double value, BOOL rightAxis);
 
 /// Draw horizontal grid lines dashed when YES. Defaults to YES.
 @property (nonatomic, assign) BOOL yGridLinesDashed;
@@ -219,6 +255,9 @@ typedef void (^JHLineChartRangeSelectionHandler)(JHLineChart *chart, id lowerX, 
 @property (nonatomic, copy) NSNumber *referenceLineValue;
 @property (nonatomic, copy) NSString *referenceLineTitle;
 @property (nonatomic, strong) UIColor *referenceLineColor;
+
+/// Additional thresholds and events. Resubmit to include horizontal guides in automatic Y scaling.
+@property (nonatomic, copy) NSArray<JHLineChartGuide *> *guides;
 
 /// Optional top note drawn in the space provided by contentInsets.top.
 @property (nonatomic, copy) NSString *topDescription;

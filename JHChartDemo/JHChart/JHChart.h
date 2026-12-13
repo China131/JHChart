@@ -15,6 +15,18 @@
 @class AXChartDescriptor;
 @class JHChart;
 
+/// Marker shapes shared by line, scatter and bubble charts.
+typedef NS_ENUM(NSInteger, JHChartMarkerShape) {
+    JHChartMarkerShapeCircle,
+    JHChartMarkerShapeSquare,
+    JHChartMarkerShapeTriangle,
+    JHChartMarkerShapeDiamond,
+    JHChartMarkerShapePlus,
+    JHChartMarkerShapeCross,
+    JHChartMarkerShapeChevronUp,
+    JHChartMarkerShapeChevronDown
+};
+
 /// Immutable readout for a visible chart element. Indexes are in submitted input order.
 @interface JHChartDataSelection : NSObject
 @property (nonatomic, readonly) NSUInteger index;
@@ -38,6 +50,16 @@ typedef void (^JHChartDataSelectionHandler)(JHChart * _Nonnull chart, JHChartDat
 #define XORYLINEMAXSIZE CGSizeMake(CGFLOAT_MAX,30)
 
 NS_ASSUME_NONNULL_BEGIN
+
+/// Reusable colors in display order, suitable for a plot palette or per-series colors.
+@interface JHChartPalette : NSObject
+/// The default six colors for unrelated categories.
++ (NSArray<UIColor *> *)categoricalColors;
+/// A light-to-dark blue ramp for ordered values.
++ (NSArray<UIColor *> *)sequentialColors;
+/// Purple and teal on either side of a neutral midpoint.
++ (NSArray<UIColor *> *)divergingColors;
+@end
 
 @interface JHChart : UIView
 
@@ -119,6 +141,10 @@ NS_ASSUME_NONNULL_BEGIN
  *  Start drawing chart.
  */
 - (void)showAnimation;
+
+/// Reveal the submitted chart from left to right and bottom to top, with independent durations.
+/// Pass zero to skip one axis. Returns NO for an empty frame, disabled motion or an existing custom mask.
+- (BOOL)revealWithHorizontalDuration:(NSTimeInterval)horizontal verticalDuration:(NSTimeInterval)vertical;
 
 /**
  *  Clear current chart when refresh

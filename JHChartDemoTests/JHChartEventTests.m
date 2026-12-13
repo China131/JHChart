@@ -312,19 +312,19 @@ static UIView *JHDescendant(UIView *view, Class type) {
 }
 
 /// Check all Line configurations in the catalog.
-- (void)testLineEvents { [self checkExamples:@[@0, @1, @2, @3, @12, @13, @35, @41] type:JHLineChart.class]; }
+- (void)testLineEvents { [self checkExamples:@[@0, @1, @2, @3, @12, @13, @35, @41, @74] type:JHLineChart.class]; }
 /// Check all Pie configurations in the catalog.
-- (void)testPieEvents { [self checkExamples:@[@4] type:JHPieChart.class]; }
+- (void)testPieEvents { [self checkExamples:@[@4, @77] type:JHPieChart.class]; }
 /// Check all Ring configurations in the catalog.
 - (void)testRingEvents { [self checkExamples:@[@5] type:JHRingChart.class]; }
 /// Check all Column configurations in the catalog.
-- (void)testColumnEvents { [self checkExamples:@[@6, @10, @31, @32] type:JHColumnChart.class]; }
+- (void)testColumnEvents { [self checkExamples:@[@6, @10, @31, @32, @75] type:JHColumnChart.class]; }
 /// Check all Table configurations in the catalog.
 - (void)testTableEvents { [self checkExamples:@[@7, @40] type:JHTableChart.class]; }
 /// Check all Radar configurations in the catalog.
 - (void)testRadarEvents { [self checkExamples:@[@8] type:JHRadarChart.class]; }
 /// Check all Scatter configurations in the catalog.
-- (void)testScatterEvents { [self checkExamples:@[@9, @11, @65] type:JHScatterChart.class]; }
+- (void)testScatterEvents { [self checkExamples:@[@9, @11, @65, @76] type:JHScatterChart.class]; }
 /// Check all Histogram configurations in the catalog.
 - (void)testHistogramEvents { [self checkExamples:@[@14] type:JHHistogramChart.class]; }
 /// Check all Heatmap configurations in the catalog.
@@ -370,7 +370,9 @@ static UIView *JHDescendant(UIView *view, Class type) {
 /// Check all Rose configurations in the catalog.
 - (void)testRoseEvents { [self checkExamples:@[@49] type:JHRoseChart.class]; }
 /// Check all RadialBar configurations in the catalog.
-- (void)testRadialBarEvents { [self checkExamples:@[@50] type:JHRadialBarChart.class]; }
+- (void)testRadialBarEvents { [self checkExamples:@[@50, @73] type:JHRadialBarChart.class]; }
+/// Inspect the shared-axis example through the standard submission and interaction hooks.
+- (void)testCombinedEvents { [self checkExamples:@[@72] type:JHCombinedChart.class]; }
 /// Check all Pyramid configurations in the catalog.
 - (void)testPyramidEvents { [self checkExamples:@[@51] type:JHPyramidChart.class]; }
 /// Check all Waffle configurations in the catalog.

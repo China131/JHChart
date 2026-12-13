@@ -30,6 +30,20 @@ typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
 /// Defaults to vertical columns. Horizontal bars reuse grouping, stacking, colors, and tap handling, and show negative values left of zero.
 @property (nonatomic, assign) JHColumnChartOrientation orientation;
 
+/// Hide per-bar total labels for compact layouts. Defaults to YES.
+@property (nonatomic) BOOL showsValueLabels;
+/// Draw symbols on the optional line. Hiding them preserves line selection. Defaults to YES.
+@property (nonatomic) BOOL showsLineMarkers;
+/// Plot negative vertical bars below zero and split mixed stacks by sign. NO preserves legacy net totals.
+@property (nonatomic) BOOL usesSignedVerticalScale;
+/// Optional bar styling. Gradients follow the value axis and apply to unstacked bars only.
+@property (nonatomic) CGFloat barCornerRadius;
+@property (nonatomic) CGFloat barBorderWidth;
+@property (nonatomic, strong) UIColor *barBorderColor;
+@property (nonatomic, copy) NSArray<UIColor *> *barGradientColors;
+/// Format the original total at each end of a bar. Return an empty string to omit a label.
+@property (nonatomic, copy) NSString *(^valueLabelFormatter)(double value);
+
 /// Number of value-axis grid lines. The default is 5. Set to 0 to hide the grid lines and corresponding ticks.
 @property (nonatomic, assign) NSUInteger gridLineCount;
 
@@ -123,6 +137,9 @@ typedef NS_ENUM(NSInteger, JHColumnChartOrientation) {
  *  Default is blue
  */
 @property (nonatomic,strong)UIColor * lineChartPathColor;
+
+/// Width of the line over the bars, in points. Nonpositive values restore the 2.5 pt default.
+@property (nonatomic) CGFloat lineChartPathWidth;
 
 /**
  *  if isShowLineChart proprety is Yes,we will draw this linechart valuepoint with this color

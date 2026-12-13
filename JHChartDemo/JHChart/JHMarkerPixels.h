@@ -25,12 +25,13 @@ static inline BOOL JHMarkerColorsSupportRaster(NSArray *colors) {
 }
 
 /// Map the mask's 256 coverage levels to premultiplied colors in the canvas color space.
-static inline NSData *JHMarkerPalette(NSArray *colors, CGColorSpaceRef rgb, BOOL applyColorOpacity) {
+static inline NSData *JHMarkerPaletteWithFormat(NSArray *colors, CGColorSpaceRef rgb, BOOL applyColorOpacity,
+                                                CGBitmapInfo format) {
     NSMutableData *palette = [NSMutableData dataWithLength:colors.count * 256 * sizeof(uint32_t)];
     uint32_t *entries = palette.mutableBytes;
     for (NSUInteger i = 0; i < colors.count; i++) {
         CGContextRef row = CGBitmapContextCreate(entries + i * 256, 256, 1, 8, 256 * 4, rgb,
-                                                 kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+                                                 format);
         if (!row) return nil;
         CGContextSetShouldAntialias(row, NO);
         CGColorRef source = (__bridge CGColorRef)colors[i];
@@ -44,6 +45,11 @@ static inline NSData *JHMarkerPalette(NSArray *colors, CGColorSpaceRef rgb, BOOL
         CGContextRelease(row);
     }
     return palette;
+}
+
+/// Build an RGBA table for existing stamps and marker masks.
+static inline NSData *JHMarkerPalette(NSArray *colors, CGColorSpaceRef rgb, BOOL applyColorOpacity) {
+    return JHMarkerPaletteWithFormat(colors, rgb, applyColorOpacity, kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
 }
 
 /// Blend premultiplied pixels with source-over, processing a color channel in each halfword.

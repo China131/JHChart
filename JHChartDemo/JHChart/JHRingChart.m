@@ -41,14 +41,52 @@ typedef struct {
 
 @implementation JHRingSegmentLayer
 
+/// For wide opaque arcs, a small overlap hides antialiasing gaps without a second full bitmap.
+- (CGFloat)overlapForArcs:(const JHRingArc *)arcs {
+    if (!_joinsSegments || _colors.count < 2) return 0;
+    CGFloat innerPixels = (_radius - _ringWidth / 2) * self.contentsScale;
+    CGFloat bleed = 1.5;
+    if (innerPixels < 2 * bleed) return 0;
+    for (NSUInteger i = 0; i < _colors.count; i++) {
+        if (CGColorGetAlpha(_colors[i].CGColor) < 1 ||
+            (arcs[i].end - arcs[i].start) * innerPixels < 2 * bleed) return 0;
+    }
+    return bleed / innerPixels;
+}
+
+/// Return a closed annular sector for either native vector layers or a shared drawing context.
+- (UIBezierPath *)sectorFrom:(CGFloat)start to:(CGFloat)end {
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path addArcWithCenter:_center radius:_radius + _ringWidth / 2 startAngle:start endAngle:end clockwise:YES];
+    [path addArcWithCenter:_center radius:_radius - _ringWidth / 2 startAngle:end endAngle:start clockwise:NO];
+    [path closePath];
+    return path;
+}
+
+/// Submit a bounded number of vector paths for small opaque rings.
+- (void)display {
+    const JHRingArc *arcs = _arcs.bytes;
+    CGFloat overlap = _colors.count <= JHChartVectorSectorLimit ? [self overlapForArcs:arcs] : 0;
+    self.sublayers = nil;
+    if (!overlap) {
+        [super display];
+        return;
+    }
+    self.contents = nil;
+    for (NSUInteger i = 0; i < _colors.count; i++) {
+        CGFloat start = arcs[i].start - (i == 0 ? overlap : 0);
+        CGFloat end = arcs[i].end + (i + 1 < _colors.count ? overlap : 0);
+        JHChartAddSector(self, [self sectorFrom:start to:end], _colors[i].CGColor);
+    }
+}
+
 /// Draw dense static rings on a shared canvas in source order, keeping each segment's color and spacing.
 - (void)drawInContext:(CGContextRef)context {
     const JHRingArc *arcs = _arcs.bytes;
-    if (_joinsSegments) {
-        CGContextSaveGState(context);
-        CGContextBeginTransparencyLayer(context, NULL);
-        CGContextSetBlendMode(context, kCGBlendModePlusLighter);
-    }
+    CGFloat overlap = [self overlapForArcs:arcs];
+    CGContextSaveGState(context);
+    // This layer has its own transparent backing. Add edge coverage only for translucent or narrow slices.
+    if (_joinsSegments && !overlap) CGContextSetBlendMode(context, kCGBlendModePlusLighter);
     CGContextSetLineWidth(context, _ringWidth);
     for (NSUInteger i = 0; i < _colors.count; i++) {
         UIColor *color = _colors[i];
@@ -62,13 +100,18 @@ typedef struct {
                                                             _radius * 2, _radius * 2));
             continue;
         }
-        CGContextAddArc(context, _center.x, _center.y, _radius, start, end, NO);
-        CGContextStrokePath(context);
+        if (overlap > 0) {
+            if (start == arcs[0].start) start -= overlap;
+            if (i + 1 < _colors.count) end += overlap;
+            CGContextSetFillColorWithColor(context, color.CGColor);
+            CGContextAddPath(context, [self sectorFrom:start to:end].CGPath);
+            CGContextFillPath(context);
+        } else {
+            CGContextAddArc(context, _center.x, _center.y, _radius, start, end, NO);
+            CGContextStrokePath(context);
+        }
     }
-    if (_joinsSegments) {
-        CGContextEndTransparencyLayer(context);
-        CGContextRestoreGState(context);
-    }
+    CGContextRestoreGState(context);
 }
 
 @end
@@ -81,6 +124,7 @@ typedef struct {
 @property (nonatomic) BOOL customOrigin;
 @property (nonatomic) CGPoint renderedOrigin;
 @property (nonatomic) CGFloat renderedRingWidth;
+@property (nonatomic) CGFloat renderedHoleRatio;
 @property (nonatomic, copy) NSArray<NSNumber *> *renderedValues;
 @property (nonatomic, copy) NSArray<NSNumber *> *rawSegmentValues;
 @property (nonatomic, copy) NSArray<UIColor *> *renderedColors;
@@ -95,6 +139,14 @@ typedef struct {
 @end
 
 @implementation JHRingChart
+
+/// Keep decorated charts on UIKit's normal drawing path.
++ (Class)layerClass {
+    return JHCanvasLayerClass(self, JHRingChart.class);
+}
+
+/// Do not allocate an empty bitmap behind the layer-rendered marks.
+- (BOOL)needsChartCanvas { return _renderedLabelPosition != JHRingChartLabelPositionHidden || _centerText.length; }
 
 /// Set ring width and initial center for programmatically created charts.
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -197,6 +249,7 @@ typedef struct {
     _total = total;
     _renderedTitles = _segmentTitles ? [[NSArray alloc] initWithArray:_segmentTitles copyItems:YES] : nil;
     _renderedLabelPosition = _labelPosition;
+    _renderedHoleRatio = _holeRadiusRatio > 0 && _holeRadiusRatio < 1 ? _holeRadiusRatio : 0;
     _visibleSegmentCount = visibleCount;
     CGFloat degrees = isfinite(_segmentSpacingDegrees) ? MIN(359, MAX(0, _segmentSpacingDegrees)) : 10;
     _itemsSpace = degrees * M_PI / 180 / visibleCount;
@@ -206,7 +259,7 @@ typedef struct {
 
 /// Reuse unchanged static rings and make a new snapshot when arcs, titles, or styling change.
 - (NSArray *)staticRingInputs {
-    return @[[NSValue valueWithCGRect:self.bounds], @(_ringWidth), @(_segmentSpacingDegrees), @(_labelPosition),
+    return @[[NSValue valueWithCGRect:self.bounds], @(_ringWidth), @(_holeRadiusRatio), @(_segmentSpacingDegrees), @(_labelPosition),
              [NSValue valueWithCGPoint:_customOrigin ? self.chartOrigin : CGPointZero], @(_customOrigin),
              _centerText ?: @"", self.xAndYLineColor ?: NSNull.null, self.traitCollection,
              _valueDataArr ? [[NSArray alloc] initWithArray:_valueDataArr copyItems:YES] : @[],
@@ -246,6 +299,12 @@ typedef struct {
     // Account for stroke expansion on both sides of the arc to fit inner and outer edges on a compact canvas.
     CGFloat maximumWidth = 2 * MIN(_radius, available - _radius);
     _renderedRingWidth = isfinite(_ringWidth) ? MAX(0, MIN(_ringWidth, maximumWidth)) : 0;
+    if (_renderedHoleRatio > 0) {
+        CGFloat outer = MAX(0, available);
+        if (_renderedLabelPosition == JHRingChartLabelPositionOutside) outer = MIN(outer, _radius * 1.5);
+        _renderedRingWidth = outer * (1 - _renderedHoleRatio);
+        _radius = outer - _renderedRingWidth / 2;
+    }
     [self setNeedsDisplay];
     if (_radius <= 0 || _renderedRingWidth <= 0) return;
 

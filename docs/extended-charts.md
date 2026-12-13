@@ -50,7 +50,7 @@ func addOrders(to container: UIView) {
 | Class | Interpretation |
 | --- | --- |
 | `JHRoseChart` | A fourfold value doubles the sector radius. |
-| `JHRadialBarChart` | Concentric progress tracks share a positive `target` that defaults to 100. A full track can still report an above-target value. |
+| `JHRadialBarChart` | Concentric progress tracks use a positive `target` that defaults to 100. Set `targetValues` for separate goals. A full track can still report an above-target value. Use `fullCircle`, `ringWidth`, `ringSpacing`, `roundedEnds`, `trackColor` and `progressGradientStartColor` for [activity rings](chart-styles.md#progress-rings). |
 | `JHPyramidChart` | Top-to-bottom slices encode weights by area. |
 | `JHWaffleChart` | Cumulative rounding assigns exactly 100 cells. A small category may receive zero cells. The readout keeps the unrounded percentage. |
 | `JHPackedBubbleChart` | Circle area encodes weight. The chart finds non-overlapping positions without X and Y input. |

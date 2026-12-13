@@ -9,6 +9,20 @@ NS_ASSUME_NONNULL_BEGIN
 /// Concentric progress tracks, ordered from the outside in. Defaults to a target of 100.
 @interface JHRadialBarChart : JHValuePlot
 @property (nonatomic) double target;
+/// Optional targets by original index. Missing, nonpositive and nonfinite entries use target.
+@property (nonatomic, copy, nullable) NSArray<NSNumber *> *targetValues;
+/// Use a complete track starting at twelve o'clock, without inline captions. Defaults to NO.
+@property (nonatomic) BOOL fullCircle;
+/// Track thickness in points. Zero chooses a proportional size.
+@property (nonatomic) CGFloat ringWidth;
+/// Gap in points for a custom width. Oversized tracks and gaps shrink together to fit.
+@property (nonatomic) CGFloat ringSpacing;
+/// Round the ends of partial progress strokes. Defaults to NO.
+@property (nonatomic) BOOL roundedEnds;
+/// Optional color for the inactive part of each track. The default uses a translucent series tint.
+@property (nonatomic, strong, nullable) UIColor *trackColor;
+/// Optional left-to-right gradient from this color to each series tint for full circles.
+@property (nonatomic, strong, nullable) UIColor *progressGradientStartColor;
 @end
 
 /// Horizontal slices of a triangle, ordered top to bottom and sized by area.

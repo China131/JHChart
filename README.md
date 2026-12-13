@@ -1,6 +1,6 @@
 # JHChart
 
-**Native iOS charts for UIKit and Mac Catalyst**
+**Native iOS charts for UIKit, SwiftUI and Mac Catalyst**
 
 JHChart is a UIKit data visualization library for Swift and Objective-C. It includes real-time candlestick (K-line) and OHLC stock charts with technical indicators, plus interactive time series, step lines, bar charts, violin plots, volume profiles, network graphs, and heatmaps.
 
@@ -8,17 +8,17 @@ JHChart is a UIKit data visualization library for Swift and Objective-C. It incl
 [![Swift Package Manager](https://img.shields.io/badge/SwiftPM-supported-F05138)](#swift-package-manager)
 [![MIT license](https://img.shields.io/github/license/China131/JHChart)](LICENSE)
 
-[Chart gallery](#detailed-usage) · **[Custom overlays](#custom-overlays)** · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [Interactions and animations](docs/chart-interactions.md) · [Chart events](docs/chart-events.md) · [API reference](docs/chart-parameters.md)
+[Chart gallery](#detailed-usage) · **[Custom overlays](#custom-overlays)** · [Installation](#installation) · [Quick start](#quick-start) · [Demo app](#run-the-demo-app) · [Interactions and animations](docs/chart-interactions.md) · [Chart events](docs/chart-events.md) · [API reference](docs/chart-parameters.md) · [Performance report](#rendering-performance)
 
 ## Detailed usage
 
-[Common charts](#common-charts) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
+[Common charts](#common-charts) · [Combined charts and styling](#combined-charts-and-styling) · [Financial charts](#k-line-examples) · [Line and area](#line-and-area-charts) · [Statistics and heatmaps](#statistics-and-heatmaps) · [Dashboards](#dashboard-charts) · [Flows, schedules and maps](#flows-schedules-and-maps) · [Waveforms](#waveforms)
 
 Each card comes from the runnable Demo App. Select a chart for sample data and code. See [extended charts](docs/extended-charts.md) for the 23 examples added in 2.4.0 and [export options](docs/extended-charts.md#export-and-presentation) for PNG, JPEG, PDF and CSV.
 
 ### Custom overlays
 
-**Add your own views to any of the 40 chart types.** Pin a button to the viewport, place a summary in a ring, or attach a badge to a data point. JHChart keeps it aligned during scrolling, zooming and layout changes.
+**Add your own views to any of the 41 chart types.** Pin a button to the viewport, place a summary in a ring, or attach a badge to a data point. JHChart keeps it aligned during scrolling, zooming and layout changes.
 
 <table>
   <tr>
@@ -52,7 +52,7 @@ tag.offset = CGPoint(x: 0, y: -22)
 
 **[Overlay guide](docs/chart-overlays.md)** · [Objective-C](docs/chart-overlays.md#track-a-data-point) · [SwiftUI](docs/chart-overlays.md#swiftui) · [Custom tooltips](docs/chart-overlays.md#replace-the-tooltip) · [K-line markers](docs/chart-overlays.md#anchor-a-candle-by-time-and-price) · [Index reference](docs/chart-overlays.md#anchor-reference)
 
-**Unreleased** · Use this checkout as a local Swift package or open the [demo app](#run-the-demo-app) and search for `overlay` to try all three examples.
+Available in **2.6.0**. Search for `overlay` in the [demo app](#run-the-demo-app) to try all three examples.
 
 ### Common charts
 
@@ -214,6 +214,35 @@ The financial chart supports live candle updates, history pagination, date navig
 </table>
 
 Use dates or numeric values to space samples along the X axis. Pan or pinch to explore a time series, then tap a point to read its original value. Use the legend to filter series, link point and range selections between plots, or append readings to a rolling window. Combined column and line charts can pin the value axis and report taps on the overlaid line. [Time-series gestures](docs/chart-examples.md#interactive-time-series-and-step-lines) · [Linked and streaming charts](docs/chart-examples.md#linked-and-streaming-line-charts) · [Column and line selection](docs/chart-examples.md#interactive-column-and-line-combinations)
+
+### Combined charts and styling
+
+Mix bars, lines, scatter points, bubbles and candles on a shared scale. Use the [styling guide](docs/chart-styles.md) for marker shapes, label formatters and gradients. The [SwiftUI examples](docs/chart-styles.md#swiftui) use the optional `JHChartSwiftUI` product.
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-styles.md#combined-series"><img src="docs/previews/en/combined-series.png" width="248" alt="Orders, forecast and campaign points on one axis"><br>Combined chart</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-styles.md#progress-rings"><img src="docs/previews/en/progress-rings.png" width="248" alt="Three concentric progress tracks with separate goals"><br>Progress rings</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-styles.md#gradient-line"><img src="docs/previews/en/gradient-line.png" width="248" alt="Solid gradient line and dashed comparison series"><br>Gradient and dashed lines</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-styles.md#signed-bars"><img src="docs/previews/en/signed-bars.png" width="248" alt="Positive and negative columns sharing a zero line"><br>Signed columns</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-styles.md#scatter-markers"><img src="docs/previews/en/scatter-markers.png" width="248" alt="Hollow diamonds on signed axes"><br>Scatter symbols</a>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/chart-styles.md#pie-values"><img src="docs/previews/en/pie-values.png" width="248" alt="Percentage labels inside separated slices"><br>Pie percentages</a>
+    </td>
+  </tr>
+</table>
 
 ### Statistics and heatmaps
 
@@ -379,16 +408,16 @@ Use dates or numeric values to space samples along the X axis. Pan or pinch to e
 
 ### Swift Package Manager
 
-In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.5.0`, and add the **JHChart** product to your target.
+In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/China131/JHChart.git`. Select **Up to Next Major Version**, starting from `2.6.0`, and add the **JHChart** product to your target.
 
-SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+. The optional [JHChartSwiftUI product](docs/chart-overlays.md#swiftui) in this checkout hosts SwiftUI content on iOS 13+ and Mac Catalyst 14+.
+SwiftPM requires iOS 12+ or Mac Catalyst 14+ and Swift tools 5.5+. The optional [JHChartSwiftUI product](docs/chart-styles.md#swiftui) embeds charts in SwiftUI and hosts SwiftUI overlays on iOS 13+ and Mac Catalyst 14+.
 
 ### CocoaPods
 
 Add the GitHub release tag to your Podfile, then run `pod install`. The podspec declares iOS 8.0 as its minimum deployment target.
 
 ```ruby
-pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.5.0'
+pod 'JHChart', :git => 'https://github.com/China131/JHChart.git', :tag => 'v2.6.0'
 ```
 
 For manual integration, add the [library source folder](JHChartDemo/JHChart) to your target.
@@ -442,15 +471,33 @@ func addLineChart(to container: UIView) {
 
 ## Run the Demo App
 
-Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 72 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
+Open [JHChartDemo.xcodeproj](JHChartDemo.xcodeproj), choose the **JHChartDemo** scheme, and run it on an iPhone simulator. The app has 78 UIKit examples and adds a SwiftUI time-series example on iOS 13 and later. The candlestick screen includes intraday, trend and volume presets with simulated market data.
 
 Search by the localized name, English card title or gallery filename without the extension. For example, enter `parallel` to explore filtering and export. Use the action button to export a single UIKit chart or turn on [event logging](docs/chart-events.md) for an individual chart. In the SwiftUI example, touch and hold **Change data** to open the logging menu.
 
 The gallery uses the chart configurations and card layouts from the app. Run `bash docs/capture-previews.sh` with an iPhone simulator booted to refresh the full set. [UIKit examples and sample data](JHChartDemo/JHShowController.m) · [SwiftUI example](JHChartDemo/JHSwiftUIExample.swift)
 
+## Rendering performance
+
+[Full performance report](benchmarks/peers/results/REPORT.md) · [Raw timings](benchmarks/peers/results/) · [Reproduce the study](benchmarks/peers/README.md#reproduce-the-study) · [Feature comparison](benchmarks/peers/FEATURES.md)
+
+JHChart 2.6.0 was tested against [DGCharts](https://github.com/ChartsOrg/Charts), [PNChart](https://github.com/kevinzhow/PNChart) and [ChartView](https://github.com/AppPear/ChartView) on an iPhone 17 Pro simulator running iOS 26.3.1. Three rounds covered 44 chart and input-size pairs at 3× scale, with 13,431 timed operations. Each comparison uses the fastest peer that supports the workload.
+
+| Operation | Lower median time | Lower P95 time | Peer time / JHChart time |
+| --- | ---: | ---: | ---: |
+| First render | 44/44 | 44/44 | 3.01× |
+| Data update | 44/44 | 41/44 | 2.85× |
+| Redraw | 44/44 | 38/44 | 2.81× |
+| Pan | 2/2 | 2/2 | 12.82× |
+| Selection | 2/2 | 2/2 | 24.55× |
+
+Ratios are geometric means of median times, including CPU bitmap composition. JHChart had the lower median in **136 of 136** pooled comparisons and the lower P95 in **127 of 136**. These simulator timings vary with system load and do not measure device frame rates.
+
+For 500 candlesticks, [sustained updates](benchmarks/peers/results/REPORT.md#sustained-updates) took a median of 8.59 ms to submit in JHChart and 19.17 ms in DGCharts. See [results that changed across runs](benchmarks/peers/README.md#results-that-changed-across-runs) for the mixed-chart redraw and the trade-off between initial rendering and repeated radar updates.
+
 ## Version history
 
-Version 2.5.0 adds [gesture, rendering and selection callbacks](docs/chart-events.md) and per-chart debug logging across all 40 chart classes. [Release notes](CHANGELOG.md#250-2026-12-12)
+Version 2.6.0 adds [combined charts and styling](docs/chart-styles.md), [custom overlays](docs/chart-overlays.md) for all 41 chart types and a SwiftUI chart wrapper. It also improves rendering for dense data and adds a [reproducible benchmark suite](benchmarks/peers/README.md). [Release notes](CHANGELOG.md#260-2026-12-13)
 
 [Full version history](CHANGELOG.md) · [GitHub Releases](https://github.com/China131/JHChart/releases) · [Rendering benchmarks](benchmarks/README.md)
 

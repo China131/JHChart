@@ -1,6 +1,62 @@
 #import "JHChartRenderingInternal.h"
 #import "JHChartViewportView.h"
 
+@interface JHChartCounterLabel ()
+@property (nonatomic, strong) CADisplayLink *clock;
+@property (nonatomic) double startValue;
+@property (nonatomic) double targetValue;
+@property (nonatomic) CFTimeInterval startTime;
+@property (nonatomic) NSTimeInterval duration;
+@end
+
+@implementation JHChartCounterLabel
+
+/// Replace the existing transition without jumping back to its original starting value.
+- (void)displayValue:(double)value duration:(NSTimeInterval)duration {
+    if (!isfinite(value)) {
+        NSLog(@"JHChartCounterLabel: ignored nonfinite value");
+        return;
+    }
+    [_clock invalidate];
+    _clock = nil;
+    _targetValue = value;
+    if (!self.window || value == _displayedValue || !(duration > 0) || !isfinite(duration) ||
+        UIAccessibilityIsReduceMotionEnabled() || !UIView.areAnimationsEnabled) {
+        [self updateText:value];
+        return;
+    }
+    _startValue = _displayedValue;
+    _duration = duration;
+    _startTime = CACurrentMediaTime();
+    [self updateText:_startValue];
+    _clock = [CADisplayLink displayLinkWithTarget:self selector:@selector(advance:)];
+    [_clock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+/// Use elapsed time so slow frames cannot extend the transition.
+- (void)advance:(CADisplayLink *)sender {
+    double t = MAX(0, (sender.timestamp - _startTime) / _duration);
+    if (t >= 1 || UIAccessibilityIsReduceMotionEnabled()) {
+        [self displayValue:_targetValue duration:0];
+        return;
+    }
+    [self updateText:_startValue * (1 - t) + _targetValue * t];
+}
+
+/// Keep the numeric state and accessible label in sync.
+- (void)updateText:(double)value {
+    _displayedValue = value;
+    self.text = _valueFormatter ? _valueFormatter(value) : [NSString stringWithFormat:@"%.0f", value];
+}
+
+/// Detaching the chart releases the display link and leaves the final reading ready for reuse.
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window && _clock) [self displayValue:_targetValue duration:0];
+}
+
+@end
+
 @interface JHChartElement ()
 @property (nonatomic) NSUInteger index;
 @property (nonatomic) NSUInteger secondaryIndex;
@@ -442,7 +498,9 @@ static CGRect JHOverlayPlacement(CGRect area, CGRect frame, NSArray<NSValue *> *
     for (UIView *v = _chart.superview; v; v = v.superview) {
         if ([v isKindOfClass:JHChartViewportView.class]) {
             layout.visibleRect = CGRectIntersection(layout.visibleRect,[_chart convertRect:v.bounds fromView:v]);
-            return MAX(1,((JHChartViewportView *)v).zoomScale);
+            JHChartViewportView *viewport = (JHChartViewportView *)v;
+            // A single-axis viewport reflows chart geometry. Only UIKit's uniform zoom scales the overlay slot.
+            return viewport.zoomAxis == JHChartZoomAxisBoth ? MAX(1, viewport.zoomScale) : 1;
         }
     }
     return 1;

@@ -6,6 +6,8 @@
 - (NSArray<NSArray *> *)snapshotRows;
 - (void)buildPlot:(CGRect)area;
 - (void)invalidatePlot;
+/// Cache submitted paths on one surface when the projection has no captions.
+- (void)cachePlotShapes;
 /// Override the center of a hit path for curved or asymmetrical marks.
 - (void)anchorLastMarkAt:(CGPoint)point;
 - (UIColor *)colorAt:(NSUInteger)index;

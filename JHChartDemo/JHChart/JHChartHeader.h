@@ -41,3 +41,4 @@
 #import "JHCompositionCharts.h"
 #import "JHTrendCharts.h"
 #import "JHMultivariateCharts.h"
+#import "JHCombinedChart.h"

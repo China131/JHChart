@@ -34,6 +34,10 @@ typedef NS_ENUM(NSInteger, JHRingChartLabelPosition) {
  */
 @property (nonatomic, assign) CGFloat ringWidth;
 
+/// Inner radius divided by outer radius (strictly between 0 and 1). Fits the plot and supersedes ringWidth.
+/// The default of zero retains the original fixed-width layout.
+@property (nonatomic) CGFloat holeRadiusRatio;
+
 /// Optional segment names. Omit some or all names. Provided names are shown with their percentages.
 @property (nonatomic, copy) NSArray<NSString *> *segmentTitles;
 

@@ -13,6 +13,7 @@
 #import "JHColumnItem.h"
 
 static const NSUInteger JHColumnViewportThreshold = 64;
+static const CGFloat JHColumnDefaultLineWidth = 2.5;
 static const NSUInteger JHColumnsPerTile = 16;
 static const NSUInteger JHColumnDetachedLayerBudget = 192;
 
@@ -81,6 +82,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 @property (nonatomic, copy) NSArray<NSValue *> *points;
 @property (nonatomic) BOOL horizontal;
 @property (nonatomic, strong) UIColor *lineColor;
+@property (nonatomic) CGFloat lineWidth;
 @property (nonatomic, strong) UIColor *pointColor;
 - (void)updateVisiblePaths;
 @end
@@ -121,7 +123,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         line.path = path;
         line.fillColor = nil;
         line.strokeColor = _lineColor.CGColor;
-        line.lineWidth = 2.5;
+        line.lineWidth = _lineWidth;
         [layers addObject:line];
         CGPathRelease(path);
     }
@@ -154,10 +156,15 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 @end
 
-@interface JHColumnItem (HorizontalLayout)
-- (instancetype)initWithHorizontalFrame:(CGRect)frame originX:(CGFloat)originX scale:(CGFloat)scale
-                                  values:(id)values colors:(id)colors;
+@interface JHColumnItem (SignedLayout)
+- (instancetype)initWithSignedFrame:(CGRect)frame horizontal:(BOOL)horizontal zero:(CGFloat)zero
+                              scale:(CGFloat)scale values:(id)values colors:(id)colors;
 @end
+
+typedef struct {
+    CGRect frame;
+    NSUInteger group, row;
+} JHColumnFrame;
 
 @interface JHColumnChart ()<JHColumnItemActionDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate>
 
@@ -166,6 +173,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 //Peak value.
 @property (nonatomic,assign) CGFloat maxHeight;
+@property (nonatomic) CGFloat verticalMinimum;
+@property (nonatomic) CGFloat bottomLabelSpace;
+@property (nonatomic) BOOL renderedSigned;
 
 //Maximum horizontal value.
 @property (nonatomic,assign) CGFloat maxWidth;
@@ -211,6 +221,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *lineGroups;
 @property (nonatomic, strong) CALayer *pinnedAxis;
 @property (nonatomic, strong) CAShapeLayer *lineSelection;
+@property (nonatomic, strong) NSMutableDictionary<UIColor *, UIBezierPath *> *barPaths;
+@property (nonatomic, strong) NSMutableData *barFrames;
+@property (nonatomic) BOOL usesRectangleLayers;
+@property (nonatomic, strong) NSMutableArray<UIColor *> *barColors;
 
 @end
 
@@ -304,10 +318,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     self.accessibilityTraits |= UIAccessibilityTraitAdjustable;
     self.accessibilityLabel = NSLocalizedString(@"Bar chart", nil);
     _needXandYLine = YES;
+    _showsValueLabels = YES;
+    _showsLineMarkers = YES;
     _gridLineCount = 5;
     _isShowYLine = YES;
     _lineChartPathColor = UIColor.blueColor;
+    _lineChartPathWidth = JHColumnDefaultLineWidth;
     _lineChartValuePointColor = UIColor.yellowColor;
+}
+
+/// Apply one valid width to animated, retained and scrollable overlays.
+- (void)setLineChartPathWidth:(CGFloat)lineChartPathWidth {
+    _lineChartPathWidth = isfinite(lineChartPathWidth) && lineChartPathWidth > 0 ?
+        lineChartPathWidth : JHColumnDefaultLineWidth;
 }
 
 /// Use the value of a plain column and the sum of segments for a stacked column.
@@ -336,9 +359,15 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 /// Derive the scale from the current insets, columns, and line so setter order cannot affect column heights.
 - (void)updateScaleWithBottomMargin:(CGFloat)bottomMargin {
     CGFloat maximum = 0;
+    _verticalMinimum = 0;
+    _bottomLabelSpace = 0;
     for (NSArray *group in _displayGroups) {
         for (id column in group) {
-            if (_valueUnit > 1) {
+            if (_renderedSigned) {
+                CGPoint range = [self signedRangeForColumn:column];
+                _verticalMinimum = MIN(_verticalMinimum, range.x);
+                maximum = MAX(maximum, range.y);
+            } else if (_valueUnit > 1) {
                 // Opposite extremes can cancel to a zero column height, but every segment still needs a representable coordinate.
                 CGPoint range = [self signedRangeForColumn:column];
                 maximum = MAX(maximum, MAX(-range.x, range.y));
@@ -350,17 +379,26 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (_isShowLineChart) {
         for (NSNumber *value in _displayLineValues) {
             double amount = value.doubleValue;
-            if (isfinite(amount)) maximum = MAX(maximum, _valueUnit > 1 ? fabs(amount) : amount);
+            if (!isfinite(amount)) continue;
+            if (_renderedSigned) _verticalMinimum = MIN(_verticalMinimum, amount);
+            maximum = MAX(maximum, !_renderedSigned && _valueUnit > 1 ? fabs(amount) : amount);
         }
     }
     _maxHeight = maximum < 5 / _valueUnit ? 9 / _valueUnit : MAX(10 / _valueUnit, maximum) + 4 / _valueUnit;
     CGFloat labelSpace = MAX(30, ceil([UIFont systemFontOfSize:self.yDescTextFontSize].lineHeight) + 5);
-    _perHeight = MAX(0, CGRectGetHeight(self.bounds) - labelSpace - bottomMargin - self.contentInsets.top) / _maxHeight;
+    if (!_showsValueLabels) labelSpace = 0;
+    if (_verticalMinimum < 0) {
+        _maxHeight = maximum - _verticalMinimum;
+        _bottomLabelSpace = labelSpace;
+    }
+    CGFloat available = CGRectGetHeight(self.bounds) - labelSpace - _bottomLabelSpace - bottomMargin - self.contentInsets.top;
+    _perHeight = MAX(0, available) / _maxHeight;
 }
 
 /// Normalize extreme values by a common unit to keep the signed range, stack totals, and pixel scale representable.
 - (void)prepareColumnValues {
     double largest = 0;
+    _renderedSigned = _usesSignedVerticalScale;
     _displayGroups = JHColumnValues(_valueArr, 1, 0, &largest);
     _originalLineValues = _isShowLineChart ? JHColumnValues(_lineValueArray, 1, NAN, &largest) : nil;
     _displayLineValues = _originalLineValues;
@@ -369,7 +407,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _displayCategoryLabels = labels;
     _valueUnit = 1;
     if (largest > 1e250) _valueUnit = 1e100;
-    else if (_orientation == JHColumnChartOrientationHorizontal && largest > 0 && largest < 1e-250) _valueUnit = 1e-100;
+    else if ((_orientation == JHColumnChartOrientationHorizontal || _renderedSigned) && largest > 0 && largest < 1e-250) _valueUnit = 1e-100;
     if (_valueUnit != 1) {
         _displayGroups = JHColumnValues(_displayGroups, _valueUnit, 0, NULL);
         _displayLineValues = JHColumnValues(_displayLineValues, _valueUnit, NAN, NULL);
@@ -385,6 +423,11 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (!_hasRendered) return;
+    if (_barFrames && (_delegate || self.observesChartEvents)) {
+        // A delegate registered after submission still receives the original JHColumnItem.
+        [self renderChartAnimated:NO reuseData:YES];
+        return;
+    }
     if (_renderedCategoryScale != self.categoryScale) {
         [self renderChartAnimated:NO reuseData:YES];
         CGPoint offset = _BGScrollView.contentOffset;
@@ -400,7 +443,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
     if (CGRectEqualToRect(_BGScrollView.frame, self.bounds)) return;
     if (_renderedHorizontally != (_orientation == JHColumnChartOrientationHorizontal)) return;
-    if (_renderedHorizontally && CGRectGetWidth(_BGScrollView.frame) == CGRectGetWidth(self.bounds)) {
+    if (_renderedHorizontally && !CGRectIsEmpty(_BGScrollView.frame) && !CGRectIsEmpty(self.bounds) &&
+        CGRectGetWidth(_BGScrollView.frame) == CGRectGetWidth(self.bounds)) {
         _BGScrollView.frame = self.bounds;
         [self updateVisibleTilesAnimated:NO];
     } else {
@@ -447,14 +491,26 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     self.BGScrollView.frame = self.bounds;
     _hasRendered = YES;
     _renderedHorizontally = _orientation == JHColumnChartOrientationHorizontal;
-    if (count == 0) {
+    // A SwiftUI or Auto Layout host can supply the real bounds after data submission.
+    if (count == 0 || CGRectIsEmpty(self.bounds)) {
         self.BGScrollView.contentSize = CGSizeZero;
         return;
     }
     _columnWidth = _columnWidth <= 0 ? 30 : _columnWidth;
     _typeSpace = _typeSpace <= 0 ? 15 : _typeSpace;
     self.BGScrollView.backgroundColor = _bgVewBackgoundColor;
-    if (count >= JHColumnViewportThreshold) {
+    // Batch only static, fully visible bars. Scrolling retains the existing bounded tile cache.
+    CGFloat span = (count * _columnWidth + (_displayGroups.count + 1) * _typeSpace) * self.categoryScale;
+    CGFloat length = _renderedHorizontally ? CGRectGetHeight(self.bounds) : CGRectGetWidth(self.bounds);
+    BOOL styled = _barCornerRadius > 0 || _barBorderWidth > 0 || _barGradientColors.count >= 2;
+    BOOL allowsLabels = !_showsValueLabels || (!_renderedHorizontally && !_needXandYLine && !_isShowLineChart);
+    if (!animated && !styled && allowsLabels && !_displayCategoryLabels.count && !_delegate &&
+        !self.observesChartEvents && span <= length + 0.01 && !canReuseTiles) {
+        _barPaths = [NSMutableDictionary dictionary];
+        _usesRectangleLayers = count <= 32;
+        _barColors = [NSMutableArray array];
+        _barFrames = [NSMutableData dataWithCapacity:count * sizeof(JHColumnFrame)];
+    } else if (count >= JHColumnViewportThreshold) {
         _tiles = tiles ?: [NSMutableArray array];
         if (!tiles) _tileLayoutScale = self.categoryScale;
         _visibleTiles = [NSMutableDictionary dictionary];
@@ -469,6 +525,67 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         [self drawVerticalBarsWithCount:count singleColumnGroups:singleColumnGroups animated:animated
                           reusableTiles:canReuseTiles oldLine:oldLine origin:oldOrigin scale:oldScale];
     }
+}
+
+/// Preserve signed stack order while combining non-overlapping rectangles of the same color.
+- (void)appendBar:(CGRect)frame group:(NSUInteger)group row:(NSUInteger)row colors:(id)colors
+             zero:(CGFloat)zero scale:(CGFloat)scale {
+    JHColumnFrame location = {frame, group, row};
+    [_barFrames appendBytes:&location length:sizeof(location)];
+    id raw = _displayGroups[group][row];
+    NSArray *segments = [raw isKindOfClass:NSArray.class] ? raw : nil;
+    CGFloat positive = zero, negative = zero;
+    for (NSUInteger i = 0; i < (segments ? segments.count : 1); i++) {
+        CGRect part = frame;
+        if (segments) {
+            CGFloat extent = [segments[i] doubleValue] * scale;
+            if (_renderedHorizontally) {
+                if (extent < 0) negative += extent;
+                part.origin.x = extent < 0 ? negative : positive;
+                part.size.width = fabs(extent);
+                if (extent > 0) positive += extent;
+            } else if (_renderedSigned && extent < 0) {
+                part.origin.y = negative;
+                part.size.height = -extent;
+                negative -= extent;
+            } else {
+                positive -= extent;
+                part.origin.y = positive;
+                part.size.height = extent;
+            }
+        }
+        if (CGRectIsEmpty(part)) continue;
+        UIColor *color = [colors isKindOfClass:NSArray.class] ?
+            (i < [colors count] ? colors[i] : UIColor.greenColor) : colors;
+        // Core Animation composites a small flat rectangle without tessellating a shape.
+        if (!segments && _usesRectangleLayers) {
+            CALayer *bar = [CALayer layer];
+            bar.frame = part;
+            bar.backgroundColor = color.CGColor;
+            [self addLayer:bar toHost:_BGScrollView];
+            continue;
+        }
+        UIBezierPath *path = _barPaths[color];
+        if (!path) {
+            _barPaths[color] = path = [UIBezierPath bezierPath];
+            [_barColors addObject:color];
+        }
+        [path appendPath:[UIBezierPath bezierPathWithRect:part]];
+    }
+}
+
+/// Publish a layer per color below the line overlay and release temporary paths.
+- (void)finishBarsAnimated:(BOOL)animated {
+    for (UIColor *color in _barColors) {
+        CAShapeLayer *layer = [CAShapeLayer layer];
+        layer.path = _barPaths[color].CGPath;
+        layer.fillColor = color.CGColor;
+        [self addLayer:layer toHost:_BGScrollView];
+    }
+    _barPaths = nil;
+    _barColors = nil;
+    [self updateVisibleTilesAnimated:animated];
+    if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
 }
 
 /// Compute vertical chart insets and coordinates for the axes, tiles, and overlaid line.
@@ -489,15 +606,16 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     [self updateScaleWithBottomMargin:bottom];
     NSUInteger gridCount = _needXandYLine ? MIN(_gridLineCount, 100) : 0;
     CGFloat tickStep = gridCount ? floor(_maxHeight / gridCount) : 0;
-    if (gridCount && tickStep == 0) tickStep = _maxHeight / gridCount;
+    if (gridCount && (tickStep == 0 || _verticalMinimum < 0)) tickStep = _maxHeight / gridCount;
     CGFloat left = _originSize.x;
     if (left == 0) {
-        for (NSUInteger i = 1; i <= gridCount; i++) {
-            NSString *tick = JHColumnLabel(i * tickStep, _valueUnit, NO);
+        for (NSUInteger i = gridCount && _verticalMinimum < 0 ? 0 : 1; i <= gridCount; i++) {
+            NSString *tick = JHColumnLabel(_verticalMinimum + i * tickStep, _valueUnit, NO);
             left = MAX(left, ceil([tick sizeWithAttributes:tickAttributes].width) + 3);
         }
     }
-    CGFloat axisY = CGRectGetHeight(self.bounds) - bottom;
+    CGFloat categoryY = CGRectGetHeight(self.bounds) - bottom;
+    CGFloat axisY = categoryY - _bottomLabelSpace + _verticalMinimum * _perHeight;
     _categoryOrigin = left + _drawFromOriginX;
     if (!canReuseTiles) _tileOrigin = _categoryOrigin;
     CGFloat columnWidth = _columnWidth * self.categoryScale;
@@ -534,27 +652,38 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
             if (title && NSLocationInRange(group.count / 2, range)) {
                 CGFloat height = JHColumnCategoryLineCount(title) * categoryLineHeight + 1;
                 CATextLayer *label = [chart textLayerWithText:title fontSize:categoryFont.pointSize
-                                                       frame:CGRectMake(groupStart, baseline + 6, groupWidth * ratio, height)
+                                                       frame:CGRectMake(groupStart, categoryY + 5, groupWidth * ratio, height)
                                                    alignment:kCAAlignmentCenter];
                 label.font = (__bridge CFTypeRef)categoryFont;
                 label.truncationMode = kCATruncationNone;
                 [chart addLayer:label toHost:host];
             }
             for (NSUInteger j = range.location; j < NSMaxRange(range); j++) {
-                CGFloat value = [chart totalForColumn:group[j]];
-                CGFloat height = value * scale;
+                CGPoint endpoints = chart.renderedSigned ? [chart signedRangeForColumn:group[j]]
+                                                         : CGPointMake(0, [chart totalForColumn:group[j]]);
+                CGFloat height = (endpoints.y - endpoints.x) * scale;
                 CGFloat x = groupStart + j * barWidth;
-                CGRect frame = CGRectMake(x, baseline - height, barWidth, height);
-                JHColumnItem *bar = [[JHColumnItem alloc] initWithFrame:frame perHeight:scale
-                                                            valueArray:group[j] colors:colors[j]];
+                CGRect frame = CGRectMake(x, baseline - endpoints.y * scale, barWidth, height);
+                if (chart.barPaths) {
+                    [chart appendBar:frame group:i row:j colors:colors[j] zero:baseline scale:scale];
+                    if (chart.showsValueLabels) {
+                        UIColor *ink = [colors[j] isKindOfClass:UIColor.class] ? colors[j] : nil;
+                        [chart addVerticalLabels:endpoints frame:frame color:ink font:tickFont host:host];
+                    }
+                    continue;
+                }
+                JHColumnItem *bar = chart.renderedSigned ?
+                    [[JHColumnItem alloc] initWithSignedFrame:frame horizontal:NO zero:endpoints.y * scale
+                                                       scale:scale values:group[j] colors:colors[j]] :
+                    [[JHColumnItem alloc] initWithFrame:frame perHeight:scale valueArray:group[j] colors:colors[j]];
                 [chart addBar:bar toHost:host group:i index:j];
                 if (!animate) {
-                    [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
+                    [chart addVerticalLabels:endpoints frame:bar.frame color:bar.backgroundColor font:tickFont host:host];
                 } else {
                     bar.frame = CGRectMake(x, baseline, barWidth, 0);
                     [UIView animateWithDuration:[chart effectiveAnimationDuration] animations:^{ bar.frame = frame; } completion:^(BOOL finished) {
                         if (finished && bar.superview == host && (host == chart.BGScrollView || host.superview == chart.BGScrollView)) {
-                            [chart addValueLabel:value aboveColumn:bar font:tickFont host:host];
+                            [chart addVerticalLabels:endpoints frame:bar.frame color:bar.backgroundColor font:tickFont host:host];
                         }
                     }];
                 }
@@ -562,8 +691,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         }];
         groupX += groupWidth + groupSpacing;
     }
-    [self updateVisibleTilesAnimated:animated];
-    if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
+    [self finishBarsAnimated:animated];
 }
 
 /// Draw axes, ticks, and grid lines, and pin the left value axis when requested.
@@ -582,7 +710,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
     if (self.isShowYLine) {
         UIBezierPath *valueAxis = _pinsValueAxis ? [UIBezierPath bezierPath] : axes;
-        [valueAxis moveToPoint:axisOrigin];
+        [valueAxis moveToPoint:CGPointMake(axisX, baseline - _verticalMinimum * _perHeight)];
         [valueAxis addLineToPoint:CGPointMake(axisX, 20)];
         if (_pinsValueAxis) {
             CAShapeLayer *rule = [CAShapeLayer layer];
@@ -602,12 +730,13 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     UIBezierPath *grid = [UIBezierPath bezierPath];
     CGFloat labelHeight = ceil(tickFont.lineHeight);
     NSDictionary *attributes = @{NSFontAttributeName:tickFont};
-    for (NSUInteger tick = 1; tick <= tickCount; tick++) {
-        CGFloat tickY = baseline - _perHeight * tick * tickStep;
+    for (NSUInteger tick = tickCount && _verticalMinimum < 0 ? 0 : 1; tick <= tickCount; tick++) {
+        CGFloat amount = _verticalMinimum + tick * tickStep;
+        CGFloat tickY = baseline - _perHeight * amount;
         [grid moveToPoint:CGPointMake(axisX, tickY)];
         [grid addLineToPoint:CGPointMake(_maxWidth, tickY)];
 
-        NSString *text = JHColumnLabel(tick * tickStep, _valueUnit, NO);
+        NSString *text = JHColumnLabel(amount, _valueUnit, NO);
         CGFloat width = ceil([text sizeWithAttributes:attributes].width);
         CATextLayer *label = [CATextLayer layer];
         label.frame = CGRectMake(axisX - width - 3, tickY - labelHeight / 2, width, labelHeight);
@@ -667,6 +796,26 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     bar.index = [NSIndexPath indexPathForRow:index inSection:group];
     bar.indexPath = [JHIndexPath indexPathWithSection:(int)group row:(int)index index:0];
     bar.clipsToBounds = YES;
+    if (_barCornerRadius > 0 && isfinite(_barCornerRadius)) {
+        bar.layer.cornerRadius = MIN(_barCornerRadius, MIN(bar.bounds.size.width, bar.bounds.size.height) / 2);
+    }
+    if (_barBorderWidth > 0 && isfinite(_barBorderWidth)) {
+        bar.layer.borderWidth = _barBorderWidth;
+        bar.layer.borderColor = (_barBorderColor ?: UIColor.blackColor).CGColor;
+    }
+    if (_barGradientColors.count >= 2 && ![_displayGroups[group][index] isKindOfClass:NSArray.class]) {
+        NSMutableArray *stops = [NSMutableArray arrayWithCapacity:_barGradientColors.count];
+        for (UIColor *color in _barGradientColors) [stops addObject:(__bridge id)color.CGColor];
+        CAGradientLayer *gradient = [CAGradientLayer layer];
+        gradient.frame = bar.bounds;
+        gradient.colors = stops;
+        if (_renderedHorizontally) {
+            gradient.startPoint = CGPointMake(0,0.5);
+            gradient.endPoint = CGPointMake(1,0.5);
+        }
+        bar.backgroundColor = UIColor.clearColor;
+        [bar.layer addSublayer:gradient];
+    }
     [host addSubview:bar];
     if (host == _BGScrollView) [self.showViewArr addObject:bar];
 }
@@ -821,7 +970,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     UIFont *numberFont = [UIFont systemFontOfSize:self.yDescTextFontSize];
     CGFloat categoryHeight = ceil(categoryFont.lineHeight);
     CGFloat numberHeight = ceil(numberFont.lineHeight);
-    CGFloat top = 8 + numberHeight;
+    CGFloat top = _showsValueLabels || _needXandYLine ? 8 + numberHeight : 0;
     _categoryOrigin = top;
     if (!reusableTiles) _tileOrigin = top;
     CGFloat barHeight = _columnWidth * self.categoryScale;
@@ -846,10 +995,10 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         }
     }
     if (minimum == maximum) maximum = 1;
-    CGFloat categoryWidth = MIN(88, width * 0.28);
-    CGFloat signMargin = minimum < 0 ? [self horizontalValueLabelWidth:minimum font:numberFont] + 6 : 0;
+    CGFloat categoryWidth = _displayCategoryLabels.count || _showsValueLabels ? MIN(88, width * 0.28) : 0;
+    CGFloat signMargin = _showsValueLabels && minimum < 0 ? [self horizontalValueLabelWidth:minimum font:numberFont] + 6 : 0;
     CGFloat left = MAX(MIN(_originSize.x, width * 0.45), categoryWidth + MIN(width * 0.18, signMargin));
-    CGFloat right = width - MIN(width * 0.18, [self horizontalValueLabelWidth:maximum font:numberFont] + 6);
+    CGFloat right = _showsValueLabels ? width - MIN(width * 0.18, [self horizontalValueLabelWidth:maximum font:numberFont] + 6) : width;
     CGFloat scale = (right - left) / (maximum - minimum);
     CGFloat zero = left - minimum * scale;
     if (_needXandYLine) [self drawHorizontalAxesFrom:left to:right top:top height:contentHeight
@@ -886,13 +1035,17 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                 CGPoint endpoints = [chart signedRangeForColumn:value];
                 CGRect frame = CGRectMake(zero + endpoints.x * scale, groupStart + j * itemHeight,
                                           (endpoints.y - endpoints.x) * scale, itemHeight);
-                JHColumnItem *bar = [[JHColumnItem alloc] initWithHorizontalFrame:frame originX:zero - frame.origin.x
+                if (chart.barPaths) {
+                    [chart appendBar:frame group:i row:j colors:colors[j] zero:zero scale:scale];
+                    continue;
+                }
+                JHColumnItem *bar = [[JHColumnItem alloc] initWithSignedFrame:frame horizontal:YES zero:zero - frame.origin.x
                                                                           scale:scale values:value colors:colors[j]];
                 [chart addBar:bar toHost:host group:i index:j];
-                if (endpoints.x < 0) {
+                if (chart.showsValueLabels && endpoints.x < 0) {
                     [chart addHorizontalValue:endpoints.x forBar:frame font:numberFont leftLimit:categoryWidth host:host];
                 }
-                if (endpoints.y > 0 || endpoints.x == 0) {
+                if (chart.showsValueLabels && (endpoints.y > 0 || endpoints.x == 0)) {
                     [chart addHorizontalValue:endpoints.y forBar:frame font:numberFont leftLimit:categoryWidth host:host];
                 }
                 if (animate) {
@@ -903,13 +1056,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         }];
         y += groupHeight + groupSpacing;
     }
-    [self updateVisibleTilesAnimated:animated];
-    if (_drawLineValue.count) [self drawOverlayLineAnimated:animated];
+    [self finishBarsAnimated:animated];
+}
+
+/// Preserve scientific notation for totals that exceed the range of the callback's double parameter.
+- (NSString *)valueLabelForAmount:(CGFloat)amount {
+    double raw = amount * _valueUnit;
+    if (_valueLabelFormatter && isfinite(raw)) return _valueLabelFormatter(raw) ?: @"";
+    return JHColumnLabel(amount, _valueUnit, YES);
 }
 
 /// Measure two-decimal values and use side margins to separate them from category titles.
 - (CGFloat)horizontalValueLabelWidth:(CGFloat)value font:(UIFont *)font {
-    NSString *text = JHColumnLabel(value, _valueUnit, YES);
+    NSString *text = [self valueLabelForAmount:value];
     return ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width);
 }
 
@@ -918,7 +1077,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
                  leftLimit:(CGFloat)leftLimit host:(UIView *)host {
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat height = ceil(font.lineHeight);
-    NSString *text = JHColumnLabel(value, _valueUnit, YES);
+    NSString *text = [self valueLabelForAmount:value];
+    if (!text.length) return;
     CGFloat labelWidth = MIN(width * 0.18, ceil([text sizeWithAttributes:@{NSFontAttributeName:font}].width));
     CGFloat x = value < 0 ? CGRectGetMinX(bar) - labelWidth - 3 : CGRectGetMaxX(bar) + 3;
     x = MAX(leftLimit, MIN(x, width - labelWidth));
@@ -941,7 +1101,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     CAShapeLayer *axis = [CAShapeLayer layer];
     axis.path = axes.CGPath;
     axis.strokeColor = (_colorForXYLine ?: UIColor.blackColor).CGColor;
-    axis.fillColor = UIColor.clearColor.CGColor;
+    axis.fillColor = nil;
     [self.layerArr addObject:axis];
     [self.BGScrollView.layer addSublayer:axis];
 
@@ -995,18 +1155,29 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     if (host == _BGScrollView) [self.layerArr addObject:layer];
 }
 
-/// Measure and draw top labels at the same font size, adding them immediately for static charts.
-- (void)addValueLabel:(CGFloat)value aboveColumn:(JHColumnItem *)column font:(UIFont *)font host:(UIView *)host {
-    NSString *text = JHColumnLabel(value, _valueUnit, YES);
+/// Show one total per visible side of zero. A zero-height bar gets a single label.
+- (void)addVerticalLabels:(CGPoint)endpoints frame:(CGRect)frame color:(UIColor *)ink font:(UIFont *)font host:(UIView *)host {
+    if (!_showsValueLabels) return;
+    if (endpoints.x < 0) [self addValueLabel:endpoints.x frame:frame color:ink below:YES font:font host:host];
+    if (endpoints.y > 0 || endpoints.x == 0) [self addValueLabel:endpoints.y frame:frame color:ink below:NO font:font host:host];
+}
+
+/// Measure and draw labels at the same font size, adding them immediately for static charts.
+- (void)addValueLabel:(CGFloat)value frame:(CGRect)frame color:(UIColor *)ink below:(BOOL)below font:(UIFont *)font host:(UIView *)host {
+    NSString *text = [self valueLabelForAmount:value];
+    if (!text.length) return;
     CGSize size = [text sizeWithAttributes:@{NSFontAttributeName:font}];
     CATextLayer *label = [CATextLayer layer];
-    label.frame = CGRectMake(CGRectGetMidX(column.frame) - ceil(size.width) / 2,
-                             CGRectGetMinY(column.frame) - ceil(size.height) - 5, ceil(size.width), ceil(size.height));
+    label.frame = CGRectMake(CGRectGetMidX(frame) - ceil(size.width) / 2,
+                             below ? CGRectGetMaxY(frame) + 5 : CGRectGetMinY(frame) - ceil(size.height) - 5,
+                             ceil(size.width), ceil(size.height));
+    if (_barPaths) label.zPosition = 1;
     label.string = text;
     label.fontSize = font.pointSize;
     label.contentsScale = UIScreen.mainScreen.scale;
     label.alignmentMode = kCAAlignmentCenter;
-    label.foregroundColor = (column.backgroundColor ?: self.drawTextColorForX_Y ?: UIColor.blackColor).CGColor;
+    UIColor *color = _barGradientColors.count >= 2 ? _barGradientColors.firstObject : ink;
+    label.foregroundColor = (color ?: self.drawTextColorForX_Y ?: UIColor.blackColor).CGColor;
     [self addLayer:label toHost:host];
 }
 
@@ -1018,7 +1189,8 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         viewport.points = _drawLineValue;
         viewport.horizontal = _renderedHorizontally;
         viewport.lineColor = animated ? nil : _lineChartPathColor;
-        viewport.pointColor = _lineChartValuePointColor;
+        viewport.lineWidth = _lineChartPathWidth;
+        viewport.pointColor = _showsLineMarkers ? _lineChartValuePointColor : nil;
         _overlayViewport = viewport;
         [self.layerArr addObject:viewport];
         [_BGScrollView.layer addSublayer:viewport];
@@ -1032,9 +1204,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     }
     CAShapeLayer *line = [CAShapeLayer layer];
     line.path = path.CGPath;
-    line.fillColor = UIColor.clearColor.CGColor;
+    line.fillColor = nil;
     line.strokeColor = _lineChartPathColor.CGColor;
-    line.lineWidth = 2.5;
+    line.lineWidth = _lineChartPathWidth;
     if (_tiles) {
         line.zPosition = 1;
         _animatedOverlayLine = line;
@@ -1052,6 +1224,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         [self placeOverlayAboveTiles];
         return;
     }
+    if (!_showsLineMarkers) return;
     if (_drawLineValue.count >= 64 && _lineChartValuePointColor && CGColorGetAlpha(_lineChartValuePointColor.CGColor) == 1) {
         CGMutablePathRef markersPath = CGPathCreateMutable();
         for (NSValue *value in _drawLineValue) {
@@ -1090,6 +1263,9 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
     _renderedHorizontally = NO;
     _tiles = nil;
     _displayGroups = nil;
+    _barPaths = nil;
+    _barColors = nil;
+    _barFrames = nil;
     _displayLineValues = nil;
     _originalLineValues = nil;
     _displayCategoryLabels = nil;
@@ -1142,6 +1318,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 
 /// Preserve marker priority while letting event handlers opt in without a delegate.
 - (void)chartEventObservationDidChange {
+    if (_barFrames && (_delegate || self.observesChartEvents)) [self setNeedsLayout];
     BOOL enabled = self.observesChartEvents || [_delegate respondsToSelector:@selector(columnChart:didSelectLineValue:atGroup:)];
     if (!_lineTap && enabled) {
         _lineTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(selectOverlayPoint:)];
@@ -1217,7 +1394,7 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
         _lineSelection = [CAShapeLayer layer];
         _lineSelection.zPosition = 3;
         _lineSelection.strokeColor = (_lineChartPathColor ?: UIColor.blackColor).CGColor;
-        _lineSelection.fillColor = UIColor.clearColor.CGColor;
+        _lineSelection.fillColor = nil;
         _lineSelection.lineWidth = 2;
         [_BGScrollView.layer addSublayer:_lineSelection];
     }
@@ -1395,6 +1572,19 @@ typedef void (^JHColumnTileRenderer)(JHColumnChart *, UIView *, NSRange, BOOL);
 /// Visit mounted bars only. Offscreen tiles never request new views.
 - (void)collectOverlayElements:(JHOverlayLayout *)layout {
     if (!_BGScrollView) return;
+    if (_barFrames) {
+        NSData *geometry = _barFrames;
+        const JHColumnFrame *bars = geometry.bytes;
+        for (NSUInteger i = 0; i < geometry.length/sizeof(*bars); i++) {
+            JHColumnFrame bar = bars[i];
+            if (![layout wantsIndex:bar.group]) continue;
+            CGRect frame = [self convertRect:bar.frame fromView:_BGScrollView];
+            if (![self isColumnPointVisible:JHOverlayCenter(frame)]) continue;
+            double value = [self totalForColumn:_displayGroups[bar.group][bar.row]] * _valueUnit;
+            [layout addIndex:bar.group secondary:bar.row point:JHOverlayCenter(frame) frame:frame value:value];
+        }
+        return;
+    }
     NSArray *hosts = _tiles ? _visibleTiles.allValues : @[_BGScrollView];
     for (UIView *host in hosts) for (UIView *view in host.subviews) {
         if (![view isKindOfClass:JHColumnItem.class]) continue;

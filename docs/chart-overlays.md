@@ -2,7 +2,7 @@
 
 [Gallery](../README.md#custom-overlays) · [UIKit examples](../JHChartDemo/JHShowController.m) · [SwiftUI example](../JHChartDemo/JHSwiftUIExample.swift) · [Public types](../JHChartDemo/JHChart/JHChartOverlay.h)
 
-Use this checkout for overlays. The 2.5.0 release predates these APIs. Search for `overlay` in the demo app to try a button and a moving tag, a ring summary and a labeled heatmap.
+Custom overlays are available in JHChart 2.6.0 and later. Search for `overlay` in the demo app to try a button and a moving tag, a ring summary and a labeled heatmap.
 
 | What you want | Start here |
 | --- | --- |
@@ -36,7 +36,7 @@ Wire the button to your normal target and action. Display-only views let touches
 | `.left` | `.center` | `.right` |
 | `.bottomLeft` | `.bottomCenter` | `.bottomRight` |
 
-For a ring, use `JHChartPositionCenter`, hide the built-in labels and leave `centerText` empty. The `showOverlayRing` example uses two labels in a vertical stack.
+For a ring, use `JHChartPositionCenter`, hide the built-in labels and leave `centerText` empty. The `showOverlayRing` example uses two labels in a vertical stack. For a value that counts up or down, attach a [`JHChartCounterLabel`](chart-styles.md#progress-rings) and call `displayValue:duration:`.
 
 ## Track a data point
 
@@ -164,6 +164,7 @@ All indexes start at zero. One-dimensional marks use `NSNotFound` as the seconda
 | Chart | Index | Secondary index or anchor detail |
 | --- | --- | --- |
 | Line, OrderBookDepth | Sample | Series, with left-axis series first |
+| Combined | Category | Original series index, including hidden series in the count |
 | Column | Group | Row within group. Stacked bars use the whole bar |
 | Pie, Ring | Slice or segment | Midpoint of its arc |
 | Financial | Candle | Closing price. For history loads use [time and price](#anchor-a-candle-by-time-and-price) |

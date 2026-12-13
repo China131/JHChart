@@ -10,7 +10,19 @@
 
 #import "JHChart.h"
 
+typedef NS_ENUM(NSInteger, JHRadarChartLabelStyle) {
+    JHRadarChartLabelStyleHorizontal,
+    JHRadarChartLabelStyleTangent,
+    JHRadarChartLabelStyleHidden
+};
+
 @interface JHRadarChart : JHChart
+
+/// Horizontal by default. Tangential labels stay upright around the rim. Hidden labels have no tap targets.
+@property (nonatomic) JHRadarChartLabelStyle labelStyle;
+
+/// Space for axis labels in points. Defaults to 50 and cannot exceed half the available radius.
+@property (nonatomic) CGFloat labelMargin;
 
 /// Show all series values for a dimension when its label is tapped. Defaults to NO.
 @property (nonatomic, assign) BOOL showsAxisValuesOnTap;

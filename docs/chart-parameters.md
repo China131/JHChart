@@ -38,6 +38,7 @@ Shared view properties. Use the inherited UIKit `frame`, `bounds` and `backgroun
 | `xDescTextFontSize` | `CGFloat` | `8` | Horizontal axis label size or equivalent labels where used. |
 | `yDescTextFontSize` | `CGFloat` | `8` | Vertical axis label size or equivalent labels where used. |
 | `xAndYLineColor` | `UIColor *` | Dark gray | Shared axis and tick color where used. Some charts provide separate color properties. |
+| `revealWithHorizontalDuration:verticalDuration:` | `BOOL` | Opt in | Reveal the submitted chart from the lower left. [Set the duration for each axis](chart-interactions.md#directional-reveal) in seconds. |
 | `animationDuration` | `NSTimeInterval` | `2` seconds | A value of `0` or less requests an immediate draw for charts that animate. Some charts draw immediately or use their own timings. |
 
 `showAnimation` submits the chart's configuration for rendering. `clear` clears chart-owned rendering. Subclasses can use the following Core Graphics helpers.
@@ -54,6 +55,19 @@ Shared view properties. Use the inherited UIKit `frame`, `bounds` and `backgroun
 | `drawHorizontalTicks:origin:width:labelOffset:position:context:` | Draws horizontal ticks and fits their labels to the available width. The position block maps the original tick index to a view X coordinate. |
 
 [Public header](../JHChartDemo/JHChart/JHChart.h)
+
+## JHCombinedChart
+
+[Combined series example](chart-styles.md#combined-series) · [Public header](../JHChartDemo/JHChart/JHCombinedChart.h)
+
+| Property | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `series` | `NSArray<JHCombinedSeries *> *` | `nil` | Bars, lines, points, bubbles and candles in back-to-front order. Use `NSNull` for missing categories. |
+| `categoryLabels` | `NSArray<NSString *> *` | `nil` | Category names shared by all series. |
+| `hiddenSeriesIndexes` | `NSIndexSet *` | `nil` | Hides marks and rescales visible data without changing the submitted table or original selection indexes. |
+| `showsAxes` | `BOOL` | `YES` | Shows the common grid, value ticks and category labels. |
+| `seriesLegendView` | `UIScrollView *` | Created on demand | Place the [legend](chart-styles.md#legends-and-palettes) alongside the plot to filter submitted series. |
+| `fallingColor` | `UIColor *` | Red fallback | Color of candles whose closing price is lower than their opening price. |
 
 ## JHLineChart
 
@@ -73,6 +87,12 @@ Draws one or more lines and optional area fills, including absolute and percenta
 | `xAndYNumberColor` | `UIColor *` | Dark gray | Axis labels and top description. Use inherited `xAndYLineColor` for the axis and grid strokes. |
 | `positionLineColorArr` | Color array | First series dark gray, other series orange | Leading line color per series. Missing entries use orange. |
 | `pointNumberColorArr` | Color array | First series red, other series orange | Value label color per series. Missing entries use orange. |
+| `markerRadius`, `markerShape`, `markerHoleRatio` | `CGFloat`, `JHChartMarkerShape`, `CGFloat` | 2.5, circle, 0 | Radius in points and [symbol style](chart-styles.md#scatter-markers). |
+| `showsAxes` | `BOOL` | `YES` | Toggles axes, tick labels and grid lines independently of the data marks. |
+| `maximumRenderedPoints` | `NSUInteger` | 0 | Optional path budget for ordinary lines. Zero uses screen density. Retains gap boundaries and extrema. |
+| `lineDashPatterns` | Nested number arrays | `nil` | Alternating positive dash and gap lengths per series. An empty array draws a solid stroke. |
+| `lineGradientColors`, `areaGradientColors` | Nested color arrays | `nil` | Two or more colors per series for a horizontal stroke or vertical fill. Enable `contentFill` for areas. |
+| `pointLabelFormatter` | Block | `nil` | Receives series, source index and value. Return an empty string to hide a label. |
 | `hasPoint` | `BOOL` | `YES` | Draws markers at the samples. |
 | `pathCurve` | `BOOL` | `NO` | Connects samples with curved segments when enabled. |
 | `contentFill` | `BOOL` | `NO` | Fills the area under a series or between the base and top of each stacked series. |
@@ -81,9 +101,13 @@ Draws one or more lines and optional area fills, including absolute and percenta
 | `showPointDescription` | `BOOL` | `YES` | Shows sample values near points. |
 | `showYLine` | `BOOL` | `YES` | Shows the vertical axis stroke. |
 | `showYLevelLine` | `BOOL` | `NO` | Shows horizontal grid lines. |
+| `showXLevelLine`, `xGridLineCount`, `xGridLinesDashed` | `BOOL`, `NSUInteger`, `BOOL` | `NO`, 0, `YES` | Vertical grid guides. Zero uses each visible tick. |
+| `gridLineColor` | `UIColor *` | Axis color | Color shared by horizontal and vertical guides. |
+| `xAxisLabelFormatter`, `yAxisLabelFormatter` | Blocks | `nil` | X receives index and category, number or date. Y receives value and a right-axis flag. |
 | `yGridLinesDashed` | `BOOL` | `YES` | Chooses dashed or solid horizontal grid lines. |
 | `yGridLineCount` | `NSUInteger` | `0` for automatic | Requests automatic levels, capped at 100. Explicit `yLineDataArr` takes precedence. |
 | `minimumYValue` | `CGFloat` | `0` | Baseline for an automatically scaled, non-stacked, positive-only single Y axis. Values below it draw at the baseline. |
+| `guides` | `NSArray<JHLineChartGuide *> *` | `nil` | Additional horizontal thresholds and vertical events. [Guide examples](chart-styles.md#thresholds-and-events) |
 | `referenceLineValue` | `NSNumber *` | `nil` | Horizontal reference line at an in-range value on the left Y scale. |
 | `referenceLineTitle` | `NSString *` | `nil` | Optional label near the end of the reference line. |
 | `referenceLineColor` | `UIColor *` | Red | Reference line and label color. |
@@ -115,11 +139,14 @@ Draws a smoothed wave from evenly spaced samples. Default insets are `(10, 10, 1
 
 Set `trendlineColor` to opt into a [linear fit and coefficient readout](extended-charts.md#statistics).
 
-Set `bubbleSizeArray` for a bubble chart. Omit it for the legacy scatter mode, which uses positive Y values to scale the marker radius.
+Set `bubbleSizeArray` for a bubble chart. Set a positive `markerRadius` for a fixed-size scatter plot with signed coordinates. Omit both to use positive Y values to scale the marker radius.
 
 | Property | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `valueDataArray` | `NSArray<NSValue *> *` | `nil` | One `CGPoint` boxed with `valueWithCGPoint:` per marker. Bubble coordinates can be positive or negative. Non-finite coordinates are skipped. |
+| `showsAxes` | `BOOL` | `YES` | Hides or displays the axes. A trendline can remain visible. |
+| `markerRadius`, `markerShape`, `markerHoleRatio` | `CGFloat`, `JHChartMarkerShape`, `CGFloat` | 0, circle, 0 | Positive radius enables fixed-size markers unless bubble weights are present. The optional hole ratio is capped at 0.95. |
+| `markerColor` | `UIColor *` | Blue | Default color for points without a level-specific color. |
 | `bubbleSizeArray` | `NSArray<NSNumber *> *` | `nil` | Positive finite weights in point order. Circle area is proportional to weight. Missing, nonpositive or invalid weights omit the corresponding point. |
 | `levelEnable` | `BOOL` | `NO` | Enables per-point color by Y-value band. |
 | `levelValueArray` | Numeric array | `nil` | Increasing upper bounds for the color bands. A value equal to a threshold stays in the lower band. |
@@ -139,6 +166,11 @@ Tap a slice to highlight it and see its value and share. Tap it again to clear t
 | `descArr` | String array | `nil` | Slice names. Supply a name for every value to display the legend. |
 | `colorArr` | Color array | Built-in palette | Slice colors in input order. Supply one per value to replace the palette. |
 | `positionChangeLengthWhenClick` | `CGFloat` | `0` | Outward displacement or radius increase for the selected slice, depending on the click mode. |
+| `startAngleDegrees` | `CGFloat` | 0 | Clockwise from three o'clock. Use −90 for twelve o'clock. |
+| `sliceSpacingDegrees` | `CGFloat` | 0 | Gap between adjacent slices. A small slice keeps at least half of its sweep. |
+| `showsSliceValues` | `BOOL` | `NO` | Show percentages inside slices when the text fits. |
+| `sliceValueFormatter` | `JHPieValueFormatter` | `nil` | Receives index, value and share. Empty or nil labels are hidden. |
+| `sliceValueColor`, `sliceValueFont` | `UIColor *`, `UIFont *` | Automatic | Override the appearance of internal labels. |
 | `showDescripotion` | `BOOL` | `YES` | Shows the legend when descriptions match the data. |
 | `animationType` | `JHPieChartAnimationType` | `JHPieChartAnimationNormalType` | Standard animation or `JHPieChartAnimationByOrder` to animate slices in order. |
 | `didClickType` | `JHPieChartDidClickType` | `JHPieChartDidClickNormalType` | Moves the selected slice outward. `JHPieChartDidClickTranslateToBig` increases its radius. |
@@ -153,6 +185,7 @@ The ring center follows the available plot area unless `chartOrigin` is set expl
 | --- | --- | --- | --- |
 | `valueDataArr` | `NSArray *` | `nil` | Numbers or numeric strings in segment order. Negative and non-finite values are treated as zero. At least one value must be positive. |
 | `fillColorArray` | Color array | Built-in palette | Segment colors in input order. Missing entries use the built-in palette. |
+| `holeRadiusRatio` | `CGFloat` | 0 | An inner-to-outer radius ratio strictly between zero and one supersedes the fixed ring width. |
 | `ringWidth` | `CGFloat` | `40` | Thickness of the ring stroke. |
 | `segmentTitles` | `NSArray<NSString *> *` | `nil` | Optional names in segment order. Segments without names can still display their percentage. |
 | `labelPosition` | `JHRingChartLabelPosition` | `JHRingChartLabelPositionOutside` | Outside labels with leader lines, `JHRingChartLabelPositionBelow` for a legend, or `JHRingChartLabelPositionHidden` to hide segment labels. |
@@ -175,6 +208,11 @@ Supports grouped and stacked bars in either orientation. Each outer entry is a g
 | `xShowInfoText` | `NSArray *` | `nil` | Category labels in group order. In vertical mode, supply one label per group. The default bottom margin accommodates explicit line breaks. |
 | `bgVewBackgoundColor` | `UIColor *` | `nil` | Background of the internal scroll view. |
 | `typeSpace` | `CGFloat` | `15` when unset or nonpositive | Gap between groups. |
+| `showsValueLabels`, `showsLineMarkers` | `BOOL` | `YES` | Control bar totals and optional line symbols independently. |
+| `usesSignedVerticalScale` | `BOOL` | `NO` | Place negative values below the zero baseline and split vertical stacks by sign. |
+| `barCornerRadius`, `barBorderWidth`, `barBorderColor` | `CGFloat`, `CGFloat`, `UIColor *` | 0, 0, `nil` | Style the perimeter of each bar. |
+| `barGradientColors` | Color array | `nil` | Apply a gradient to scalar bars along the value axis. Stacks keep segment colors. |
+| `valueLabelFormatter` | Block | `nil` | Format the original total or return an empty string to hide it. |
 | `columnWidth` | `CGFloat` | `30` when unset or nonpositive | Bar thickness, measured vertically in horizontal mode. |
 | `needXandYLine` | `BOOL` | `YES` | Shows the axis and guide drawing. |
 | `colorForXYLine` | `UIColor *` | Black fallback | Axis stroke color. |
@@ -185,6 +223,7 @@ Supports grouped and stacked bars in either orientation. Each outer entry is a g
 | `isShowYLine` | `BOOL` | `YES` | Shows the vertical axis stroke. |
 | `isShowLineChart` | `BOOL` | `NO` | Overlays a line through the groups using the value scale. |
 | `lineValueArray` | Numeric array | `nil` | One overlay value per group. |
+| `lineChartPathWidth` | `CGFloat` | `2.5` | Sets the overlaid line width in points. Animated and scrolling charts use the same width. |
 | `lineChartPathColor` | `UIColor *` | Blue | Overlay line color. |
 | `lineChartValuePointColor` | `UIColor *` | Yellow | Overlay marker color. |
 
@@ -243,6 +282,8 @@ Use one value per dimension in every series. Set `chartOrigin` explicitly to ove
 | `layerFillColor` | `UIColor *` | 50% gray at 30% opacity | Grid polygon fill. |
 | `layerBoardColor` | `UIColor *` | 50% gray at 30% opacity | Grid polygon outline. |
 | `speraLineColor` | `UIColor *` | White | Radial spoke color. |
+| `labelMargin` | `CGFloat` | `50` | Reserve this many points for visible labels, up to half the available radius. Use a smaller margin for short names. |
+| `labelStyle` | `JHRadarChartLabelStyle` | `JHRadarChartLabelStyleHorizontal` | Use `JHRadarChartLabelStyleTangent` for upright text around the rim. `JHRadarChartLabelStyleHidden` removes labels and their tap targets. |
 | `perfectNumber` | `CGFloat` | `100` | Positive finite full-scale value. Larger values draw at the outer edge. |
 | `descTextFont` | `UIFont *` | System, `14` | Dimension label font. |
 | `descTextColor` | `UIColor *` | Dark gray | Dimension label color. |
@@ -325,6 +366,7 @@ Live updates, history pagination, moving averages and indicators have been avail
 | --- | --- | --- | --- |
 | `samples` | `NSArray<JHFinancialSample *> *` | `nil` | Samples in ascending open-time order, all from the same trading interval. Set this property and call `showAnimation` to commit the snapshot. The getter returns an immutable snapshot. |
 | `style` | `JHFinancialChartStyle` | `JHFinancialChartStyleCandlestick` | Candlesticks or `JHFinancialChartStyleOHLC` bars. |
+| `showsAxes` | `BOOL` | `YES` | Toggle axes independently of volume, study panels, price lines and the crosshair. |
 | `showsVolume` | `BOOL` | `YES` | Shows the volume panel. |
 | `showsLatestPrice` | `BOOL` | `NO` | Shows a close-price guide and badge when the newest candle is visible. |
 | `showsCrosshairLabels` | `BOOL` | `NO` | Adds price and time badges and shows change from open to close and the high–low range as percentages of the open. |

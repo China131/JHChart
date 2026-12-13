@@ -38,27 +38,26 @@
 }
 
 
-/// Stack horizontal bars on both sides of the same zero point and report the original segment index on tap.
-- (instancetype)initWithHorizontalFrame:(CGRect)frame originX:(CGFloat)originX scale:(CGFloat)scale
-                                  values:(id)values colors:(id)colors {
+/// Stack segments on both sides of zero. Invert the value direction for UIKit’s downward Y axis.
+- (instancetype)initWithSignedFrame:(CGRect)frame horizontal:(BOOL)horizontal zero:(CGFloat)zero
+                              scale:(CGFloat)scale values:(id)values colors:(id)colors {
     if (![values isKindOfClass:NSArray.class]) {
         return [self initWithFrame:frame perHeight:0 valueArray:values colors:colors];
     }
     if ((self = [super initWithFrame:frame])) {
-        CGFloat left = originX, right = originX;
+        CGFloat lower = zero, upper = zero;
         NSArray *segments = values;
         for (NSUInteger i = 0; i < segments.count; i++) {
             double amount = [segments[i] doubleValue];
             if (!isfinite(amount) || amount == 0) continue;
-            CGFloat width = fabs(amount) * scale;
-            CGFloat x = right;
-            if (amount < 0) {
-                left -= width;
-                x = left;
-            } else {
-                right += width;
-            }
-            UIView *segment = [[UIView alloc] initWithFrame:CGRectMake(x, 0, width, CGRectGetHeight(frame))];
+            CGFloat length = fabs(amount) * scale;
+            BOOL backwards = horizontal ? amount < 0 : amount > 0;
+            if (backwards) lower -= length;
+            CGFloat start = backwards ? lower : upper;
+            if (!backwards) upper += length;
+            CGRect rect = horizontal ? CGRectMake(start, 0, length, CGRectGetHeight(frame))
+                                     : CGRectMake(0, start, CGRectGetWidth(frame), length);
+            UIView *segment = [[UIView alloc] initWithFrame:rect];
             segment.tag = i;
             segment.backgroundColor = [colors isKindOfClass:NSArray.class]
                 ? (i < [colors count] ? colors[i] : UIColor.greenColor) : colors;

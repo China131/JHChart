@@ -5,6 +5,9 @@
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIView *canvas;
 @property (nonatomic) CGSize laidOutChartSize;
+@property (nonatomic, strong) UIPinchGestureRecognizer *axisPinch;
+@property (nonatomic) CGFloat axisScale;
+@property (nonatomic) CGFloat pinchStartScale;
 @end
 
 @implementation JHChartViewportView
@@ -14,6 +17,7 @@
     if ((self = [super initWithFrame:chart.frame])) {
         _chart = chart;
         _maximumZoomScale = 4;
+        _axisScale = 1;
         _scrollView = [[UIScrollView alloc] initWithFrame:self.bounds];
         _scrollView.delegate = self;
         _scrollView.minimumZoomScale = 1;
@@ -35,10 +39,41 @@
     [self setNeedsLayout];
 }
 
+/// Use UIKit's standard zoom for both axes. A single axis needs layout changes instead of a uniform transform.
+- (void)setZoomAxis:(JHChartZoomAxis)zoomAxis {
+    if (_zoomAxis == zoomAxis) return;
+    [self resetViewportAnimated:NO];
+    _zoomAxis = zoomAxis;
+    BOOL single = zoomAxis != JHChartZoomAxisBoth;
+    _scrollView.maximumZoomScale = single ? 1 : _maximumZoomScale;
+    _scrollView.pinchGestureRecognizer.enabled = !single;
+    if (single && !_axisPinch) {
+        _axisPinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(handleAxisPinch:)];
+        [self addGestureRecognizer:_axisPinch];
+    }
+    _axisPinch.enabled = single;
+    [_chart invalidateOverlayPositions];
+}
+
+/// Preserve the normalized location under the pinch while leaving the other dimension unchanged.
+- (void)handleAxisPinch:(UIPinchGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) _pinchStartScale = _axisScale;
+    if (gesture.state != UIGestureRecognizerStateChanged) return;
+    CGFloat scale = MIN(_maximumZoomScale, MAX(1, _pinchStartScale * gesture.scale));
+    [self setZoomScale:scale anchoredAtPoint:[gesture locationInView:self] animated:NO];
+}
+
 /// Keep the zoom scale within UIKit's limits.
 - (void)setMaximumZoomScale:(CGFloat)maximumZoomScale {
     if (!isfinite(maximumZoomScale) || maximumZoomScale < 1) return;
     _maximumZoomScale = maximumZoomScale;
+    if (_zoomAxis != JHChartZoomAxisBoth) {
+        if (_axisScale > maximumZoomScale) {
+            _axisScale = maximumZoomScale;
+            [self setNeedsLayout];
+        }
+        return;
+    }
     _scrollView.maximumZoomScale = maximumZoomScale;
     if (_scrollView.zoomScale > maximumZoomScale) [_scrollView setZoomScale:maximumZoomScale animated:NO];
 }
@@ -48,6 +83,8 @@
     [super layoutSubviews];
     CGSize viewport = self.bounds.size;
     CGSize size = CGSizeMake(_chartSize.width ?: viewport.width, _chartSize.height ?: viewport.height);
+    if (_zoomAxis == JHChartZoomAxisHorizontal) size.width *= _axisScale;
+    if (_zoomAxis == JHChartZoomAxisVertical) size.height *= _axisScale;
     if (CGSizeEqualToSize(_laidOutChartSize, size) && CGRectEqualToRect(_scrollView.frame, self.bounds)) return;
     BOOL hasLayout = _laidOutChartSize.width > 0 && _laidOutChartSize.height > 0;
     CGPoint center = CGPointMake(CGRectGetMidX(_scrollView.bounds), CGRectGetMidY(_scrollView.bounds));
@@ -92,7 +129,8 @@
 
 /// Return the current content offset and zoom scale.
 - (CGPoint)contentOffset { return _scrollView.contentOffset; }
-- (CGFloat)zoomScale { return _scrollView.zoomScale; }
+/// Return the active layout or transform scale.
+- (CGFloat)zoomScale { return _zoomAxis == JHChartZoomAxisBoth ? _scrollView.zoomScale : _axisScale; }
 
 /// Apply an explicit position without waiting for UIKit's bounce callback.
 - (void)setContentOffset:(CGPoint)contentOffset {
@@ -115,6 +153,21 @@
     if (!isfinite(scale) || scale < 1 || scale > _maximumZoomScale ||
         !CGRectContainsPoint(self.bounds, point) || CGRectIsEmpty(_canvas.bounds)) return NO;
     CGPoint location = [self convertPoint:point toView:_canvas];
+    if (_zoomAxis != JHChartZoomAxisBoth) {
+        CGFloat u = location.x / _laidOutChartSize.width, v = location.y / _laidOutChartSize.height;
+        void (^change)(void) = ^{
+            self.axisScale = scale;
+            [self setNeedsLayout];
+            [self layoutIfNeeded];
+            CGRect frame = self.canvas.frame;
+            CGPoint offset = CGPointMake(frame.origin.x + u * frame.size.width - point.x + self.bounds.origin.x,
+                                         frame.origin.y + v * frame.size.height - point.y + self.bounds.origin.y);
+            [self applyClampedContentOffset:offset];
+        };
+        if (animated && !UIAccessibilityIsReduceMotionEnabled()) [UIView animateWithDuration:0.25 animations:change];
+        else change();
+        return YES;
+    }
     CGSize size = CGSizeMake(self.bounds.size.width / scale, self.bounds.size.height / scale);
     CGRect area = CGRectMake(location.x - (point.x - self.bounds.origin.x) / scale,
                              location.y - (point.y - self.bounds.origin.y) / scale, size.width, size.height);
@@ -126,6 +179,11 @@
 - (void)resetViewportAnimated:(BOOL)animated {
     [self layoutIfNeeded];
     BOOL motion = animated && !UIAccessibilityIsReduceMotionEnabled();
+    if (_zoomAxis != JHChartZoomAxisBoth && _axisScale != 1) {
+        _axisScale = 1;
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+    }
     [_scrollView setZoomScale:1 animated:motion];
     [_scrollView setContentOffset:CGPointZero animated:motion];
 }

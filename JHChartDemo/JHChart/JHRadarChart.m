@@ -133,6 +133,7 @@ static double JHRadarValue(id value) {
     _seriesLayers = [NSMutableArray array];
     _axisLabels = [NSMutableArray array];
     self.layerCount = 3;
+    _labelMargin = 50;
     [self updateRadarGeometry];
     self.layerFillColor = [UIColor colorWithWhite:0.5 alpha:0.3];
     self.layerBoardColor = [UIColor colorWithWhite:0.5 alpha:0.3];
@@ -148,6 +149,11 @@ static double JHRadarValue(id value) {
     _customOrigin = YES;
 }
 
+/// Keep an invalid margin out of the geometry and its cache key.
+- (void)setLabelMargin:(CGFloat)labelMargin {
+    _labelMargin = isfinite(labelMargin) ? MAX(0, labelMargin) : 50;
+}
+
 /// Derive the radius from the shorter dimension and reserve tappable space for axis names.
 - (void)updateRadarGeometry {
     if (!_customOrigin) {
@@ -156,7 +162,7 @@ static double JHRadarValue(id value) {
     CGPoint origin = self.chartOrigin;
     CGFloat available = MIN(MIN(origin.x - CGRectGetMinX(self.bounds), CGRectGetMaxX(self.bounds) - origin.x),
                             MIN(origin.y - CGRectGetMinY(self.bounds), CGRectGetMaxY(self.bounds) - origin.y));
-    CGFloat margin = MIN(50, available / 2);
+    CGFloat margin = _labelStyle == JHRadarChartLabelStyleHidden ? 2 : MIN(_labelMargin, available / 2);
     _chartRadius = MAX(0, available - margin);
 }
 
@@ -170,7 +176,7 @@ static double JHRadarValue(id value) {
 - (NSArray *)currentGridConfiguration {
     id empty = NSNull.null;
     return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithCGPoint:self.chartOrigin],
-             @(_layerCount), @(_showsAxisValuesOnTap), [[NSArray alloc] initWithArray:_valueDescArray copyItems:YES],
+             @(_layerCount), @(_labelStyle), @(_chartRadius), @(_showsAxisValuesOnTap), [[NSArray alloc] initWithArray:_valueDescArray copyItems:YES],
              _descTextFont ?: empty, _descTextColor ?: empty, _layerFillColor ?: empty,
              _layerBoardColor ?: empty, _speraLineColor ?: empty];
 }
@@ -180,7 +186,7 @@ static double JHRadarValue(id value) {
     NSUInteger count = _valueDescArray.count;
     NSMutableData *directions = [NSMutableData dataWithLength:count * sizeof(CGPoint)];
     CGPoint *axes = directions.mutableBytes;
-    BOOL denseLabels = count >= 48 && !_showsAxisValuesOnTap;
+    BOOL denseLabels = _labelStyle == JHRadarChartLabelStyleHorizontal && count >= 24 && !_showsAxisValuesOnTap;
     NSMutableData *positions = denseLabels ? [NSMutableData dataWithLength:count * sizeof(CGRect)] : nil;
     CGRect *frames = positions.mutableBytes;
     UIFont *font = self.descTextFont ?: [UIFont systemFontOfSize:14];
@@ -188,10 +194,11 @@ static double JHRadarValue(id value) {
     CGFloat angle = 2 * M_PI / count;
     for (NSUInteger i = 0; i < count; i++) {
         axes[i] = CGPointMake(sin(i * angle), -cos(i * angle));
+        if (_labelStyle == JHRadarChartLabelStyleHidden) continue;
         CGSize size = [_valueDescArray[i] sizeWithAttributes:attributes];
         CGRect frame = [self axisLabelFrameForSize:size font:font direction:axes[i]];
         if (denseLabels) frames[i] = frame;
-        else [self addLabelForAxis:i frame:frame font:font];
+        else [self addLabelForAxis:i frame:frame font:font direction:axes[i]];
     }
     if (denseLabels) [self drawDenseAxisLabels:positions font:font];
 
@@ -214,7 +221,7 @@ static double JHRadarValue(id value) {
         CGPathMoveToPoint(spokes, NULL, origin.x, origin.y);
         CGPathAddLineToPoint(spokes, NULL, origin.x + axes[i].x * _chartRadius, origin.y + axes[i].y * _chartRadius);
     }
-    [_gridLayers addObject:[self addRadarPath:spokes fill:UIColor.clearColor stroke:self.speraLineColor]];
+    [_gridLayers addObject:[self addRadarPath:spokes fill:nil stroke:self.speraLineColor]];
     CGPathRelease(spokes);
 }
 
@@ -273,12 +280,22 @@ static double JHRadarValue(id value) {
 }
 
 /// Give tappable axes separate hit regions and original indexes.
-- (void)addLabelForAxis:(NSUInteger)index frame:(CGRect)frame font:(UIFont *)font {
+- (void)addLabelForAxis:(NSUInteger)index frame:(CGRect)frame font:(UIFont *)font direction:(CGPoint)direction {
     UILabel *label = [[UILabel alloc] initWithFrame:frame];
     label.font = font;
     label.text = _valueDescArray[index];
     label.textColor = self.descTextColor;
     label.tag = index;
+    if (_labelStyle == JHRadarChartLabelStyleTangent) {
+        CGFloat angle = atan2(direction.x, -direction.y);
+        if (angle > M_PI_2) angle -= M_PI;
+        if (angle < -M_PI_2) angle += M_PI;
+        CGFloat distance = _chartRadius + 5 + frame.size.height / 2;
+        label.center = CGPointMake(self.chartOrigin.x + distance * direction.x, self.chartOrigin.y + distance * direction.y);
+        label.transform = CGAffineTransformMakeRotation(angle);
+        CGRect visible = JHChartFrameInsideBounds(label.frame, self.bounds);
+        label.center = CGPointMake(CGRectGetMidX(visible), CGRectGetMidY(visible));
+    }
     if (_showsAxisValuesOnTap) {
         label.userInteractionEnabled = YES;
         [label addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleAxisTap:)]];

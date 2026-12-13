@@ -480,4 +480,232 @@ static JHFinancialSample *Quote(NSInteger day, double close) {
     NSString *csv = [[NSString alloc] initWithData:[JHChart CSVDataForRows:rows] encoding:NSUTF8StringEncoding];
     XCTAssertEqualObjects(csv,@"\"A,B\",\"say \"\"hi\"\"\",\"line\nnext\"\r\n-42,,\"' =1+2\"\r\n");
 }
+
+/// Freeze per-ring targets, including fallback, and keep the whole track available for tap and overlay lookup.
+- (void)testFullProgressTracksSnapshotTargetsGapsAndResize {
+    JHRadialBarChart *chart = Plot(JHRadialBarChart.class);
+    chart.values = @[@25,@0,@100];
+    chart.labels = @[@"Outer",@"Middle",@"Inner"];
+    chart.target = 80;
+    chart.targetValues = @[@50,@(-1)];
+    chart.fullCircle = YES;
+    chart.roundedEnds = YES;
+    chart.ringWidth = 10;
+    chart.ringSpacing = 5;
+    chart.palette = @[UIColor.redColor];
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.submittedRows[1],(@[@"Outer",@25,@50]));
+    XCTAssertEqualObjects(chart.submittedRows[2][2],@80);
+    XCTAssertEqual([chart dataSelectionAtPoint:CGPointMake(35,120)].index,0u);
+    XCTAssertEqual([chart dataSelectionAtPoint:CGPointMake(50,120)].index,1u);
+    XCTAssertNil([chart dataSelectionAtPoint:CGPointMake(42,120)]);
+    XCTAssertNil([chart dataSelectionAtPoint:CGPointMake(150,120)]);
+    XCTAssertNotEqual(Pixel(chart,265,120),Pixel(chart,35,120));
+    chart.fullCircle = NO;
+    chart.targetValues = nil;
+    chart.ringWidth = 1000;
+    chart.frame = CGRectMake(0,0,200,200);
+    [chart layoutIfNeeded];
+    XCTAssertEqualObjects([chart dataSelectionAtPoint:CGPointMake(33,33)].readings[@"Target"],@50);
+    [chart showAnimation];
+    XCTAssertEqualObjects(chart.submittedRows[1],(@[@"Outer",@25]));
+    XCTAssertNil([chart dataSelectionAtPoint:CGPointMake(33,33)]);
+    XCTAssertEqual(SelectedRows(chart).count,3u);
+}
+
+/// Check every mark against a shared signed scale, plus CSV headings and source indexes after filtering.
+- (void)testCombinedPlotSharesAxesAndPreservesIndexes {
+    JHCombinedChart *chart = Plot(JHCombinedChart.class);
+    chart.showsAxes = NO;
+    chart.categoryLabels = @[@"A",@"B",@"C"];
+    NSMutableArray *bubble = [@[@6,@4] mutableCopy];
+    chart.series = @[
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBar title:@"Orders" values:@[@(-4),@4]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeLine title:@"Plan" values:@[@1,NSNull.null,@3]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeScatter title:@"Actual" values:@[NSNull.null,@8]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBubble title:@"Weight" values:@[NSNull.null,NSNull.null,bubble]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeCandle title:@"Quote" values:@[Quote(0,7)]]
+    ];
+    [chart showAnimation];
+    bubble[0] = @99;
+    XCTAssertEqual(chart.submittedRows.count,4u);
+    XCTAssertEqual(chart.submittedRows.firstObject.count,10u);
+    XCTAssertEqualObjects(chart.submittedRows.firstObject.lastObject,@"Quote Close");
+    XCTAssertEqualObjects(chart.submittedRows[1].lastObject,@7);
+    XCTAssertEqualObjects(chart.submittedRows[3][1],NSNull.null);
+    XCTAssertEqualObjects(chart.submittedRows[3][4],@6);
+    NSArray *points = @[[NSValue valueWithCGPoint:CGPointMake(55,200)],
+                        [NSValue valueWithCGPoint:CGPointMake(245,120)],
+                        [NSValue valueWithCGPoint:CGPointMake(150,40)],
+                        [NSValue valueWithCGPoint:CGPointMake(245,72)],
+                        [NSValue valueWithCGPoint:CGPointMake(55,64)]];
+    NSArray *categories = @[@0,@2,@1,@2,@0];
+    for (NSUInteger i = 0; i < points.count; i++) {
+        JHChartDataSelection *hit = [chart dataSelectionAtPoint:[points[i] CGPointValue]];
+        XCTAssertNotNil(hit);
+        XCTAssertEqual(hit.index,[categories[i] unsignedIntegerValue]);
+        XCTAssertEqual(hit.secondaryIndex,i);
+        if (i == 3) XCTAssertEqualObjects(hit.readings[@"Size"],@4);
+        if (i == 4) XCTAssertEqualObjects(hit.readings[@"High"],@10);
+    }
+    NSArray *table = chart.submittedRows;
+    chart.series = @[];
+    chart.showsAxes = YES;
+    chart.hiddenSeriesIndexes = [NSIndexSet indexSetWithIndex:4];
+    XCTAssertEqual(table,chart.submittedRows);
+    JHChartDataSelection *visible = [chart dataSelectionAtPoint:CGPointMake(150,8)];
+    XCTAssertNotNil(visible);
+    XCTAssertEqual(visible.secondaryIndex,2u);
+    chart.hiddenSeriesIndexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0,5)];
+    XCTAssertEqual(SelectedRows(chart).count,0u);
+    chart.hiddenSeriesIndexes = nil;
+    XCTAssertEqual(SelectedRows(chart).count,3u);
+    [chart showAnimation];
+    XCTAssertEqual(SelectedRows(chart).count,0u);
+}
+
+/// Invalid values become empty cells. Multiple bar series receive separate slots and a gap never creates a bridge.
+- (void)testCombinedPlotGroupsBarsSkipsInvalidCellsAndKeepsLineGaps {
+    JHCombinedChart *chart = Plot(JHCombinedChart.class);
+    chart.showsAxes = NO;
+    chart.backgroundColor = UIColor.whiteColor;
+    chart.series = @[
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBar title:@"One" values:@[@4,@0,@1]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBar title:@"Two" values:@[@3,@0,@1]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeLine title:@"Line" values:@[@5,@(NAN),@5]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBubble title:@"Gap" values:@[@[@2,@0],@1,@[@5,@(INFINITY)]]]
+    ];
+    [chart showAnimation];
+    XCTAssertEqual([chart dataSelectionAtPoint:CGPointMake(38,170)].secondaryIndex,0u);
+    XCTAssertEqual([chart dataSelectionAtPoint:CGPointMake(72,170)].secondaryIndex,1u);
+    XCTAssertEqualObjects(chart.submittedRows[2][3],NSNull.null);
+    XCTAssertEqualObjects(chart.submittedRows[2].lastObject,NSNull.null);
+    XCTAssertEqual(Pixel(chart,150,8),0xFFFFFFFFu);
+    chart.showsAxes = YES;
+    chart.series = @[[JHCombinedSeries seriesWithType:JHCombinedSeriesTypeLine title:@"Limits"
+                                              values:@[@(-DBL_MAX),@0,@(DBL_MAX)]]];
+    [chart showAnimation];
+    XCTAssertEqual(SelectedRows(chart).count,3u);
+    [chart clear];
+    XCTAssertEqual(SelectedRows(chart).count,0u);
+}
+
+/// Track styling, hole geometry and submitted colors stay consistent during resizing.
+- (void)testProgressGradientSnapshotAndTrackColors {
+    JHRadialBarChart *chart = [[JHRadialBarChart alloc] initWithFrame:CGRectMake(0,0,280,280)];
+    chart.animationDuration = 0;
+    chart.values = @[@65];
+    chart.labels = @[@"Visits"];
+    chart.fullCircle = YES;
+    chart.ringWidth = 20;
+    chart.trackColor = UIColor.lightGrayColor;
+    chart.progressGradientStartColor = UIColor.redColor;
+    chart.palette = @[UIColor.blueColor];
+    [chart showAnimation];
+    chart.progressGradientStartColor = nil;
+    chart.bounds = CGRectMake(6,8,230,230);
+    [chart layoutIfNeeded];
+    CALayer *plot = [chart valueForKey:@"progressLayer"];
+    CAShapeLayer *track = (id)plot.sublayers.firstObject;
+    CAGradientLayer *gradient = (id)plot.sublayers.lastObject;
+    XCTAssertTrue(CGColorEqualToColor(track.fillColor, UIColor.lightGrayColor.CGColor));
+    XCTAssertEqualObjects(track.fillRule, kCAFillRuleEvenOdd);
+    XCTAssertTrue([gradient isKindOfClass:CAGradientLayer.class]);
+    XCTAssertEqual(gradient.colors.count,2u);
+    XCTAssertTrue(CGRectEqualToRect(gradient.frame,chart.bounds));
+    XCTAssertTrue(CGRectEqualToRect(gradient.mask.bounds,chart.bounds));
+    XCTAssertNotNil([chart chartImageWithScale:2]);
+    [chart showAnimation];
+    plot = [chart valueForKey:@"progressLayer"];
+    XCTAssertTrue([plot.sublayers.lastObject isKindOfClass:CAShapeLayer.class]);
+}
+
+/// A shared legend follows submitted series and keeps the original category table intact.
+- (void)testCombinedChartLegendRetainsSubmittedNamesAndFilters {
+    JHCombinedChart *chart = Plot(JHCombinedChart.class);
+    UIScrollView *legend = chart.seriesLegendView;
+    chart.palette = JHChartPalette.categoricalColors;
+    chart.series = @[
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBar title:@"Output" values:@[@2,@3]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeLine title:@"Target" values:@[@5,@5]]
+    ];
+    [chart showAnimation];
+    NSArray *table = chart.submittedRows;
+    UIButton *button = (id)legend.subviews.firstObject;
+    XCTAssertEqualObjects(button.accessibilityLabel, @"Output");
+    XCTAssertEqualObjects([button titleColorForState:UIControlStateNormal], JHChartPalette.categoricalColors[0]);
+    chart.series = @[];
+    chart.palette = JHChartPalette.sequentialColors;
+    [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    XCTAssertTrue([chart.hiddenSeriesIndexes containsIndex:0]);
+    XCTAssertEqual(chart.submittedRows, table);
+    button = (id)legend.subviews.firstObject;
+    XCTAssertEqualObjects(button.accessibilityLabel, @"Output");
+    XCTAssertLessThan(button.alpha,1);
+    [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    XCTAssertEqual(chart.hiddenSeriesIndexes.count,0u);
+    [chart clear];
+    XCTAssertEqual(legend.contentSize.width,0);
+    XCTAssertEqual(JHChartPalette.divergingColors.count,5u);
+}
+
+/// A compact mixed chart composites transparent samples in order and keeps readouts independent of the view.
+- (void)testCombinedShapeCacheComposesAndReleasesOnModeChange {
+    JHCombinedChart *chart = Plot(JHCombinedChart.class);
+    chart.showsAxes = NO;
+    chart.categoryLabels = @[@"May"];
+    chart.series = @[
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBubble title:@"Base" values:@[@[@3,@8]]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeScatter title:@"Cap" values:@[@3]]
+    ];
+    chart.palette = @[UIColor.redColor,[UIColor.blueColor colorWithAlphaComponent:0.5]];
+    [chart showAnimation];
+    CALayer *layer = [chart valueForKey:@"shapeLayer"];
+    XCTAssertNotNil(layer);
+    uint32_t rgba = Pixel(chart,150,120);
+    XCTAssertEqualWithAccuracy(rgba >> 24,128,2);
+    XCTAssertEqualWithAccuracy((rgba >> 8) & 255,128,2);
+    XCTAssertEqual(rgba & 255,255u);
+    JHChartDataSelection *hit = [chart dataSelectionAtPoint:CGPointMake(150,120)];
+    chart.contentScaleFactor = 1;
+    [chart setNeedsLayout];
+    [chart layoutIfNeeded];
+    XCTAssertEqual(layer.contentsScale,1);
+    chart.hiddenSeriesIndexes = [NSIndexSet indexSetWithIndex:1];
+    XCTAssertNil(layer.superlayer);
+    XCTAssertEqual(Pixel(chart,150,120),0xFF0000FFu);
+    chart.showsAxes = YES;
+    [chart showAnimation];
+    XCTAssertNil([chart valueForKey:@"shapeLayer"]);
+    [chart clear];
+    chart.series = nil;
+    XCTAssertEqualObjects(hit.title,@"May · Cap");
+    XCTAssertEqualObjects(hit.readings,(@{@"Value":@3}));
+}
+
+/// The progress outline has two round ends and keeps its hole when they meet.
+- (void)testProgressRingRoundCapsAndCompleteGradientHole {
+    JHRadialBarChart *chart = Plot(JHRadialBarChart.class);
+    chart.backgroundColor = UIColor.whiteColor;
+    chart.fullCircle = YES;
+    chart.roundedEnds = YES;
+    chart.ringWidth = 20;
+    chart.palette = @[UIColor.blueColor];
+    chart.trackColor = UIColor.lightGrayColor;
+    chart.values = @[@25];
+    [chart showAnimation];
+    XCTAssertEqual(Pixel(chart,145,10),0x0000FFFFu);
+    XCTAssertEqual(Pixel(chart,260,125),0x0000FFFFu);
+    XCTAssertNotEqual(Pixel(chart,260,140),0x0000FFFFu);
+    XCTAssertEqual(Pixel(chart,150,120),0xFFFFFFFFu);
+    chart.roundedEnds = NO;
+    [chart showAnimation];
+    XCTAssertNotEqual(Pixel(chart,145,10),0x0000FFFFu);
+    XCTAssertNotEqual(Pixel(chart,260,125),0x0000FFFFu);
+    chart.values = @[@100];
+    chart.progressGradientStartColor = UIColor.redColor;
+    [chart showAnimation];
+    XCTAssertEqual(Pixel(chart,150,120),0xFFFFFFFFu);
+    XCTAssertNotEqual(Pixel(chart,150,230),0xFFFFFFFFu);
+}
 @end

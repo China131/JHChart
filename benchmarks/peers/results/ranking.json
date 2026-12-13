@@ -1,0 +1,119 @@
+{
+  "snapshot_date": "2026-12-13",
+  "timezone": "Asia/Shanghai",
+  "criterion": "GitHub star count among reusable native iOS chart libraries in the search results. Searches include Swift, Objective-C and SwiftUI.",
+  "cutoff_exclusive": 4500,
+  "candidates": {
+    "ChartsOrg/Charts": {
+      "github": "https://github.com/ChartsOrg/Charts",
+      "stars": 27959,
+      "language": "Swift",
+      "pushed": "2026-03-07T05:36:26Z",
+      "rank": 1,
+      "code": "DG",
+      "library": "DGCharts",
+      "revision": "1bad5469f57628782110b05996d4fa00473abf06"
+    },
+    "kevinzhow/PNChart": {
+      "github": "https://github.com/kevinzhow/PNChart",
+      "stars": 9622,
+      "language": "Objective-C",
+      "pushed": "2018-07-02T12:43:03Z",
+      "rank": 2,
+      "code": "PN",
+      "library": "PNChart",
+      "revision": "75e54fe69609f3c2e446e6d8ff995977a273098a"
+    },
+    "simplezhli/flutter_deer": {
+      "github": "https://github.com/simplezhli/flutter_deer",
+      "stars": 8630,
+      "language": "Dart",
+      "pushed": "2026-11-15T10:05:18Z",
+      "excluded": "Flutter sample app, not a native iOS chart library"
+    },
+    "AppPear/ChartView": {
+      "github": "https://github.com/AppPear/ChartView",
+      "stars": 5647,
+      "language": "Swift",
+      "pushed": "2026-03-02T08:41:42Z",
+      "rank": 3,
+      "code": "SU",
+      "library": "SwiftUICharts",
+      "revision": "df0b2641132b916fafe81b0c899014c01c7f98e8"
+    },
+    "philackm/ScrollableGraphView": {
+      "github": "https://github.com/philackm/ScrollableGraphView",
+      "stars": 5278,
+      "language": "Swift",
+      "pushed": "2020-12-02T14:18:25Z"
+    },
+    "AAChartModel/AAChartKit": {
+      "github": "https://github.com/AAChartModel/AAChartKit",
+      "stars": 4767,
+      "language": "Objective-C",
+      "pushed": "2026-11-05T05:58:17Z"
+    }
+  },
+  "searches": [
+    {
+      "query": "chart ios stars:>1000",
+      "url": "https://api.github.com/search/repositories?q=chart+ios+stars%3A%3E1000&sort=stars&order=desc&per_page=100",
+      "found": 28,
+      "above_cutoff": [
+        "ChartsOrg/Charts",
+        "kevinzhow/PNChart",
+        "simplezhli/flutter_deer",
+        "AppPear/ChartView",
+        "AAChartModel/AAChartKit"
+      ]
+    },
+    {
+      "query": "chart language:Swift stars:>4500",
+      "url": "https://api.github.com/search/repositories?q=chart+language%3ASwift+stars%3A%3E4500&sort=stars&order=desc&per_page=100",
+      "found": 2,
+      "above_cutoff": [
+        "ChartsOrg/Charts",
+        "AppPear/ChartView"
+      ]
+    },
+    {
+      "query": "chart language:Objective-C stars:>4500",
+      "url": "https://api.github.com/search/repositories?q=chart+language%3AObjective-C+stars%3A%3E4500&sort=stars&order=desc&per_page=100",
+      "found": 2,
+      "above_cutoff": [
+        "kevinzhow/PNChart",
+        "AAChartModel/AAChartKit"
+      ]
+    },
+    {
+      "query": "graph ios language:Swift stars:>4500",
+      "url": "https://api.github.com/search/repositories?q=graph+ios+language%3ASwift+stars%3A%3E4500&sort=stars&order=desc&per_page=100",
+      "found": 1,
+      "above_cutoff": [
+        "philackm/ScrollableGraphView"
+      ]
+    },
+    {
+      "query": "graph ios language:Objective-C stars:>4500",
+      "url": "https://api.github.com/search/repositories?q=graph+ios+language%3AObjective-C+stars%3A%3E4500&sort=stars&order=desc&per_page=100",
+      "found": 0,
+      "above_cutoff": []
+    },
+    {
+      "query": "topic:charts language:Swift stars:>4500",
+      "url": "https://api.github.com/search/repositories?q=topic%3Acharts+language%3ASwift+stars%3A%3E4500&sort=stars&order=desc&per_page=100",
+      "found": 1,
+      "above_cutoff": [
+        "AppPear/ChartView"
+      ]
+    },
+    {
+      "query": "plot ios stars:>4500",
+      "url": "https://api.github.com/search/repositories?q=plot+ios+stars%3A%3E4500&sort=stars&order=desc&per_page=100",
+      "found": 1,
+      "above_cutoff": [
+        "AAChartModel/AAChartKit"
+      ]
+    }
+  ]
+}

@@ -14,7 +14,47 @@
 @implementation JHPlotMark
 @end
 
+/// Paint many different shapes in input order on a single standard Core Animation surface.
+@interface JHPlotShapeLayer : CALayer
+@property (nonatomic, copy) NSArray<JHPlotMark *> *marks;
+@end
+
+@implementation JHPlotShapeLayer
+/// Preserve overlapping, translucent and hollow marks while skipping pure hit paths.
+- (void)drawInContext:(CGContextRef)context {
+    CGContextSetLineCap(context, kCGLineCapRound);
+    CGContextSetLineJoin(context, kCGLineJoinRound);
+    UIColor *previous = nil;
+    for (JHPlotMark *mark in _marks) {
+        if (!mark.color) continue;
+        if (mark.color != previous) {
+            previous = mark.color;
+            CGColorRef color = previous.CGColor;
+            CGContextSetFillColorWithColor(context, color);
+            CGContextSetStrokeColorWithColor(context, color);
+            BOOL opaque = CGColorGetAlpha(color) == 1 && !CGColorGetPattern(color);
+            CGContextSetBlendMode(context, opaque ? kCGBlendModeCopy : kCGBlendModeNormal);
+        }
+        CGPathRef path = mark.path.CGPath;
+        if (mark.strokeWidth > 0) {
+            CGContextAddPath(context, path);
+            CGContextSetLineWidth(context, mark.strokeWidth);
+            CGContextStrokePath(context);
+        } else {
+            CGRect bar;
+            if (CGPathIsRect(path, &bar)) {
+                CGContextFillRect(context, bar);
+            } else {
+                CGContextAddPath(context, path);
+                CGContextDrawPath(context, mark.path.usesEvenOddFillRule ? kCGPathEOFill : kCGPathFill);
+            }
+        }
+    }
+}
+@end
+
 @interface JHPlotChart ()
+@property (nonatomic, strong) JHPlotShapeLayer *shapeLayer;
 @property (nonatomic, copy) NSArray<NSArray *> *submittedRows;
 @property (nonatomic, copy) NSArray<UIColor *> *submittedPalette;
 @property (nonatomic, strong) NSMutableArray<JHPlotMark *> *marks;
@@ -46,6 +86,7 @@
 /// Discard submitted geometry while keeping source data reusable.
 - (void)clearChartContent {
     [super clearChartContent];
+    [self resetShapeLayer];
     _marks = nil;
     _submittedRows = @[];
     _submittedPalette = nil;
@@ -63,6 +104,10 @@
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self projectIfNeeded];
+    if (_shapeLayer && _shapeLayer.contentsScale != self.contentScaleFactor) {
+        _shapeLayer.contentsScale = self.contentScaleFactor;
+        [_shapeLayer setNeedsDisplay];
+    }
 }
 
 /// Reproject the current submission after a filter change.
@@ -77,11 +122,42 @@
     CGRect area = JHChartInsetPlot(self.bounds, self.contentInsets);
     if (!_marks || CGRectEqualToRect(area, _projectedArea)) return;
     _projectedArea = area;
+    [self resetShapeLayer];
     [_marks removeAllObjects];
     [self clearDataSelection];
     if (area.size.width >= 2 && area.size.height >= 2 && _submittedRows.count > 1) [self buildPlot:area];
     self.accessibilityElements = nil;
     [self setNeedsDisplay];
+}
+
+/// Discard the old surface when the data, layout or rendering mode changes.
+- (void)resetShapeLayer {
+    [_shapeLayer removeFromSuperlayer];
+    _shapeLayer = nil;
+}
+
+/// Keep the same projected paths available for hit testing, accessibility and display.
+- (void)cachePlotShapes {
+    if (![self.layer isKindOfClass:JHChartCanvasLayer.class] || !_marks.count) return;
+    _shapeLayer = [JHPlotShapeLayer layer];
+    _shapeLayer.contentsScale = self.contentScaleFactor;
+    _shapeLayer.bounds = self.bounds;
+    _shapeLayer.frame = self.bounds;
+    _shapeLayer.marks = _marks;
+    [self.layer insertSublayer:_shapeLayer atIndex:0];
+    [_shapeLayer setNeedsDisplay];
+}
+
+/// Avoid an extra bitmap behind the retained shapes.
+- (BOOL)needsChartCanvas { return !_shapeLayer; }
+
+/// Update dynamic colors with the system appearance.
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous])
+            [_shapeLayer setNeedsDisplay];
+    }
 }
 
 /// Generate spoken readings on demand, keeping repeated shapes from creating redundant elements.
@@ -111,10 +187,8 @@
 
 /// Cycle through the caller palette or a colorblind-conscious high-contrast default set.
 - (UIColor *)colorAt:(NSUInteger)index {
-    if (_submittedPalette.count) return _submittedPalette[index % _submittedPalette.count];
-    static const uint32_t colors[] = {0x4655C9, 0x078479, 0x9868D1, 0xDD8050, 0x79A6E9, 0xB15271};
-    uint32_t c = colors[index % (sizeof(colors) / sizeof(colors[0]))];
-    return [UIColor colorWithRed:(c >> 16) / 255.0 green:((c >> 8) & 255) / 255.0 blue:(c & 255) / 255.0 alpha:1];
+    NSArray *colors = _submittedPalette.count ? _submittedPalette : JHChartPalette.categoricalColors;
+    return colors[index % colors.count];
 }
 
 /// Store a filled shape with its hit target.
@@ -163,6 +237,7 @@
 /// Paint from the same cache used for hit testing.
 - (void)drawChartContentInRect:(CGRect)rect {
     [self projectIfNeeded];
+    if (_shapeLayer) return;
     for (JHPlotMark *mark in _marks) {
         if (mark.text) [mark.text drawInRect:mark.textFrame];
         else if (mark.color && mark.strokeWidth > 0) { [mark.color setStroke]; [mark.path stroke]; }
@@ -202,7 +277,7 @@
         if (!hit || ![layout wantsIndex:hit.index]) continue;
         CGRect frame = mark.path.bounds;
         CGPoint p = mark.hasAnchor ? mark.anchor : JHOverlayCenter(frame);
-        NSNumber *value = hit.readings[@"Value"] ?: hit.readings[@"Flow"] ?: hit.readings[@"Intersection"]
+        NSNumber *value = hit.readings[@"Value"] ?: hit.readings[@"Close"] ?: hit.readings[@"Flow"] ?: hit.readings[@"Intersection"]
             ?: hit.readings[@"Height"];
         [layout addIndex:hit.index secondary:hit.secondaryIndex point:p frame:frame value:value ? value.doubleValue : NAN];
     }

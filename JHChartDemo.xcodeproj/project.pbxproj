@@ -14,6 +14,7 @@
 		1638CE6B998C102C42E59994 /* JHPlotChart.m in Sources */ = {isa = PBXBuildFile; fileRef = A52D40CE3E281B5FD98AE2F3 /* JHPlotChart.m */; };
 		CCBEC7E0FB7F2D74785BF44A /* JHCompositionCharts.m in Sources */ = {isa = PBXBuildFile; fileRef = E39D8835573F841AFFEDE119 /* JHCompositionCharts.m */; };
 		1ABF64495C5E41CFEE502243 /* JHTrendCharts.m in Sources */ = {isa = PBXBuildFile; fileRef = 22B51F3E0A14D869562F85C6 /* JHTrendCharts.m */; };
+		21040F2406FA4AFA9470EF6C /* JHCombinedChart.m in Sources */ = {isa = PBXBuildFile; fileRef = A52F332F663243D88C7A649A /* JHCombinedChart.m */; };
 		23A3539FC814FFF4A49FF0E0 /* JHMultivariateCharts.m in Sources */ = {isa = PBXBuildFile; fileRef = 0DF60A156FF7B3786859CBEB /* JHMultivariateCharts.m */; };
 		8163ED2C80929E3B5EFEE093 /* JHDumbbellChart.m in Sources */ = {isa = PBXBuildFile; fileRef = F87D08CD9C1E5DEB3EB6B3F5 /* JHDumbbellChart.m */; };
 		424A2EC41FCEE6C0C6586593 /* JHOrderBookDepthChart.m in Sources */ = {isa = PBXBuildFile; fileRef = CC22B6472657BA717C452658 /* JHOrderBookDepthChart.m */; };
@@ -112,6 +113,7 @@
 		A52D40CE3E281B5FD98AE2F3 /* JHPlotChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHPlotChart.m"; sourceTree = "<group>"; };
 		E39D8835573F841AFFEDE119 /* JHCompositionCharts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHCompositionCharts.m"; sourceTree = "<group>"; };
 		22B51F3E0A14D869562F85C6 /* JHTrendCharts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHTrendCharts.m"; sourceTree = "<group>"; };
+		A52F332F663243D88C7A649A /* JHCombinedChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHCombinedChart.m"; sourceTree = "<group>"; };
 		0DF60A156FF7B3786859CBEB /* JHMultivariateCharts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHMultivariateCharts.m"; sourceTree = "<group>"; };
 		F87D08CD9C1E5DEB3EB6B3F5 /* JHDumbbellChart.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "JHDumbbellChart.m"; sourceTree = "<group>"; };
 		34B11F13B4764A69B145FE55 /* JHChartEvent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHChartEvent.h"; sourceTree = "<group>"; };
@@ -120,6 +122,7 @@
 		B823B5098163E179B107A7F8 /* JHPlotChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHPlotChart.h"; sourceTree = "<group>"; };
 		32CA96A7094816B8D5C5DD22 /* JHCompositionCharts.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHCompositionCharts.h"; sourceTree = "<group>"; };
 		430EFFAF98C921071CE6408A /* JHTrendCharts.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHTrendCharts.h"; sourceTree = "<group>"; };
+		DB6303ECCAB446E3A53305FD /* JHCombinedChart.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHCombinedChart.h"; sourceTree = "<group>"; };
 		10C20DE10C80ED851AEF7ADD /* JHMultivariateCharts.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHMultivariateCharts.h"; sourceTree = "<group>"; };
 		96A1E7A16222FC7F0F43B952 /* JHPlotInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHPlotInternal.h"; sourceTree = "<group>"; };
 		3A611D54ED6D25F170546A9B /* JHStatisticsInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "JHStatisticsInternal.h"; sourceTree = "<group>"; };
@@ -355,6 +358,7 @@
 				A52D40CE3E281B5FD98AE2F3 /* JHPlotChart.m */,
 				E39D8835573F841AFFEDE119 /* JHCompositionCharts.m */,
 				22B51F3E0A14D869562F85C6 /* JHTrendCharts.m */,
+				A52F332F663243D88C7A649A /* JHCombinedChart.m */,
 				0DF60A156FF7B3786859CBEB /* JHMultivariateCharts.m */,
 				F87D08CD9C1E5DEB3EB6B3F5 /* JHDumbbellChart.m */,
 				34B11F13B4764A69B145FE55 /* JHChartEvent.h */,
@@ -363,6 +367,7 @@
 				B823B5098163E179B107A7F8 /* JHPlotChart.h */,
 				32CA96A7094816B8D5C5DD22 /* JHCompositionCharts.h */,
 				430EFFAF98C921071CE6408A /* JHTrendCharts.h */,
+				DB6303ECCAB446E3A53305FD /* JHCombinedChart.h */,
 				10C20DE10C80ED851AEF7ADD /* JHMultivariateCharts.h */,
 				96A1E7A16222FC7F0F43B952 /* JHPlotInternal.h */,
 				3A611D54ED6D25F170546A9B /* JHStatisticsInternal.h */,
@@ -638,6 +643,7 @@
 				1638CE6B998C102C42E59994 /* JHPlotChart.m in Sources */,
 				CCBEC7E0FB7F2D74785BF44A /* JHCompositionCharts.m in Sources */,
 				1ABF64495C5E41CFEE502243 /* JHTrendCharts.m in Sources */,
+				21040F2406FA4AFA9470EF6C /* JHCombinedChart.m in Sources */,
 				23A3539FC814FFF4A49FF0E0 /* JHMultivariateCharts.m in Sources */,
 				8163ED2C80929E3B5EFEE093 /* JHDumbbellChart.m in Sources */,
 				424A2EC41FCEE6C0C6586593 /* JHOrderBookDepthChart.m in Sources */,

@@ -22,6 +22,99 @@ static CGRect JHHorizontalLabelFrame(NSString *text, UIFont *font, CGPoint ancho
 
 static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
+@implementation JHChartPalette
+
+/// Convert a compact palette of RGB triples into immutable UIKit colors.
+static NSArray<UIColor *> *JHChartColors(const uint32_t *rgb, NSUInteger count) {
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++) {
+        uint32_t c = rgb[i];
+        [colors addObject:[UIColor colorWithRed:(c >> 16) / 255.0 green:((c >> 8) & 255) / 255.0
+                                           blue:(c & 255) / 255.0 alpha:1]];
+    }
+    return colors.copy;
+}
+
+/// Reuse the default plot colors when building many marks.
++ (NSArray<UIColor *> *)categoricalColors {
+    static NSArray *colors;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        colors = JHChartColors((uint32_t[]){0x4655C9, 0x078479, 0x9868D1, 0xDD8050, 0x79A6E9, 0xB15271}, 6);
+    });
+    return colors;
+}
+
+/// Order intensity from low to high.
++ (NSArray<UIColor *> *)sequentialColors {
+    return JHChartColors((uint32_t[]){0xDCEFFA, 0x9AD7F0, 0x57B2DC, 0x2679B1, 0x17457F}, 5);
+}
+
+/// Emphasize the two ends of a scale symmetrically.
++ (NSArray<UIColor *> *)divergingColors {
+    return JHChartColors((uint32_t[]){0x68359E, 0xB69EDB, 0xEEEEF0, 0x65C4B6, 0x006D67}, 5);
+}
+@end
+
+@implementation JHChartSeriesLegend {
+    __weak JHChart<JHChartSeriesVisibility> *_chart;
+    NSArray *_legendInputs;
+}
+
+/// Avoid retaining a chart when its legend outlives it in a separate container.
+- (instancetype)initWithChart:(JHChart<JHChartSeriesVisibility> *)chart {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        _chart = chart;
+        self.showsHorizontalScrollIndicator = NO;
+    }
+    return self;
+}
+
+/// Retain the same buttons and VoiceOver focus while names, colors and visibility stay unchanged.
+- (void)updateItems:(NSArray<NSArray *> *)style {
+    NSArray *inputs = @[style, _chart.hiddenSeriesIndexes ?: [NSIndexSet indexSet]];
+    if ([_legendInputs isEqualToArray:inputs]) return;
+    _legendInputs = inputs;
+    for (UIView *view in self.subviews.copy) {
+        if ([view isKindOfClass:UIButton.class]) [view removeFromSuperview];
+    }
+    CGFloat x = 0;
+    for (NSUInteger i = 0; i < style.count; i++) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.tag = i;
+        if (@available(iOS 8.2, *)) {
+            button.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        } else {
+            button.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        }
+        NSString *name = style[i][0];
+        NSString *label = [@"●  " stringByAppendingString:name];
+        BOOL hidden = [_chart.hiddenSeriesIndexes containsIndex:i];
+        [button setTitle:label forState:UIControlStateNormal];
+        [button setTitleColor:style[i][1] forState:UIControlStateNormal];
+        button.alpha = hidden ? 0.45 : 1;
+        button.accessibilityLabel = name;
+        button.accessibilityValue = hidden ? NSLocalizedString(@"Hidden", nil) : NSLocalizedString(@"Visible", nil);
+        [button addTarget:self action:@selector(toggleLegendSeries:) forControlEvents:UIControlEventTouchUpInside];
+        CGFloat width = MAX(44, ceil([label sizeWithAttributes:@{NSFontAttributeName:button.titleLabel.font}].width) + 20);
+        button.frame = CGRectMake(x, 0, width, 44);
+        [self addSubview:button];
+        x += width;
+    }
+    self.contentSize = CGSizeMake(x, 44);
+}
+
+/// Apply toggles through the same public visibility property.
+- (void)toggleLegendSeries:(UIButton *)button {
+    NSMutableIndexSet *hidden = [_chart.hiddenSeriesIndexes mutableCopy] ?: [NSMutableIndexSet indexSet];
+    if ([hidden containsIndex:button.tag]) [hidden removeIndex:button.tag];
+    else [hidden addIndex:button.tag];
+    _chart.hiddenSeriesIndexes = hidden;
+    if (_chart.observesChartEvents) [_chart emitChartEvent:JHChartEventLegend
+        details:@{@"source":@"series", @"index":@(button.tag), @"hidden":@([hidden containsIndex:button.tag])}];
+}
+@end
+
 @implementation JHChartDataSelection
 
 /// Store the original data indexes and readings so callers can retain the result.
@@ -66,6 +159,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 @property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
 @property (nonatomic) CGRect inspectionBounds;
 @property (nonatomic) BOOL presentationPending;
+@property (nonatomic, strong) CALayer *revealMask;
 @property (nonatomic, strong) JHChartEventObserver *eventObserver;
 @property (nonatomic) CGRect lastEventBounds;
 @property (nonatomic, strong) JHChartOverlayManager *overlayManager;
@@ -73,9 +167,109 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 @property (nonatomic) BOOL dataCleared;
 @end
 
+/// Generate one unit path per style, shared across vector markers and dense canvases.
+UIBezierPath *JHChartMarkerTemplate(JHChartMarkerShape shape, CGFloat holeRatio) {
+    static const CGPoint triangle[] = {{0,-1},{1,1},{-1,1}};
+    static const CGPoint diamond[] = {{0,-1},{1,0},{0,1},{-1,0}};
+    static const CGPoint plus[] = {{-0.25,-1},{0.25,-1},{0.25,-0.25},{1,-0.25},{1,0.25},{0.25,0.25},
+                                   {0.25,1},{-0.25,1},{-0.25,0.25},{-1,0.25},{-1,-0.25},{-0.25,-0.25}};
+    static const CGPoint chevron[] = {{0,-0.85},{1,0.25},{0.65,0.65},{0,-0.05},{-0.65,0.65},{-1,0.25}};
+    const CGPoint *vertices = NULL;
+    NSUInteger count = 0;
+    CGRect unit = CGRectMake(-1,-1,2,2);
+    UIBezierPath *path = nil;
+    switch (shape) {
+        case JHChartMarkerShapeSquare: path = [UIBezierPath bezierPathWithRect:unit]; break;
+        case JHChartMarkerShapeTriangle: vertices = triangle; count = 3; break;
+        case JHChartMarkerShapeDiamond: vertices = diamond; count = 4; break;
+        case JHChartMarkerShapePlus:
+        case JHChartMarkerShapeCross: vertices = plus; count = 12; break;
+        case JHChartMarkerShapeChevronUp:
+        case JHChartMarkerShapeChevronDown: vertices = chevron; count = 6; break;
+        default:
+            if (!(holeRatio > 0)) return nil;
+            path = [UIBezierPath bezierPathWithOvalInRect:unit];
+            break;
+    }
+    if (vertices) {
+        path = [UIBezierPath bezierPath];
+        [path moveToPoint:vertices[0]];
+        for (NSUInteger i = 1; i < count; i++) [path addLineToPoint:vertices[i]];
+        [path closePath];
+        if (shape == JHChartMarkerShapeCross) [path applyTransform:CGAffineTransformMakeRotation(M_PI_4)];
+        if (shape == JHChartMarkerShapeChevronDown) [path applyTransform:CGAffineTransformMakeScale(1,-1)];
+    }
+    if (isfinite(holeRatio) && holeRatio > 0 && shape <= JHChartMarkerShapeDiamond) {
+        CGFloat ratio = MIN(holeRatio, 0.95);
+        UIBezierPath *hole = path.copy;
+        [hole applyTransform:CGAffineTransformMakeScale(ratio, ratio)];
+        [path appendPath:hole];
+        path.usesEvenOddFillRule = YES;
+    }
+    return path;
+}
+
+/// Map normalized marker vertices into the existing data point's exact hit frame.
+static CGAffineTransform JHMarkerTransform(CGRect bounds) {
+    return CGAffineTransformMake(bounds.size.width / 2, 0, 0, bounds.size.height / 2,
+                                 CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+}
+
+/// Preserve winding order when combining same-color opaque marks.
+void JHChartAppendMarker(CGMutablePathRef path, UIBezierPath *shape, CGRect bounds) {
+    if (!shape) {
+        CGPathAddEllipseInRect(path, NULL, bounds);
+        return;
+    }
+    CGAffineTransform transform = JHMarkerTransform(bounds);
+    CGPathAddPath(path, &transform, shape.CGPath);
+}
+
+/// Project a sparse mark without adding a mask layer per point.
+void JHChartSetMarker(CAShapeLayer *layer, UIBezierPath *shape, CGRect bounds) {
+    if (!shape) {
+        layer.path = [UIBezierPath bezierPathWithOvalInRect:bounds].CGPath;
+        return;
+    }
+    CGAffineTransform transform = JHMarkerTransform(bounds);
+    CGPathRef path = CGPathCreateCopyByTransformingPath(shape.CGPath, &transform);
+    layer.path = path;
+    if (shape.usesEvenOddFillRule) layer.fillRule = kCAFillRuleEvenOdd;
+    CGPathRelease(path);
+}
+
+/// Paint one dense marker in source order, keeping translucent overlaps and hollow shapes intact.
+void JHChartPaintMarker(CGContextRef context, UIBezierPath *shape, CGRect bounds) {
+    if (!shape) {
+        CGContextFillEllipseInRect(context, bounds);
+        return;
+    }
+    CGContextSaveGState(context);
+    CGContextConcatCTM(context, JHMarkerTransform(bounds));
+    CGContextAddPath(context, shape.CGPath);
+    CGContextEOFillPath(context);
+    CGContextRestoreGState(context);
+}
+
+@implementation JHChartCanvasLayer
+/// Avoid allocating a screen-sized bitmap when every mark is already a sublayer.
+- (void)display {
+    JHChart *chart = (JHChart *)self.delegate;
+    if ([chart isKindOfClass:JHChart.class] && !chart.observesChartEvents && !chart.needsChartCanvas) {
+        self.contents = nil;
+        self.backgroundColor = chart.backgroundColor.CGColor;
+        return;
+    }
+    [super display];
+}
+@end
+
 @implementation JHChart
 
 @synthesize accessibilityChartDescriptor = _accessibilityChartDescriptor;
+
+/// Subclasses opt out only when the root canvas has no labels, axes or other decorations.
+- (BOOL)needsChartCanvas { return YES; }
 
 /// Set common rendering defaults for programmatically created charts.
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -359,6 +553,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 
 /// Bracket a submission once, including empty input, cached paths and derived charts.
 - (void)showAnimation {
+    if (_revealMask) [self finishReveal];
     [_eventObserver emit:JHChartEventSubmit phase:UIGestureRecognizerStateBegan details:nil];
     _dataCleared = NO;
     [self submitChartContent];
@@ -381,6 +576,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 /// Internal rebuilding must not report that the caller cleared the chart.
 - (void)clear {
     _dataCleared = YES;
+    if (_revealMask) [self finishReveal];
     [self clearChartContent];
     [_overlayManager clearData];
     [self emitChartEvent:JHChartEventClear details:nil];
@@ -411,6 +607,7 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
 /// Defer the entrance animation until Auto Layout supplies the chart size.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (_revealMask && !CGRectEqualToRect(_revealMask.frame, self.bounds)) [self finishReveal];
     if (_overlayManager) {
         _overlayManager.frame = self.bounds;
         _overlayManager.bounds = self.bounds;
@@ -435,6 +632,52 @@ static NSString * const JHChartAppearanceAnimation = @"JHChart.appearance";
         _presentationPending = NO;
         [self animateChartLayer:self.layer];
     }
+}
+
+/// Animate a temporary mask from the lower left. The full-size model mask keeps snapshots complete.
+- (BOOL)revealWithHorizontalDuration:(NSTimeInterval)horizontal verticalDuration:(NSTimeInterval)vertical {
+    [self layoutIfNeeded];
+    if (_revealMask) [self finishReveal];
+    if (self.layer.mask || CGRectIsEmpty(self.bounds) || UIAccessibilityIsReduceMotionEnabled() ||
+        !UIView.areAnimationsEnabled || !isfinite(horizontal) || !isfinite(vertical) ||
+        horizontal < 0 || vertical < 0 || (horizontal == 0 && vertical == 0)) return NO;
+
+    CALayer *mask = [CALayer layer];
+    mask.backgroundColor = UIColor.blackColor.CGColor;
+    mask.anchorPoint = CGPointMake(0, 1);
+    mask.frame = self.bounds;
+    _revealMask = mask;
+    __weak typeof(self) weakSelf = self;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [CATransaction setCompletionBlock:^{
+        JHChart *chart = weakSelf;
+        if (chart.revealMask == mask) [chart finishReveal];
+    }];
+    self.layer.mask = mask;
+    [self revealDimension:@"bounds.size.width" length:mask.bounds.size.width duration:horizontal];
+    [self revealDimension:@"bounds.size.height" length:mask.bounds.size.height duration:vertical];
+    [CATransaction commit];
+    return YES;
+}
+
+/// Leave an axis fully visible if the caller only wants the other dimension animated.
+- (void)revealDimension:(NSString *)key length:(CGFloat)length duration:(NSTimeInterval)duration {
+    if (duration <= 0) return;
+    CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:key];
+    animation.fromValue = @0;
+    animation.toValue = @(length);
+    animation.duration = duration;
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [_revealMask addAnimation:animation forKey:key];
+}
+
+/// A caller-supplied replacement mask belongs to the app, even if a prior reveal is completing.
+- (void)finishReveal {
+    CALayer *mask = _revealMask;
+    _revealMask = nil;
+    if (self.layer.mask == mask) self.layer.mask = nil;
+    [mask removeAllAnimations];
 }
 
 /// Fade the presentation layer while preserving model state and hit coordinates.

@@ -365,7 +365,10 @@ static JHScatterBands JHScatterChooseBands(const JHScatterDot *dots, NSUInteger 
         CGFloat diameter = dots[i * count / samples].bounds.size.width * scale;
         sampledPixels += diameter * diameter;
     }
-    if (sampledPixels * count < JHScatterParallelWorkPixels * samples / 2) return serial;
+    // Many small circles spend more time antialiasing the perimeter per covered pixel.
+    CGFloat diameter = sqrt(sampledPixels / samples);
+    CGFloat threshold = MIN(JHScatterParallelWorkPixels, MAX(300000, 16000 * diameter));
+    if (sampledPixels * count < threshold * samples / 2) return serial;
     CGFloat top = CGRectGetMaxY(area), bottom = CGRectGetMinY(area);
     CGFloat estimatedPixels = 0;
     for (NSUInteger i = 0; i < count; i++) {
@@ -378,9 +381,9 @@ static JHScatterBands JHScatterChooseBands(const JHScatterDot *dots, NSUInteger 
         top = MIN(top, CGRectGetMinY(bounds));
         bottom = MAX(bottom, CGRectGetMaxY(bounds));
     }
-    if (estimatedPixels < JHScatterParallelWorkPixels) return serial;
+    if (estimatedPixels < threshold) return serial;
     // Use extra partitions only for very dense, wide viewports to keep parallel overhead low in ordinary charts.
-    if (estimatedPixels < 3 * JHScatterParallelWorkPixels) workers = MIN(workers, 4u);
+    if (estimatedPixels < 3 * threshold) workers = MIN(workers, 3u);
     NSUInteger first = (NSUInteger)MAX(0, floor((top - area.origin.y) * scale));
     NSUInteger last = (NSUInteger)MIN(height, ceil((bottom - area.origin.y) * scale));
     if (last <= first || last - first < workers) return serial;
@@ -423,14 +426,15 @@ static CGImageRef JHScatterCreateDiscImage(const JHScatterDot *dots, NSUInteger 
                                           JHScatterStampCache *cache, CGColorSpaceRef rgb, CGRect area, CGFloat scale,
                                           NSUInteger width, NSUInteger height) {
     JHScatterPrepareIntegral();
+    CGBitmapInfo format = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
     if (!cache.discPalette || !CFEqual((__bridge CFTypeRef)cache.discColorSpace, rgb)) {
-        cache.discPalette = JHMarkerPalette(cache.colors, rgb, YES);
+        cache.discPalette = JHMarkerPaletteWithFormat(cache.colors, rgb, YES, format);
         cache.discColorSpace = (__bridge id)rgb;
     }
     NSData *palette = cache.discPalette;
     if (!palette) return NULL;
-    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4, rgb,
-                                                 kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    // Match the display's premultiplied BGRA layout and keep the existing alpha byte at offset three.
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4, rgb, format);
     if (!bitmap) return NULL;
     CGContextTranslateCTM(bitmap, 0, height);
     CGContextScaleCTM(bitmap, scale, -scale);
@@ -570,6 +574,8 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 @property (nonatomic) CGFloat maxRadius;
 @property (nonatomic, strong) JHScatterStampCache *stampCache;
 @property (nonatomic) BOOL triedRasterForDisplay;
+@property (nonatomic, strong) UIBezierPath *marker;
+@property (nonatomic) BOOL directDiscs;
 @end
 
 @implementation JHScatterPointsLayer
@@ -581,13 +587,20 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
     if (_stampCache && CGPointEqualToPoint(area.origin, CGPointZero) &&
         floor(area.size.width * scale) == area.size.width * scale &&
         floor(area.size.height * scale) == area.size.height * scale) {
-        CGColorSpaceRef rgb = _stampCache.colorSpace ?
+        CGColorSpaceRef rgb = NULL;
+        if (@available(iOS 9.0, *)) {
+            if (_directDiscs) rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        }
+        if (!rgb) rgb = _stampCache.colorSpace ?
             CGColorSpaceRetain((__bridge CGColorSpaceRef)_stampCache.colorSpace) : CGColorSpaceCreateDeviceRGB();
         const JHScatterDot *dots = _dots.bytes;
         NSUInteger count = _dots.length / sizeof(JHScatterDot);
         uint8_t *visible = _maxRadius >= 4 ? JHScatterVisibleDots(dots, count, _colors, area, scale) : NULL;
-        CGImageRef image = JHScatterRenderCachedDots(dots, count, visible, _stampCache, area,
-                                                    CGAffineTransformMakeScale(scale, scale), rgb, YES, &area);
+        CGImageRef image = _directDiscs
+            ? JHScatterCreateDiscImage(dots, count, visible, _stampCache, rgb, area, scale,
+                                       area.size.width * scale, area.size.height * scale)
+            : JHScatterRenderCachedDots(dots, count, visible, _stampCache, area,
+                                        CGAffineTransformMakeScale(scale, scale), rgb, YES, &area);
         free(visible);
         CGColorSpaceRelease(rgb);
         if (image) {
@@ -613,7 +626,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
     CGAffineTransform transform = CGContextGetCTM(context);
     CGFloat scale = MIN(fabs(transform.a), fabs(transform.d));
     BOOL axisAligned = transform.b == 0 && transform.c == 0;
-    uint8_t *visible = axisAligned && scale >= 1 && _maxRadius >= 4 ?
+    uint8_t *visible = !_marker && axisAligned && scale >= 1 && _maxRadius >= 4 ?
         JHScatterVisibleDots(dots, count, _colors, clip, scale) : NULL;
     if (_stampCache && !_triedRasterForDisplay && CGBitmapContextGetBitsPerComponent(context) == 8) {
         CGRect area = CGRectZero;
@@ -636,7 +649,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
             currentColor = dot.colorIndex;
             CGContextSetFillColorWithColor(context, (__bridge CGColorRef)_colors[currentColor]);
         }
-        CGContextFillEllipseInRect(context, dot.bounds);
+        JHChartPaintMarker(context, _marker, dot.bounds);
     }
     free(visible);
 }
@@ -663,12 +676,25 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 @property (nonatomic, copy) NSArray<NSValue *> *renderedPoints;
 @property (nonatomic, copy) NSArray<NSNumber *> *renderedBubbleSizes;
 @property (nonatomic) CGFloat renderedRadius;
+@property (nonatomic) BOOL fixedRadius;
+@property (nonatomic) JHChartMarkerShape renderedShape;
+@property (nonatomic) CGFloat renderedHoleRatio;
+@property (nonatomic, strong) UIBezierPath *renderedMarker;
+@property (nonatomic, strong) UIColor *renderedMarkerColor;
 @property (nonatomic, strong) UIColor *renderedTrendlineColor;
 @property (nonatomic) JHLinearFit fit;
 @property (nonatomic, strong) JHScatterStampCache *stampCache;
 @end
 
 @implementation JHScatterChart
+
+/// Keep decorated charts on UIKit's normal drawing path.
++ (Class)layerClass {
+    return JHCanvasLayerClass(self, JHScatterChart.class);
+}
+
+/// Do not allocate an empty bitmap behind the layer-rendered marks.
+- (BOOL)needsChartCanvas { return _showsAxes || _renderedTrendlineColor; }
 
 /// Set the default scatter chart style.
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -685,6 +711,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 /// Share styling between both initializers.
 - (void)configureScatterDefaults {
     _fit = (JHLinearFit){NAN,NAN,NAN};
+    _showsAxes = YES;
     _maxRadius = 15;
     self.backgroundColor = UIColor.whiteColor;
 }
@@ -703,7 +730,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
         _minX = MIN(_minX, x);
         _maxX = MAX(_maxX, x);
     }
-    if (_renderedBubbleSizes) {
+    if (_renderedBubbleSizes || _fixedRadius) {
         [self updateBubbleScale];
         return;
     }
@@ -718,6 +745,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
 
 /// Read bubble area by source index and exclude missing or invalid areas from domain calculation.
 - (double)bubbleSizeAtIndex:(NSUInteger)index {
+    if (_fixedRadius) return 1;
     NSNumber *size = index < _renderedBubbleSizes.count ? _renderedBubbleSizes[index] : nil;
     double value = [size isKindOfClass:NSNumber.class] ? size.doubleValue : 0;
     return isfinite(value) && value > 0 ? value : 0;
@@ -730,7 +758,7 @@ static CGImageRef JHScatterRenderCachedDots(const JHScatterDot *dots, NSUInteger
     _maxBubbleSize = 0;
     _bubbleInset = MIN(isfinite(_renderedRadius) ? MAX(0, _renderedRadius) : 0, MIN(_plotWidth, _plotHeight) / 3);
     CGFloat minimumX = INFINITY, maximumX = -INFINITY;
-    NSUInteger count = MIN(_renderedPoints.count, _renderedBubbleSizes.count);
+    NSUInteger count = _fixedRadius ? _renderedPoints.count : MIN(_renderedPoints.count, _renderedBubbleSizes.count);
     for (NSUInteger i = 0; i < count; i++) {
         CGPoint point = _renderedPoints[i].CGPointValue;
         double size = [self bubbleSizeAtIndex:i];
@@ -765,7 +793,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// Put a single X tick at the origin and preserve proportional placement across a range.
 - (CGFloat)xForValue:(double)value {
     CGFloat span = _plotWidth - _bubbleInset * 2;
-    if (_maxX <= _minX) return _renderedOrigin.x + (_renderedBubbleSizes ? _plotWidth / 2 : 0);
+    if (_maxX <= _minX) return _renderedOrigin.x + (_renderedBubbleSizes || _fixedRadius ? _plotWidth / 2 : 0);
     return _renderedOrigin.x + _bubbleInset + JHScatterFraction(value, _minX, _maxX) * span;
 }
 
@@ -777,7 +805,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// Choose the color from the Y interval, defaulting to blue when it has no configured color.
 - (UIColor *)colorForValue:(CGFloat)value {
     NSUInteger index = [self levelIndexForValue:value];
-    return index < _renderedLevelColors.count ? _renderedLevelColors[index] : UIColor.blueColor;
+    return index < _renderedLevelColors.count ? _renderedLevelColors[index] : _renderedMarkerColor;
 }
 
 /// Return the original level index, using the default color when levels are disabled.
@@ -800,6 +828,9 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     _renderedLevelColors = nil;
     _renderedPoints = nil;
     _renderedBubbleSizes = nil;
+    _renderedMarker = nil;
+    _renderedMarkerColor = nil;
+    _fixedRadius = NO;
     [_pointsLayer removeFromSuperlayer];
     _pointsLayer = nil;
     _stampCache = nil;
@@ -833,6 +864,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
             CGContextRestoreGState(context);
         }
     }
+    if (!_showsAxes) return;
     [self drawLineWithContext:context andStarPoint:origin andEndPoint:CGPointMake(origin.x, CGRectGetMinY(self.bounds) + self.contentInsets.top)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
     [self drawLineWithContext:context andStarPoint:origin
@@ -871,7 +903,12 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 - (void)submitChartContent {
     _renderedPoints = [_valueDataArray copy] ?: @[];
     _renderedBubbleSizes = [_bubbleSizeArray copy];
-    _renderedRadius = _maxRadius;
+    _fixedRadius = !_renderedBubbleSizes && isfinite(_markerRadius) && _markerRadius > 0;
+    _renderedRadius = _fixedRadius ? _markerRadius : _maxRadius;
+    _renderedShape = _markerShape;
+    _renderedHoleRatio = _markerHoleRatio;
+    _renderedMarker = JHChartMarkerTemplate(_renderedShape, _renderedHoleRatio);
+    _renderedMarkerColor = _markerColor ?: UIColor.blueColor;
     _renderedTrendlineColor = _trendlineColor;
     _renderedTicks = [[NSArray alloc] initWithArray:_xLineDataArray ?: @[] copyItems:YES];
     _renderedLevelColors = _levelEnable ? ([_levelColorArray copy] ?: @[]) : @[];
@@ -920,7 +957,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
             [self.layer addSublayer:_pointsLayer];
         }
         CAShapeLayer *dot = [CAShapeLayer layer];
-        dot.path = [UIBezierPath bezierPathWithOvalInRect:dotBounds].CGPath;
+        JHChartSetMarker(dot, _renderedMarker, dotBounds);
         dot.fillColor = [self colorForValue:point.y].CGColor;
         [_pointsLayer addSublayer:dot];
     }
@@ -929,7 +966,8 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
 /// Reuse the existing canvas when the submitted data and projection are unchanged.
 - (NSArray *)pointRenderingInputs {
     return @[[NSValue valueWithCGRect:self.bounds], [NSValue valueWithUIEdgeInsets:self.contentInsets],
-             @(self.contentScaleFactor), @(_renderedRadius),
+             @(self.contentScaleFactor), @(_renderedRadius), @(_fixedRadius), @(_showsAxes),
+             @(_renderedShape), @(_renderedHoleRatio), _renderedMarkerColor,
              @[@(self.xDescTextFontSize), @(self.yDescTextFontSize), self.xAndYLineColor ?: NSNull.null],
              _renderedPoints, _renderedTicks, _renderedLevelValues, _renderedLevelColors,
              _renderedBubbleSizes ?: NSNull.null, _renderedTrendlineColor ?: NSNull.null, self.traitCollection];
@@ -941,12 +979,23 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     if (_hasRendered && !CGRectEqualToRect(_renderedBounds, self.bounds)) [self renderPoints];
 }
 
+/// Resolve the original marker colors again when the appearance changes.
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (_hasRendered && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous])
+            [self renderPoints];
+    }
+}
+
 /// Share the transform and radius calculation between sparse and dense rendering.
 - (CGRect)dotBoundsForPoint:(CGPoint)point index:(NSUInteger)index {
     if (!isfinite(point.x) || !isfinite(point.y)) return CGRectNull;
     CGFloat fraction = JHScatterFraction(point.y, _minY, _maxY);
     CGFloat radius;
-    if (_renderedBubbleSizes) {
+    if (_fixedRadius) {
+        radius = _bubbleInset;
+    } else if (_renderedBubbleSizes) {
         double size = [self bubbleSizeAtIndex:index];
         if (!size) return CGRectNull;
         radius = sqrt(size / _maxBubbleSize) * _bubbleInset;
@@ -964,16 +1013,18 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     NSMutableArray *colors = [NSMutableArray array];
     for (UIColor *color in _renderedLevelColors) [colors addObject:(__bridge id)color.CGColor];
     NSUInteger defaultIndex = colors.count;
-    [colors addObject:(__bridge id)UIColor.blueColor.CGColor];
-    NSMutableData *dots = [NSMutableData dataWithCapacity:_renderedPoints.count * sizeof(JHScatterDot)];
+    [colors addObject:(__bridge id)_renderedMarkerColor.CGColor];
+    NSMutableData *dots = [NSMutableData dataWithLength:_renderedPoints.count * sizeof(JHScatterDot)];
+    JHScatterDot *records = dots.mutableBytes;
+    NSUInteger count = 0;
     for (NSUInteger i = 0; i < _renderedPoints.count; i++) {
         CGPoint point = _renderedPoints[i].CGPointValue;
         CGRect bounds = [self dotBoundsForPoint:point index:i];
         if (CGRectIsNull(bounds)) continue;
-        JHScatterDot dot = {bounds, MIN(defaultIndex, [self levelIndexForValue:point.y]), i};
-        [dots appendBytes:&dot length:sizeof(dot)];
+        records[count++] = (JHScatterDot){bounds, MIN(defaultIndex, [self levelIndexForValue:point.y]), i};
     }
-    if (!dots.length) {
+    dots.length = count * sizeof(JHScatterDot);
+    if (!count) {
         _stampCache = nil;
         return;
     }
@@ -985,7 +1036,28 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         usesPattern |= CGColorGetPattern(color) != NULL;
     }
     NSUInteger rasterThreshold = _renderedRadius < 4 ? JHScatterSmallMarkerRasterThreshold : JHScatterRasterThreshold;
-    if (dots.length / sizeof(JHScatterDot) >= rasterThreshold && translucent && !usesPattern && colors.count <= 128) {
+    BOOL solid = !_renderedMarker.usesEvenOddFillRule && !translucent && !usesPattern && colors.count == 1;
+    // Simple polygons cost fewer path elements than cubic circles. Hollow markers require per-point filling.
+    if (_fixedRadius && solid && count < (_renderedMarker ? 2048 : 512)) {
+        _stampCache = nil;
+        CGMutablePathRef path = CGPathCreateMutable();
+        const JHScatterDot *marks = dots.bytes;
+        for (NSUInteger i = 0; i < count; i++) JHChartAppendMarker(path, _renderedMarker, marks[i].bounds);
+        CAShapeLayer *shape = [CAShapeLayer layer];
+        shape.path = path;
+        CGPathRelease(path);
+        shape.fillColor = (__bridge CGColorRef)colors.firstObject;
+        _pointsLayer = shape;
+        [self.layer addSublayer:shape];
+        return;
+    }
+    CGFloat scale = self.contentScaleFactor;
+    CGFloat pixels = self.bounds.size.width * self.bounds.size.height * scale * scale;
+    // Opaque bubble series use the same exact center and radius calculation as fixed circles.
+    BOOL directDiscs = count >= 512 && (_fixedRadius || _renderedBubbleSizes) && solid && !_renderedMarker &&
+                       _renderedRadius * scale <= JHScatterIntegralMaxRadius &&
+                      pixels > 0 && pixels <= JHScatterMaxDirectRasterPixels && JHMarkerColorsSupportRaster(colors);
+    if (directDiscs || (!_renderedMarker && count >= rasterThreshold && translucent && !usesPattern && colors.count <= 128)) {
         if (![_stampCache.colors isEqualToArray:colors]) {
             _stampCache = [JHScatterStampCache new];
             _stampCache.colors = colors;
@@ -1000,6 +1072,8 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
     layer.colors = colors;
     layer.dots = dots;
     layer.maxRadius = _renderedRadius;
+    layer.marker = _renderedMarker;
+    layer.directDiscs = directDiscs;
     layer.stampCache = _stampCache;
     _pointsLayer = layer;
     [self.layer addSublayer:layer];
@@ -1021,6 +1095,7 @@ static CGFloat JHScatterFraction(CGFloat value, CGFloat minimum, CGFloat maximum
         CGFloat limit = MIN(bestDistance, MAX(7, bounds.size.width / 2));
         if (fabs(dx) > limit || fabs(dy) > limit) continue;
         CGFloat distance = hypot(dx, dy);
+        if (_renderedShape == JHChartMarkerShapeSquare) distance = MAX(fabs(dx), fabs(dy));
         if (distance <= limit) {
             selected = dots ? dots[i].sourceIndex : i;
             bestDistance = distance;

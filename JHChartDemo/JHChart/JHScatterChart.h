@@ -12,6 +12,15 @@
 #import "JHChart.h"
 
 @interface JHScatterChart : JHChart
+/// Draw axis lines, ticks and their labels. Defaults to YES. Set before showAnimation.
+@property (nonatomic) BOOL showsAxes;
+/// A positive fixed radius enables signed scatter values and automatic X ticks. Bubble sizes take priority.
+@property (nonatomic) CGFloat markerRadius;
+@property (nonatomic) JHChartMarkerShape markerShape;
+/// Optional hollow center as a 0...0.95 size ratio for circles, squares, diamonds and triangles.
+@property (nonatomic) CGFloat markerHoleRatio;
+/// Default point color where no level color applies. Nil uses blue.
+@property (nonatomic, strong, nullable) UIColor *markerColor;
 
 
 

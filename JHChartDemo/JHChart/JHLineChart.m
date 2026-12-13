@@ -56,9 +56,8 @@ static CGFloat JHLineStepX(CGFloat start, CGFloat end, JHLineChartStepMode mode)
 }
 
 /// Compute a circular marker's bounds from its original point.
-static CGRect JHLineMarkerRect(CGPoint center) {
-    return CGRectMake(center.x - JHLineMarkerRadius, center.y - JHLineMarkerRadius,
-                      JHLineMarkerRadius * 2, JHLineMarkerRadius * 2);
+static CGRect JHLineMarkerRect(CGPoint center, CGFloat radius) {
+    return CGRectMake(center.x - radius, center.y - radius, radius * 2, radius * 2);
 }
 
 /// Store points as contiguous CGPoints so strokes, markers, and labels share the same coordinates.
@@ -104,10 +103,9 @@ static NSData *JHLineTickMagnitudes(NSArray *ticks, double minimum) {
 }
 
 /// Binary-search for the tick interval and interpolate. Beyond the valid ticks, extrapolate from the last interval.
-static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacing, NSData *ticks) {
+static CGFloat JHLineProjectedHeight(double value, double minimum, CGFloat spacing,
+                                     const double *magnitudes, NSUInteger count) {
     double magnitude = minimum > 0 ? MAX(minimum, value) : fabs(value);
-    const double *magnitudes = ticks.bytes;
-    NSUInteger count = ticks.length / sizeof(double);
     if (!count) return 0;
     BOOL truncated = isnan(magnitudes[count - 1]);
     if (truncated) count--;
@@ -121,6 +119,22 @@ static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacin
     double previous = first ? magnitudes[first - 1] : minimum;
     CGFloat height = (first + (magnitude - previous) / (magnitudes[first] - previous)) * spacing;
     return value < 0 ? -height : height;
+}
+
+/// Project a single value outside the series loop.
+static CGFloat JHLineHeightForValue(double value, double minimum, CGFloat spacing, NSData *ticks) {
+    return JHLineProjectedHeight(value, minimum, spacing, ticks.bytes, ticks.length / sizeof(double));
+}
+
+/// Copy the container once. Dates and numbers are immutable, while an edited label or numeric
+/// string must not move a previously submitted chart when it is resized.
+static NSArray *JHLineSnapshot(NSArray *input) {
+    if (!input.count) return @[];
+    Class mutableString = NSMutableString.class;
+    for (id value in input) {
+        if ([value isKindOfClass:mutableString]) return [[NSArray alloc] initWithArray:input copyItems:YES];
+    }
+    return [input copy];
 }
 
 @interface JHLineMarkerCache : NSObject
@@ -226,6 +240,8 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
 }
 
 @interface JHLineMarkerLayer : CALayer
+@property (nonatomic, strong) UIBezierPath *marker;
+@property (nonatomic) CGFloat radius;
 @property (nonatomic, copy) NSArray<NSData *> *series;
 @property (nonatomic, copy) NSArray *colors;
 @property (nonatomic, strong) JHLineMarkerCache *markerCache;
@@ -259,8 +275,8 @@ static CF_RETURNS_RETAINED CGImageRef JHLineRenderMarkers(JHLineMarkerCache *cac
         for (NSUInteger j = 0; j < count; j++) {
             CGPoint point = coordinates[j];
             if (!isfinite(point.y)) continue;
-            CGRect marker = JHLineMarkerRect(point);
-            if (CGRectIntersectsRect(clip, marker)) CGContextFillEllipseInRect(context, marker);
+            CGRect marker = JHLineMarkerRect(point, _radius);
+            if (CGRectIntersectsRect(clip, marker)) JHChartPaintMarker(context, _marker, marker);
         }
     }
 }
@@ -272,7 +288,55 @@ typedef struct {
     BOOL hasGap;
 } JHLineViewportBlock;
 
-@interface JHLineChart () <UIGestureRecognizerDelegate>
+@interface JHLineChart (Grid)
+- (void)drawGridInContext:(CGContextRef)context;
+- (NSArray *)gridInputs;
+- (BOOL)canRetainGridPaths;
+@end
+
+/// Keep the grid underneath all data series, with its own transparent backing surface.
+@interface JHLineGridLayer : CALayer
+@property (nonatomic, weak) JHLineChart *chart;
+@property (nonatomic, copy) NSArray *inputs;
+@end
+
+@implementation JHLineGridLayer
+/// Reuse a committed grid only if every layout and appearance input still matches.
+- (void)display {
+    NSArray *inputs = [_chart gridInputs];
+    if ((self.contents || self.sublayers.count) && [inputs isEqualToArray:_inputs]) return;
+    _inputs = inputs;
+    self.sublayers = nil;
+    if (inputs && [_chart canRetainGridPaths]) {
+        self.contents = nil;
+        [_chart drawGridInContext:NULL];
+    } else {
+        [super display];
+    }
+}
+
+/// Limit raster work to the label bounds when a compact chart is exported at a different scale.
+- (void)addTitle:(NSString *)text frame:(CGRect)frame font:(UIFont *)font color:(UIColor *)color {
+    if (CGRectIsEmpty(frame) || frame.size.height < font.lineHeight) return;
+    CATextLayer *label = [CATextLayer layer];
+    label.frame = frame;
+    label.contentsScale = self.contentsScale;
+    label.string = [[NSAttributedString alloc] initWithString:text
+        attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:color}];
+    label.truncationMode = kCATruncationEnd;
+    [self addSublayer:label];
+}
+
+/// Use the same tick positions and label collision rules as a normal chart draw.
+- (void)drawInContext:(CGContextRef)context {
+    UIGraphicsPushContext(context);
+    [_chart drawGridInContext:context];
+    UIGraphicsPopContext();
+}
+@end
+
+@interface JHLineChart () <UIGestureRecognizerDelegate, JHChartSeriesVisibility>
+@property (nonatomic, strong) JHLineGridLayer *gridLayer;
 
 @property (assign, nonatomic)   CGFloat  xLength;
 @property (assign , nonatomic)  CGFloat  yLength;
@@ -288,8 +352,7 @@ typedef struct {
 @property (nonatomic, copy) NSArray *displaySeries;
 @property (nonatomic, copy) NSArray *submittedLeftSeries;
 @property (nonatomic, copy) NSArray *submittedRightSeries;
-@property (nonatomic, strong) UIScrollView *legendScroll;
-@property (nonatomic, copy) NSArray *legendInputs;
+@property (nonatomic, strong) JHChartSeriesLegend *legendScroll;
 @property (nonatomic, strong) NSMutableArray *streamX;
 @property (nonatomic, strong) NSArray<NSMutableArray *> *streamSeries;
 @property (nonatomic, strong) CALayer *rangeLayer;
@@ -301,6 +364,8 @@ typedef struct {
 @property (nonatomic) NSUInteger renderGeneration;
 @property (nonatomic) CGRect renderedBounds;
 @property (nonatomic) CGFloat renderedScale;
+@property (nonatomic) CGFloat renderedMarkerRadius;
+@property (nonatomic, strong) UIBezierPath *renderedMarker;
 @property (nonatomic) BOOL customYScale;
 @property (nonatomic) BOOL drawingAxes;
 @property (nonatomic) double viewportStart;
@@ -329,7 +394,52 @@ typedef struct {
 @property (nonatomic,strong) NSMutableArray * layerArr;
 @end
 
+@interface JHLineChartGuide ()
+@property (nonatomic) BOOL vertical;
+@property (nonatomic) NSUInteger index;
+@property (nonatomic) double value;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, strong) UIColor *color;
+@end
+
+@implementation JHLineChartGuide
+/// Keep the title and tint stable if the caller edits its source string.
+- (instancetype)initWithTitle:(NSString *)title color:(UIColor *)color {
+    if ((self = [super init])) {
+        _title = [title copy];
+        _color = color;
+    }
+    return self;
+}
+
+/// Project a raw measurement on the same Y scale as the left series.
++ (instancetype)horizontalAtValue:(double)value title:(NSString *)title color:(UIColor *)color {
+    JHLineChartGuide *guide = [[self alloc] initWithTitle:title color:color];
+    guide.value = value;
+    return guide;
+}
+
+/// Follow a sample by original index even when the visible stroke is sampled.
++ (instancetype)verticalAtIndex:(NSUInteger)index title:(NSString *)title color:(UIColor *)color {
+    JHLineChartGuide *guide = [[self alloc] initWithTitle:title color:color];
+    guide.vertical = YES;
+    guide.index = index;
+    return guide;
+}
+@end
+
 @implementation JHLineChart
+
+/// Keep decorated charts on UIKit's normal drawing path.
++ (Class)layerClass {
+    return JHCanvasLayerClass(self, JHLineChart.class);
+}
+
+/// Do not allocate an empty bitmap behind the layer-rendered marks.
+- (BOOL)needsChartCanvas {
+    return (_showsAxes && !_gridLayer) || _referenceLineValue || _guides.count || _topDescription.length ||
+           _showPointDescription || _showValueLeadingLine;
+}
 
 @synthesize xValues = _xValues;
 @synthesize valueArr = _valueArr;
@@ -359,6 +469,7 @@ typedef struct {
 /// Configure default ticks, colors, and line rendering options.
 - (void)configureLineDefaults {
     self.backgroundColor = UIColor.whiteColor;
+    _markerRadius = JHLineMarkerRadius;
     _lineWidth = 0.5;
     _yLineDataArr = @[@"1",@"2",@"3",@"4",@"5",@"6",@"7"];
     _xLineDataArr = @[@"0",@"1",@"2",@"3",@"4",@"5",@"6",@"7"];
@@ -371,8 +482,9 @@ typedef struct {
     _valueLineColorArr = @[UIColor.redColor];
     _layerArr = [NSMutableArray array];
     _hasPoint = YES;
+    _showsAxes = YES;
     _showYLine = YES;
-    _yGridLinesDashed = YES;
+    _yGridLinesDashed = _xGridLinesDashed = YES;
     _referenceLineColor = UIColor.redColor;
     _showValueLeadingLine = YES;
     _valueFontSize = 8;
@@ -427,6 +539,8 @@ typedef struct {
     _accessibilitySampleIndex = -1;
     [self invalidateChartAccessibility];
     [self removePlottedSeries];
+    [_gridLayer removeFromSuperlayer];
+    _gridLayer = nil;
     [self updateSeriesLegend];
 }
 
@@ -554,6 +668,9 @@ typedef struct {
     double maximum = minimum;
     double reference = _referenceLineValue.doubleValue;
     if (_referenceLineValue && isfinite(reference)) maximum = MAX(maximum, signedAxis ? fabs(reference) : reference);
+    for (JHLineChartGuide *guide in _guides) {
+        if (!guide.vertical && isfinite(guide.value)) maximum = MAX(maximum, signedAxis ? fabs(guide.value) : guide.value);
+    }
     BOOL percent = stackedValues && _areaStacking == JHLineChartAreaStackingPercent;
     if (stackedValues) {
         for (NSData *data in stackedValues) {
@@ -705,11 +822,12 @@ typedef struct {
         CGPoint point = CGPointMake(x, y);
         if (_showYLevelLine && !right) {
             if (!originTick) {
-                [self drawLineWithContext:context andStarPoint:CGPointMake(left, y)
-                     andEndPoint:CGPointMake(left + _xLength, y) andIsDottedLine:_yGridLinesDashed andColor:self.xAndYLineColor];
+                [self drawGridLineWithContext:context andStarPoint:CGPointMake(left, y)
+                     andEndPoint:CGPointMake(left + _xLength, y) andIsDottedLine:_yGridLinesDashed
+                       andColor:_gridLineColor ?: self.xAndYLineColor];
             }
         } else {
-            [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(x + (right ? -3 : 3), y)
+            [self drawGridLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(x + (right ? -3 : 3), y)
                      andIsDottedLine:NO andColor:self.xAndYLineColor];
         }
         // Keep dense grid lines but thin numeric labels to leave space for endpoint readings.
@@ -717,9 +835,17 @@ typedef struct {
             (i + 1 < ticks.count && lastDistance - distance < labelSpacing))) continue;
         NSString *text = [self usesStackedAreas] && _areaStacking == JHLineChartAreaStackingPercent
             ? [NSString stringWithFormat:@"%.4g%%", [ticks[i] doubleValue]] : [ticks[i] description];
+        if (_yAxisLabelFormatter) text = _yAxisLabelFormatter([ticks[i] doubleValue], right);
+        if (!text.length) continue;
         CGSize size = [self sizeOfStringWithMaxSize:XORYLINEMAXSIZE textFont:self.yDescTextFontSize aimString:text];
-        [self drawText:text andContext:context atPoint:CGPointMake(right ? x + 3 : x - size.width - 3, y - size.height / 2)
-             WithColor:_xAndYNumberColor andFontSize:self.yDescTextFontSize];
+        CGPoint label = CGPointMake(right ? x + 3 : x - size.width - 3, y - size.height / 2);
+        if (context) {
+            [self drawText:text andContext:context atPoint:label WithColor:_xAndYNumberColor andFontSize:self.yDescTextFontSize];
+        } else {
+            UIFont *font = [UIFont systemFontOfSize:self.yDescTextFontSize];
+            CGRect rect = CGRectMake(label.x,label.y,ceil(size.width)+1,ceil(font.lineHeight)+1);
+            [_gridLayer addTitle:text frame:rect font:font color:_xAndYNumberColor];
+        }
         minimumLabelDistance = distance + labelSpacing;
     }
 }
@@ -762,7 +888,8 @@ typedef struct {
         CGRect frame = JHChartFrameInsideBounds(CGRectMake(point.x - width / 2, point.y + 2,
                                                           width, ceil(font.lineHeight)), self.bounds);
         if (CGRectGetMinX(frame) < previousEnd) return previousEnd;
-        [self drawBoundedAxisLabel:text frame:frame color:_xAndYNumberColor font:font context:context];
+        if (context) [self drawBoundedAxisLabel:text frame:frame color:_xAndYNumberColor font:font context:context];
+        else [_gridLayer addTitle:text frame:frame font:font color:_xAndYNumberColor];
         return CGRectGetMaxX(frame) + 2;
     }
 }
@@ -771,13 +898,26 @@ typedef struct {
 - (void)drawXTicksInContext:(CGContextRef)context {
     CGFloat labelEnd = -CGFLOAT_MAX, lastTickX = -CGFLOAT_MAX;
     NSRange range = [self viewportIndexesIncludingNeighbors:NO];
-    NSUInteger stride = (_enablesViewportInteraction || _continuousCoordinates)
-        ? MAX((NSUInteger)1, range.length / (NSUInteger)MAX(1, _xLength / 12)) : 1;
+    CGFloat spacing = (_enablesViewportInteraction || _continuousCoordinates) ? 12 : JHMinimumTickSpacing;
+    NSUInteger stride = MAX((NSUInteger)1, range.length / (NSUInteger)MAX(1, _xLength / spacing));
+    NSUInteger gridStride = _xGridLineCount ? MAX(1u, (NSUInteger)ceil(range.length / (double)_xGridLineCount)) : 1;
+    CGFloat top = CGRectGetMinY(self.bounds) + self.contentInsets.top;
+    NSUInteger nextGuide = range.location;
     for (NSUInteger i = range.location; i < NSMaxRange(range); i += stride) {
         CGPoint point = CGPointMake([self xForIndex:i], self.chartOrigin.y);
-        CGFloat nextLabelEnd = [self drawXLabel:[self displayLabelAtIndex:i] atPoint:point afterX:labelEnd context:context];
+        id label = _xAxisLabelFormatter ? _xAxisLabelFormatter(i, _xLabels[i]) : [self displayLabelAtIndex:i];
+        CGFloat nextLabelEnd = [[label description] length] ?
+            [self drawXLabel:label atPoint:point afterX:labelEnd context:context] : labelEnd;
+        if (_showXLevelLine && i >= nextGuide) {
+            nextGuide = i + gridStride;
+            if (!_showYLine || fabs(point.x - self.chartOrigin.x) > 0.5) {
+                [self drawGridLineWithContext:context andStarPoint:CGPointMake(point.x, top)
+                              andEndPoint:CGPointMake(point.x, top + _yLength) andIsDottedLine:_xGridLinesDashed
+                                 andColor:_gridLineColor ?: self.xAndYLineColor];
+            }
+        }
         if (!_showXDescVertical && (nextLabelEnd > labelEnd || point.x - lastTickX >= JHMinimumTickSpacing)) {
-            [self drawLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x, point.y - 3)
+            [self drawGridLineWithContext:context andStarPoint:point andEndPoint:CGPointMake(point.x, point.y - 3)
                      andIsDottedLine:NO andColor:self.xAndYLineColor];
             lastTickX = point.x;
         }
@@ -793,17 +933,93 @@ typedef struct {
 /// Draw the axes, ticks, and point labels for the current snapshot.
 - (void)drawChartContentInRect:(CGRect)rect {
     CGContextRef context = UIGraphicsGetCurrentContext();
-    CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left, right = left + _xLength;
+    CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left;
+    if (!_gridLayer) [self drawGridInContext:context];
+    if (_referenceLineValue) {
+        [self drawThreshold:_referenceLineValue.doubleValue title:_referenceLineTitle
+                      color:_referenceLineColor ?: UIColor.redColor context:context];
+    }
+    for (JHLineChartGuide *guide in _guides) {
+        if (guide.vertical) [self drawEventGuide:guide context:context];
+        else [self drawThreshold:guide.value title:guide.title color:guide.color context:context];
+    }
+    if (_topDescription.length && self.contentInsets.top > 0) {
+        [self drawText:_topDescription context:context atPoint:CGRectMake(left, CGRectGetMinY(self.bounds), MAX(0, _xLength), self.contentInsets.top)
+             WithColor:_xAndYNumberColor font:[UIFont systemFontOfSize:self.xDescTextFontSize]];
+    }
+    if (_isEndAnimation && (_showPointDescription || _showValueLeadingLine)) {
+        CGContextSaveGState(context);
+        if (_plotLayer) CGContextClipToRect(context, _plotLayer.frame);
+        [self drawPositionLineWithContext:context];
+        CGContextRestoreGState(context);
+    }
+}
+
+/// Use a bounded number of vector ticks for a small, fixed, unrotated category grid.
+- (BOOL)canRetainGridPaths {
+    return !_showXDescVertical && ![self hasNegativeX] && ![self hasNegativeY] && ![self hasRightAxis] &&
+           _xLabels.count <= 24 && [self ticksForSide:0].count <= 12;
+}
+
+/// Grid projection shares the tick layout with UIKit. A null context records the geometry once.
+- (void)drawGridLineWithContext:(CGContextRef)context andStarPoint:(CGPoint)start andEndPoint:(CGPoint)end
+                andIsDottedLine:(BOOL)dotted andColor:(UIColor *)color {
+    if (context) {
+        [self drawLineWithContext:context andStarPoint:start andEndPoint:end andIsDottedLine:dotted andColor:color];
+        return;
+    }
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    [path moveToPoint:start];
+    [path addLineToPoint:end];
+    CAShapeLayer *rule = [CAShapeLayer layer];
+    rule.path = path.CGPath;
+    rule.strokeColor = color.CGColor;
+    rule.fillColor = nil;
+    rule.lineWidth = _lineWidth;
+    if (dotted) rule.lineDashPattern = @[@1.5,@2];
+    [_gridLayer addSublayer:rule];
+}
+
+/// Resolve both axes from the submitted bounds, irrespective of the type of drawing surface.
+- (void)drawGridInContext:(CGContextRef)context {
+    CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left;
     CGFloat top = CGRectGetMinY(self.bounds) + self.contentInsets.top;
+    [self drawAxesInContext:context left:left right:left + _xLength top:top];
+}
+
+/// Only cache fixed category grids. Date labels, caller formatters and viewports can change independently.
+- (NSArray *)gridInputs {
+    if (_continuousCoordinates || _enablesViewportInteraction || _xAxisLabelFormatter || _yAxisLabelFormatter ||
+        _xLabels.count > 1024 || !_xLabels || !_displayYTicks) return nil;
+    id empty = NSNull.null;
+    return @[_xLabels, _displayYTicks, self.traitCollection, [NSValue valueWithCGRect:self.bounds],
+             [NSValue valueWithUIEdgeInsets:self.contentInsets], [NSValue valueWithCGPoint:self.chartOrigin],
+             @(_xLength), @(_yLength), @(_perXLen), @(_leftXCount), @(_lineChartQuadrantType), @(_lineType),
+             @(_showYLine), @([self hasRightAxis]), @([self scaleMinimum]), @(_areaStacking), @(_showsAxes),
+             @(_showYLevelLine), @(_showXLevelLine), @(_xGridLineCount), @(_xGridLinesDashed), @(_yGridLinesDashed),
+             @(_showXDescVertical), @(_xDescriptionAngle), @(_xDescMaxWidth), @(_lineWidth), @(self.contentScaleFactor),
+             @(self.xDescTextFontSize), @(self.yDescTextFontSize), self.xAndYLineColor ?: empty,
+             _gridLineColor ?: empty, _xAndYNumberColor ?: empty];
+}
+
+/// Invalidate the separate grid on style changes as well as direct UIKit redraws.
+- (void)setNeedsDisplay {
+    [_gridLayer setNeedsDisplay];
+    [super setNeedsDisplay];
+}
+
+/// Axis visibility is independent of reference guides, point values and touch interaction.
+- (void)drawAxesInContext:(CGContextRef)context left:(CGFloat)left right:(CGFloat)right top:(CGFloat)top {
+    if (!_showsAxes) return;
     _drawingAxes = YES;
-    [self drawLineWithContext:context andStarPoint:CGPointMake(left, self.chartOrigin.y) andEndPoint:CGPointMake(right, self.chartOrigin.y)
+    [self drawGridLineWithContext:context andStarPoint:CGPointMake(left, self.chartOrigin.y) andEndPoint:CGPointMake(right, self.chartOrigin.y)
              andIsDottedLine:NO andColor:self.xAndYLineColor];
     if (_showYLine) {
-        [self drawLineWithContext:context andStarPoint:CGPointMake(self.chartOrigin.x, top + _yLength)
+        [self drawGridLineWithContext:context andStarPoint:CGPointMake(self.chartOrigin.x, top + _yLength)
              andEndPoint:CGPointMake(self.chartOrigin.x, top) andIsDottedLine:NO andColor:self.xAndYLineColor];
     }
     if ([self hasRightAxis]) {
-        [self drawLineWithContext:context andStarPoint:CGPointMake(right, self.chartOrigin.y)
+        [self drawGridLineWithContext:context andStarPoint:CGPointMake(right, self.chartOrigin.y)
              andEndPoint:CGPointMake(right, top) andIsDottedLine:NO andColor:self.xAndYLineColor];
     }
     [self drawXTicksInContext:context];
@@ -812,24 +1028,29 @@ typedef struct {
         [self drawYTicks:[self ticksForSide:1] right:[self hasRightAxis] descending:[self hasNegativeY] context:context];
     }
     _drawingAxes = NO;
-    [self drawReferenceLineInContext:context];
-    if (_topDescription.length && self.contentInsets.top > 0) {
-        [self drawText:_topDescription context:context atPoint:CGRectMake(left, CGRectGetMinY(self.bounds), MAX(0, _xLength), self.contentInsets.top)
-             WithColor:_xAndYNumberColor font:[UIFont systemFontOfSize:self.xDescTextFontSize]];
-    }
-    if (_isEndAnimation) {
-        CGContextSaveGState(context);
-        if (_plotLayer) CGContextClipToRect(context, _plotLayer.frame);
-        [self drawPositionLineWithContext:context];
-        CGContextRestoreGState(context);
+}
+
+/// Place a category event inside the current viewport and keep its caption within the plot.
+- (void)drawEventGuide:(JHLineChartGuide *)guide context:(CGContextRef)context {
+    if (guide.index >= _xLabels.count) return;
+    CGRect plot = [self selectionPlot];
+    CGFloat x = [self xForIndex:guide.index];
+    if (CGRectIsEmpty(plot) || !isfinite(x) || x < CGRectGetMinX(plot) || x > CGRectGetMaxX(plot)) return;
+    [self drawLineWithContext:context andStarPoint:CGPointMake(x, CGRectGetMinY(plot))
+                  andEndPoint:CGPointMake(x, CGRectGetMaxY(plot)) andIsDottedLine:YES andColor:guide.color];
+    if (guide.title.length) {
+        UIFont *font = [UIFont systemFontOfSize:_valueFontSize];
+        CGRect caption = CGRectMake(x + 3, CGRectGetMinY(plot), ceil([guide.title sizeWithAttributes:@{NSFontAttributeName:font}].width),
+                                    ceil(font.lineHeight));
+        [self drawBoundedAxisLabel:guide.title frame:JHChartFrameInsideBounds(caption,plot)
+                             color:guide.color font:font context:context];
     }
 }
 
 /// Use the data point transform for the reference line and omit it outside explicit tick bounds.
-- (void)drawReferenceLineInContext:(CGContextRef)context {
-    double value = _referenceLineValue.doubleValue;
+- (void)drawThreshold:(double)value title:(NSString *)title color:(UIColor *)color context:(CGContextRef)context {
     double minimum = [self scaleMinimum];
-    if (!_referenceLineValue || !isfinite(value) || (value < minimum && ![self hasNegativeY])) return;
+    if (!isfinite(value) || (value < minimum && ![self hasNegativeY])) return;
     BOOL negative = [self hasNegativeY] && value < 0;
     if (value < 0 && !negative) return;
     NSArray *ticks = [self ticksForSide:negative ? 1 : 0];
@@ -837,13 +1058,12 @@ typedef struct {
     CGFloat height = JHLineHeightForValue(value, minimum, [self spacingForTicks:ticks], JHLineTickMagnitudes(ticks, minimum));
     CGFloat y = self.chartOrigin.y - height;
     CGFloat left = CGRectGetMinX(self.bounds) + self.contentInsets.left, right = left + _xLength;
-    UIColor *color = _referenceLineColor ?: UIColor.redColor;
     [self drawLineWithContext:context andStarPoint:CGPointMake(left, y)
                   andEndPoint:CGPointMake(right, y) andIsDottedLine:YES andColor:color];
-    if (_referenceLineTitle.length) {
+    if (title.length) {
         CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(MAX(0, _xLength), 30)
-                                       textFont:_valueFontSize aimString:_referenceLineTitle];
-        [self drawText:_referenceLineTitle andContext:context atPoint:CGPointMake(right - ceil(size.width), MAX(0, y - size.height - 2))
+                                       textFont:_valueFontSize aimString:title];
+        [self drawText:title andContext:context atPoint:CGPointMake(right - ceil(size.width), MAX(0, y - size.height - 2))
              WithColor:color andFontSize:_valueFontSize];
     }
 }
@@ -925,7 +1145,11 @@ typedef struct {
     if (_sampledViewport && !_viewportRawValues) [self prepareViewportExtrema];
     NSMutableArray<NSData *> *pointSeries = [NSMutableArray arrayWithCapacity:_displaySeries.count];
     NSMutableArray<NSData *> *stackedBases = stackedValues ? [NSMutableArray arrayWithCapacity:_displaySeries.count] : nil;
-    CGFloat originY = self.chartOrigin.y;
+    CGPoint origin = self.chartOrigin;
+    CGFloat originY = origin.y;
+    BOOL uniformX = !_continuousCoordinates && !_enablesViewportInteraction && ![self hasNegativeX];
+    const double *upperValues = upperTicks.bytes, *otherValues = otherTicks.bytes;
+    NSUInteger upperCount = upperTicks.length / sizeof(double), otherCount = otherTicks.length / sizeof(double);
     for (NSUInteger m = 0; m < _displaySeries.count; m++) {
         NSArray *series = _displaySeries[m];
         NSUInteger limit = MIN(series.count, NSMaxRange(viewport));
@@ -940,15 +1164,23 @@ typedef struct {
         NSMutableData *bases = stackedValues ? [NSMutableData dataWithLength:(limit - start) * sizeof(JHLineStackedBase)] : nil;
         JHLineStackedBase *base = bases.mutableBytes;
         BOOL rightSeries = m >= _leftSeriesCount;
+        // The immutable submitted series owns the objects throughout this pass. Fetch a batch at a time
+        // to avoid an autoreleased Objective-C object lookup at every coordinate.
+        __unsafe_unretained id batch[128];
+        id missing = NSNull.null;
         for (NSUInteger i = start; i < limit; i++) {
-            double value = values ? values[i].top : JHLineSampleValue(series[i]);
+            NSUInteger slot = (i - start) % 128;
+            if (!slot && !values) [series getObjects:batch range:NSMakeRange(i, MIN(128u,limit-i))];
+            double value = values ? values[i].top : (batch[slot] == missing ? NAN : [batch[slot] doubleValue]);
             BOOL secondAxis = rightSeries || (hasNegativeY && value < 0);
-            CGFloat y = isfinite(value) ? originY - JHLineHeightForValue(value, minimum,
-                secondAxis ? otherSpacing : upperSpacing, secondAxis ? otherTicks : upperTicks) : NAN;
-            coordinates[i - start] = CGPointMake([self xForIndex:i], y);
+            CGFloat y = isfinite(value) ? originY - JHLineProjectedHeight(value, minimum,
+                secondAxis ? otherSpacing : upperSpacing, secondAxis ? otherValues : upperValues,
+                secondAxis ? otherCount : upperCount) : NAN;
+            CGFloat x = uniformX ? origin.x + i * _perXLen : [self xForIndex:i];
+            coordinates[i - start] = CGPointMake(x, y);
             if (base) {
-                CGFloat above = originY - JHLineHeightForValue(values[i].positiveBase, minimum, upperSpacing, upperTicks);
-                CGFloat below = originY - JHLineHeightForValue(values[i].negativeBase, minimum, otherSpacing, otherTicks);
+                CGFloat above = originY - JHLineProjectedHeight(values[i].positiveBase, minimum, upperSpacing, upperValues, upperCount);
+                CGFloat below = originY - JHLineProjectedHeight(values[i].negativeBase, minimum, otherSpacing, otherValues, otherCount);
                 base[i - start] = (JHLineStackedBase){above, below, values[i].amount};
             }
         }
@@ -968,9 +1200,9 @@ typedef struct {
 /// Generate one consistent snapshot of positions, data, and ticks for updates and streaming batches.
 - (void)submitLineDataWithDuration:(NSTimeInterval)duration {
     [self prepareContinuousAxis];
-    _xLabels = _streamX && _continuousCoordinates ? _streamX : [[NSArray alloc] initWithArray:[self currentXLabels] ?: @[] copyItems:YES];
+    _xLabels = _streamX && _continuousCoordinates ? _streamX : JHLineSnapshot([self currentXLabels]);
     _displayXOverrides = _continuousCoordinates && _hasExplicitXLabels && _xLineDataArr.count == _xLabels.count
-        ? [[NSArray alloc] initWithArray:_xLineDataArr copyItems:YES] : nil;
+        ? JHLineSnapshot(_xLineDataArr) : nil;
     _leftXCount = [self hasNegativeX] && _xLabels.count ? [_xLineDataArr[0] count] : 0;
     _submittedLeftSeries = _streamSeries ?: [self snapshotSeries:_valueArr];
     _submittedRightSeries = [self hasRightAxis] ? [self snapshotSeries:_valueBaseRightYLineArray] : @[];
@@ -980,7 +1212,7 @@ typedef struct {
 /// Freeze nested arrays and strings that the caller may still edit.
 - (NSArray *)snapshotSeries:(NSArray *)input {
     NSMutableArray *series = [NSMutableArray arrayWithCapacity:input.count];
-    for (NSArray *samples in input) [series addObject:[[NSArray alloc] initWithArray:samples copyItems:YES]];
+    for (NSArray *samples in input) [series addObject:JHLineSnapshot(samples)];
     return series;
 }
 
@@ -1002,6 +1234,17 @@ typedef struct {
     [self updateSeriesLegend];
     [self renderLineWithDuration:duration];
     [self reloadOverlays];
+}
+
+/// Refresh retained layers that resolve dynamic line and grid colors into CGColor values.
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (_pointSeries && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]) {
+            _viewportDirty = YES;
+            [self setNeedsLayout];
+        }
+    }
 }
 
 /// Reproject submitted data on first layout and resize without restarting animations.
@@ -1029,6 +1272,8 @@ typedef struct {
     [self removePlottedSeries];
     _renderedBounds = self.bounds;
     _renderedScale = self.contentScaleFactor;
+    _renderedMarkerRadius = _markerRadius > 0 && _markerRadius <= CGFLOAT_MAX / 2 ? _markerRadius : JHLineMarkerRadius;
+    _renderedMarker = JHChartMarkerTemplate(_markerShape, _markerHoleRatio);
     [self configChartXAndYLength];
     [self configChartOrigin];
     NSArray<NSData *> *stackedValues = _cachedViewportStacks;
@@ -1038,7 +1283,7 @@ typedef struct {
         _plotLayer.frame = plot;
         _plotLayer.bounds = plot;
         _plotLayer.masksToBounds = YES;
-        [self.layer insertSublayer:_plotLayer atIndex:0];
+        [self.layer insertSublayer:_plotLayer atIndex:_gridLayer ? 1 : 0];
     }
     [self configValueDataArrayWithStack:stackedValues];
     [self drawSelectedRange];
@@ -1053,6 +1298,22 @@ typedef struct {
     }
     for (NSUInteger i = 0; i < _pointSeries.count; i++) {
         [self drawPathWithPoints:_pointSeries[i] index:i duration:duration stackSelection:stackSelection];
+    }
+    if (_showsAxes && (_showYLevelLine || _showXLevelLine) && !_showPointDescription && !_showValueLeadingLine &&
+        !self.observesChartEvents && self.class == JHLineChart.class) {
+        if (!_gridLayer) {
+            _gridLayer = [JHLineGridLayer layer];
+            _gridLayer.zPosition = -1;
+            _gridLayer.masksToBounds = YES;
+            _gridLayer.chart = self;
+            [self.layer insertSublayer:_gridLayer atIndex:0];
+        }
+        _gridLayer.frame = self.bounds;
+        _gridLayer.bounds = self.bounds;
+        _gridLayer.contentsScale = self.contentScaleFactor;
+    } else {
+        [_gridLayer removeFromSuperlayer];
+        _gridLayer = nil;
     }
     [CATransaction commit];
     if (duration <= 0) [self drawPoint];
@@ -1091,13 +1352,40 @@ typedef struct {
         const CGPoint *coordinates = points.bytes;
         CGFloat scale = MAX(1, _renderedScale);
         NSMutableData *selection = nil;
-        if (count && JHPathShouldSample(count, coordinates[count - 1].x - coordinates[0].x, scale)) {
+        CGFloat span = count ? fabs(coordinates[count - 1].x - coordinates[0].x) : 0;
+        BOOL limited = _maximumRenderedPoints && count > MAX(4u,_maximumRenderedPoints) && span > 0;
+        if (limited || JHPathShouldSample(count, span, scale)) {
+            // First, last, high and low retain each bucket's chronological shape.
+            if (limited) scale = MIN(scale, nextafter(2.0 * MAX(1u,_maximumRenderedPoints / 4), 0) / span);
             selection = [NSMutableData dataWithLength:count];
             JHLineKeepPathPoints(points, nil, scale, selection);
         }
         [self buildLinePath:path area:area points:points selection:selection.bytes stepMode:stepMode];
     }
     [self addStroke:path area:area series:index duration:duration];
+}
+
+/// Extend a straight stroke while its slope stays within every skipped vertex's vertical error bound.
+/// Preserve local extrema, gaps and repeated X coordinates. Hit tests keep the original points.
+static NSUInteger JHLineStraightEnd(const CGPoint *points, NSUInteger start, NSUInteger count, CGFloat tolerance) {
+    CGPoint origin = points[start];
+    CGFloat low = -INFINITY, high = INFINITY;
+    CGFloat direction = 0;
+    NSUInteger last = start;
+    for (NSUInteger i = start + 1; i < count; i++) {
+        CGPoint next = points[i];
+        if (!isfinite(next.y) || next.x <= points[last].x) break;
+        CGFloat dy = next.y - points[last].y;
+        if ((dy > 0 && direction < 0) || (dy < 0 && direction > 0)) break;
+        CGFloat dx = next.x - origin.x;
+        CGFloat slope = (next.y - origin.y) / dx;
+        if (slope < low || slope > high) break;
+        low = MAX(low, slope - tolerance / dx);
+        high = MIN(high, slope + tolerance / dx);
+        if (dy != 0) direction = dy;
+        last = i;
+    }
+    return MAX(start + 1, last);
 }
 
 /// Draw ordinary lines and areas from the existing baseline, splitting segments at missing values.
@@ -1107,6 +1395,8 @@ typedef struct {
     CGFloat scale = MAX(1, self.contentScaleFactor);
     const CGPoint *coordinates = points.bytes;
     NSUInteger count = JHLinePointCount(points);
+    BOOL simplify = !keep && !_pathCurve && stepMode == JHLineChartStepModeNone && count >= 512 &&
+                    !_lineDashPatterns.count && fabs(coordinates[count - 1].x - coordinates[0].x) * scale <= 4 * count;
     NSUInteger i = 0;
     while (i < count) {
         CGPoint start = coordinates[i++];
@@ -1118,6 +1408,10 @@ typedef struct {
             CGPoint point = coordinates[i];
             if (!isfinite(point.y)) break;
             if (keep && !keep[i]) continue;
+            if (simplify) {
+                i = JHLineStraightEnd(coordinates, i - 1, count, 0.25 / scale);
+                point = coordinates[i];
+            }
             [self appendSegment:run from:previous to:point scale:scale stepMode:stepMode];
             previous = point;
         }
@@ -1191,6 +1485,32 @@ typedef struct {
     }
 }
 
+/// Color an existing shape with a gradient while retaining its stroke animation or area reveal as the mask.
+- (void)mountShape:(CAShapeLayer *)shape gradients:(NSArray<NSArray<UIColor *> *> *)gradients
+            index:(NSUInteger)index vertical:(BOOL)vertical {
+    NSArray *colors = index < gradients.count ? gradients[index] : nil;
+    CALayer *layer = shape;
+    if (colors.count >= 2) {
+        NSMutableArray *stops = [NSMutableArray arrayWithCapacity:colors.count];
+        for (UIColor *color in colors) [stops addObject:(__bridge id)color.CGColor];
+        CAGradientLayer *gradient = [CAGradientLayer layer];
+        gradient.frame = self.bounds;
+        gradient.colors = stops;
+        if (!vertical) {
+            gradient.startPoint = CGPointMake(0,0.5);
+            gradient.endPoint = CGPointMake(1,0.5);
+        }
+        shape.bounds = self.bounds;
+        shape.frame = gradient.bounds;
+        if (vertical) shape.fillColor = UIColor.blackColor.CGColor;
+        else shape.strokeColor = UIColor.blackColor.CGColor;
+        gradient.mask = shape;
+        layer = gradient;
+    }
+    [(_plotLayer ?: self.layer) addSublayer:layer];
+    [_layerArr addObject:layer];
+}
+
 /// Apply colors and existing animations to the path and preserve the layer lifecycle across render modes.
 - (void)addStroke:(UIBezierPath *)path area:(UIBezierPath *)area series:(NSUInteger)index duration:(NSTimeInterval)duration {
     if (path.empty) return;
@@ -1206,15 +1526,26 @@ typedef struct {
             delay.duration = duration;
             [fill addAnimation:delay forKey:@"waitForStroke"];
         }
-        [(_plotLayer ?: self.layer) addSublayer:fill];
-        [_layerArr addObject:fill];
+        [self mountShape:fill gradients:_areaGradientColors index:index vertical:YES];
     }
     CAShapeLayer *stroke = [CAShapeLayer layer];
     stroke.path = path.CGPath;
-    stroke.fillColor = UIColor.clearColor.CGColor;
+    // A stroke has no interior. Avoid closing and filling the path during bitmap composition.
+    stroke.fillColor = nil;
     UIColor *color = [self colorForLineSeries:index];
     stroke.strokeColor = color.CGColor;
     stroke.lineWidth = _animationPathWidth > 0 ? _animationPathWidth : 2;
+    if (index < _lineDashPatterns.count) {
+        NSArray *pattern = _lineDashPatterns[index];
+        for (NSNumber *length in pattern) {
+            if (!(length.doubleValue > 0) || !isfinite(length.doubleValue)) {
+                NSLog(@"JHLineChart: invalid dash length at series %lu", (unsigned long)index);
+                pattern = nil;
+                break;
+            }
+        }
+        if (pattern.count) stroke.lineDashPattern = pattern;
+    }
     if (duration > 0) {
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"strokeEnd"];
         animation.fromValue = @0;
@@ -1222,8 +1553,7 @@ typedef struct {
         animation.duration = duration;
         [stroke addAnimation:animation forKey:@"strokeEnd"];
     }
-    [(_plotLayer ?: self.layer) addSublayer:stroke];
-    [_layerArr addObject:stroke];
+    [self mountShape:stroke gradients:_lineGradientColors index:index vertical:NO];
 }
 
 /// Place all point markers together when the current animation finishes.
@@ -1240,6 +1570,8 @@ typedef struct {
 - (void)addMarkerLayerInArea:(CGRect)area colors:(NSArray *)colors scale:(CGFloat)scale {
     JHLineMarkerLayer *layer = [JHLineMarkerLayer layer];
     layer.series = _pointSeries;
+    layer.marker = _renderedMarker;
+    layer.radius = _renderedMarkerRadius;
     layer.colors = colors;
     layer.markerCache = _markerCache;
     layer.frame = area;
@@ -1286,7 +1618,7 @@ typedef struct {
         for (NSUInteger i = 0; i < count; i++) {
             CGPoint point = coordinates[i];
             if (!isfinite(point.y)) continue;
-            CGRect marker = JHLineMarkerRect(point);
+            CGRect marker = JHLineMarkerRect(point, _renderedMarkerRadius);
             if (clips && !CGRectIntersectsRect(bounds, marker)) continue;
             visibleCount++;
             area = CGRectUnion(area, marker);
@@ -1303,7 +1635,8 @@ typedef struct {
         UIColor *color = i < _pointColorArr.count ? _pointColorArr[i] : UIColor.orangeColor;
         [colors addObject:(__bridge id)color.CGColor];
     }
-    if (visibleCount >= JHLineMarkerRasterThreshold && scale <= 3 && floor(scale) == scale) {
+    if (!_renderedMarker && _renderedMarkerRadius == JHLineMarkerRadius &&
+        visibleCount >= JHLineMarkerRasterThreshold && scale <= 3 && floor(scale) == scale) {
         if (_markerCache.scale != scale || ![_markerCache.colors isEqualToArray:colors]) {
             _markerCache = JHMarkerColorsSupportRaster(colors) ?
                 [[JHLineMarkerCache alloc] initWithColors:colors scale:scale] : nil;
@@ -1321,7 +1654,8 @@ typedef struct {
         NSData *points = _pointSeries[i];
         const CGPoint *coordinates = points.bytes;
         NSUInteger count = JHLinePointCount(points);
-        if (count >= JHDenseLineMarkerCount && CGColorGetAlpha(color.CGColor) == 1) {
+        if (!_renderedMarker.usesEvenOddFillRule && count >= JHDenseLineMarkerCount &&
+            CGColorGetAlpha(color.CGColor) == 1 && !CGColorGetPattern(color.CGColor)) {
             [self drawCombinedMarkers:points color:color];
             continue;
         }
@@ -1329,9 +1663,9 @@ typedef struct {
             CGPoint center = coordinates[j];
             if (!isfinite(center.y)) continue;
             CAShapeLayer *marker = [CAShapeLayer layer];
-            marker.bounds = CGRectMake(0, 0, JHLineMarkerRadius * 2, JHLineMarkerRadius * 2);
+            marker.bounds = CGRectMake(0, 0, _renderedMarkerRadius * 2, _renderedMarkerRadius * 2);
             marker.position = center;
-            marker.path = [UIBezierPath bezierPathWithOvalInRect:marker.bounds].CGPath;
+            JHChartSetMarker(marker, _renderedMarker, marker.bounds);
             marker.fillColor = color.CGColor;
             [(_plotLayer ?: self.layer) addSublayer:marker];
             [_layerArr addObject:marker];
@@ -1347,7 +1681,7 @@ typedef struct {
     for (NSUInteger i = 0; i < count; i++) {
         CGPoint point = coordinates[i];
         if (!isfinite(point.y)) continue;
-        CGPathAddEllipseInRect(path, NULL, JHLineMarkerRect(point));
+        JHChartAppendMarker(path, _renderedMarker, JHLineMarkerRect(point, _renderedMarkerRadius));
     }
     if (CGPathIsEmpty(path)) {
         CGPathRelease(path);
@@ -1402,7 +1736,10 @@ typedef struct {
             }
             if (_showPointDescription) {
                 NSUInteger index = _firstDataIndex + i;
-                NSString *label = [NSString stringWithFormat:@"(%@,%@)", [self displayLabelAtIndex:index], _displaySeries[m][index]];
+                id value = _displaySeries[m][index];
+                NSString *label = _pointLabelFormatter ? _pointLabelFormatter(m, index, [value doubleValue]) :
+                    [NSString stringWithFormat:@"(%@,%@)", [self displayLabelAtIndex:index], value];
+                if (!label.length) continue;
                 CGSize size = [self sizeOfStringWithMaxSize:CGSizeMake(100, 25) textFont:_valueFontSize aimString:label];
                 UIColor *color = m < _pointNumberColorArr.count ? _pointNumberColorArr[m] : UIColor.orangeColor;
                 CGRect rect = [self labelRectForPoint:p size:size occupied:occupied];
@@ -1628,7 +1965,7 @@ typedef struct {
         _selectionGuide = [CAShapeLayer layer];
         _selectionGuide.zPosition = 2;
         _selectionGuide.strokeColor = UIColor.grayColor.CGColor;
-        _selectionGuide.fillColor = UIColor.clearColor.CGColor;
+        _selectionGuide.fillColor = nil;
         _selectionGuide.lineDashPattern = @[@3, @3];
         _selectionText = [CATextLayer layer];
         _selectionText.zPosition = 2;
@@ -1664,11 +2001,27 @@ typedef struct {
     [CATransaction commit];
 }
 
+/// For narrow cubic strokes sample t = 1/8, 3/8, 5/8, 7/8. At equal Y the maximum horizontal
+/// error is below 0.045 times the segment width, or half a device pixel for widths up to eleven.
+static void JHAppendNarrowCubic(UIBezierPath *path, CGPoint start, CGPoint end) {
+    CGFloat dx = end.x - start.x, dy = end.y - start.y;
+    [path addLineToPoint:CGPointMake(start.x + dx * (85.0/512), start.y + dy * (11.0/256))];
+    [path addLineToPoint:CGPointMake(start.x + dx * (207.0/512), start.y + dy * (81.0/256))];
+    [path addLineToPoint:CGPointMake(end.x - dx * (207.0/512), end.y - dy * (81.0/256))];
+    [path addLineToPoint:CGPointMake(end.x - dx * (85.0/512), end.y - dy * (11.0/256))];
+    [path addLineToPoint:end];
+}
+
 /// Place the step transition at the left edge, midpoint, or right edge.
 - (void)appendSegment:(UIBezierPath *)path from:(CGPoint)start to:(CGPoint)end
                 scale:(CGFloat)scale stepMode:(JHLineChartStepMode)stepMode {
     if (stepMode == JHLineChartStepModeNone) {
-        JHPathAppendSegment(path, start, end, _pathCurve, scale);
+        CGFloat width = fabs(end.x - start.x) * scale;
+        if (_pathCurve && width > 5.8 && width <= 11) {
+            JHAppendNarrowCubic(path, start, end);
+        } else {
+            JHPathAppendSegment(path, start, end, _pathCurve, scale);
+        }
         return;
     }
     CGFloat x = JHLineStepX(start.x, end.x, stepMode);
@@ -2051,8 +2404,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
 /// Provide separate legend buttons that support both touch and VoiceOver.
 - (UIScrollView *)seriesLegendView {
     if (!_legendScroll) {
-        _legendScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
-        _legendScroll.showsHorizontalScrollIndicator = NO;
+        _legendScroll = [[JHChartSeriesLegend alloc] initWithChart:self];
         [self updateSeriesLegend];
     }
     return _legendScroll;
@@ -2063,44 +2415,7 @@ static double JHLineDomainValue(id value, BOOL dates) {
     if (!_legendScroll) return;
     NSMutableArray *style = [NSMutableArray arrayWithCapacity:_displaySeries.count];
     for (NSUInteger i = 0; i < _displaySeries.count; i++) [style addObject:@[[self nameForSeries:i], [self colorForLineSeries:i]]];
-    NSArray *inputs = @[style, _hiddenSeriesIndexes ?: [NSIndexSet indexSet]];
-    if ([_legendInputs isEqualToArray:inputs]) return;
-    _legendInputs = inputs;
-    for (UIView *view in _legendScroll.subviews.copy) [view removeFromSuperview];
-    CGFloat x = 0;
-    for (NSUInteger i = 0; i < _displaySeries.count; i++) {
-        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-        button.tag = i;
-        if (@available(iOS 8.2, *)) {
-            button.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-        } else {
-            button.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-        }
-        NSString *name = [self nameForSeries:i];
-        NSString *label = [@"●  " stringByAppendingString:name];
-        BOOL hidden = [_hiddenSeriesIndexes containsIndex:i];
-        [button setTitle:label forState:UIControlStateNormal];
-        [button setTitleColor:[self colorForLineSeries:i] forState:UIControlStateNormal];
-        button.alpha = hidden ? 0.45 : 1;
-        button.accessibilityLabel = name;
-        button.accessibilityValue = hidden ? NSLocalizedString(@"Hidden", nil) : NSLocalizedString(@"Visible", nil);
-        [button addTarget:self action:@selector(toggleLegendSeries:) forControlEvents:UIControlEventTouchUpInside];
-        CGFloat width = MAX(44, ceil([label sizeWithAttributes:@{NSFontAttributeName:button.titleLabel.font}].width) + 20);
-        button.frame = CGRectMake(x, 0, width, 44);
-        [_legendScroll addSubview:button];
-        x += width;
-    }
-    _legendScroll.contentSize = CGSizeMake(x, 44);
-}
-
-/// Apply toggles through the same public visibility property.
-- (void)toggleLegendSeries:(UIButton *)button {
-    NSMutableIndexSet *hidden = [_hiddenSeriesIndexes mutableCopy] ?: [NSMutableIndexSet indexSet];
-    if ([hidden containsIndex:button.tag]) [hidden removeIndex:button.tag];
-    else [hidden addIndex:button.tag];
-    self.hiddenSeriesIndexes = hidden;
-    if (self.observesChartEvents) [self emitChartEvent:JHChartEventLegend
-        details:@{@"source":@"series", @"index":@(button.tag), @"hidden":@([hidden containsIndex:button.tag])}];
+    [_legendScroll updateItems:style];
 }
 
 /// Reproject visible series and update automatic axes and stack totals when the legend changes.

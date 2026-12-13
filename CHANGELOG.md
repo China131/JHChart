@@ -2,11 +2,16 @@
 
 [README](README.md) · [GitHub Releases](https://github.com/China131/JHChart/releases)
 
-## Unreleased
+## 2.6.0 (2026-12-13)
 
-- Added [custom overlays](docs/chart-overlays.md) across all 40 chart classes. Attach UIKit views to nine fixed positions or to data, including candle time and price. Use the optional JHChartSwiftUI product for SwiftUI content.
+- Added [combined charts](docs/chart-styles.md#combined-series) with bars, lines, scatter, bubbles and candlesticks on one scale. The interactive legend filters series while preserving the original data for export.
+- Added [SwiftUI chart views](docs/chart-styles.md#swiftui), progress rings with individual targets, signed stacks, gradients, marker shapes, reference lines and formatted values. The demo includes six new styling and composition examples.
+- Improved rendering for dense lines, columns, scatter plots, bubbles and financial data. Added a [performance report](benchmarks/peers/results/REPORT.md) and [reproducible benchmarks](benchmarks/peers/README.md) for native rendering, live updates, exports and SwiftUI.
+- Added [custom overlays](docs/chart-overlays.md) across all 41 chart classes. Attach UIKit views to nine fixed positions or to data, including candle time and price. Use the optional JHChartSwiftUI product for SwiftUI content.
 - Added reusable labels for visible marks, custom tooltips, touch handling, collision avoidance and export controls. Search the demo app for `overlay` to try three new examples.
 - Fixed taps reaching bars behind a pinned axis and controls behind the loading screen. Custom tooltips now follow linked line selections and stay on the selected candle when older history loads.
+
+[GitHub release](https://github.com/China131/JHChart/releases/tag/v2.6.0) · [Compare 2.5.0 to 2.6.0](https://github.com/China131/JHChart/compare/v2.5.0...v2.6.0)
 
 ## 2.5.0 (2026-12-12)
 

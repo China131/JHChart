@@ -95,7 +95,13 @@ static const JHDemoExample JHDemoExamples[] = {
     {@"renko", @"Renko", @"Close-based bricks · 1.5 points per box", JHDemoMarket},
     {@"overlay-line", @"Product revenue", @"Tap for details · pinch to follow the launch tag", JHDemoTime},
     {@"overlay-ring", @"Storage usage", @"A custom summary inside a ring · 78 of 100 GB", JHDemoOperations},
-    {@"overlay-heatmap", @"Support requests", @"Tickets by weekday and hour · pinch to zoom", JHDemoDistribution}
+    {@"overlay-heatmap", @"Support requests", @"Tickets by weekday and hour · pinch to zoom", JHDemoDistribution},
+    {@"combined-series", @"Weekly orders", @"Orders · forecast line · orange campaign days", JHDemoComparison},
+    {@"progress-rings", @"Weekly activity", @"Move · exercise · stand, from the outside in", JHDemoOperations},
+    {@"gradient-line", @"Trial conversion", @"Solid line for this week · dashed for last week", JHDemoTime},
+    {@"signed-bars", @"Monthly net change", @"New subscriptions less cancellations", JHDemoComparison},
+    {@"scatter-markers", @"Price experiments", @"Change in price versus change in retention", JHDemoDistribution},
+    {@"pie-values", @"Fulfillment mix", @"Delivery · pickup · locker · in-store", JHDemoComparison}
 };
 
 /// Build demo colors from RGB values independently of system appearance and device palettes.
@@ -252,6 +258,12 @@ typedef NS_ENUM(NSInteger, JHDemoColumnStyle) {
         case 69: [self showOverlayLine]; break;
         case 70: [self showOverlayRing]; break;
         case 71: [self showOverlayHeatmap]; break;
+        case 72: [self showCombinedSeries]; break;
+        case 73: [self showProgressRings]; break;
+        case 74: [self showGradientLine]; break;
+        case 75: [self showSignedColumns]; break;
+        case 76: [self showScatterMarkers]; break;
+        case 77: [self showSliceValues]; break;
         default: break;
     }
 }
@@ -1833,6 +1845,124 @@ static BOOL JHFinancialDemoPeriodsAreValid(NSArray<NSNumber *> *values) {
             [owner presentViewController:share animated:YES completion:nil];
         }]];
     }
+}
+
+/// Compare actual orders, a plan and campaign events without matching the scales of several views.
+- (void)showCombinedSeries {
+    JHCombinedChart *chart = [[JHCombinedChart alloc] initWithFrame:[self exampleFrameWithHeight:252]];
+    chart.categoryLabels = @[@"Mon",@"Tue",@"Wed",@"Thu",@"Fri",@"Sat",@"Sun"];
+    chart.series = @[
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeBar title:@"Orders"
+                                  values:@[@26,@38,@32,@55,@43,@62,@49]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeLine title:@"Forecast"
+                                  values:@[@34,@36,@44,@45,@51,@53,@60]],
+        [JHCombinedSeries seriesWithType:JHCombinedSeriesTypeScatter title:@"Campaign"
+                                  values:@[NSNull.null,@48,NSNull.null,@65,NSNull.null,@76,NSNull.null]]
+    ];
+    chart.contentInsets = UIEdgeInsetsMake(10,2,8,4);
+    chart.palette = @[JHDemoColor(0xB6C3F7), JHDemoColor(0x3045A8), JHDemoColor(0xD5591D)];
+    chart.dataInspectionEnabled = YES;
+    chart.accessibilityIdentifier = self.example.slug;
+    [self showExampleChart:chart];
+}
+
+/// Display independent goals using the same category readouts as the radial bar example.
+- (void)showProgressRings {
+    JHRadialBarChart *chart = [[JHRadialBarChart alloc] initWithFrame:[self exampleFrameWithHeight:258]];
+    chart.labels = @[@"Move",@"Exercise",@"Stand"];
+    chart.values = @[@435,@22,@7];
+    chart.targetValues = @[@500,@30,@12];
+    chart.fullCircle = YES;
+    chart.roundedEnds = YES;
+    chart.ringWidth = 17;
+    chart.ringSpacing = 6;
+    chart.dataReadoutFormatter = ^NSString *(JHChartDataSelection *hit) {
+        return [NSString stringWithFormat:@"%@  %@ / %@",hit.title,hit.readings[@"Value"],hit.readings[@"Target"]];
+    };
+    UILabel *center = JHDemoBadge(92,UIColor.clearColor);
+    center.textColor = JHDemoColor(0x334568);
+    center.text = @"Today";
+    [chart addOverlayView:center position:JHChartPositionCenter];
+    [self showPlot:chart];
+}
+
+/// Use a gradient and hollow markers for the current series and dashes for the previous week.
+- (void)showGradientLine {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:[self exampleFrameWithHeight:238]];
+    UIColor *blue = JHDemoPalette()[0], *teal = JHDemoPalette()[1];
+    JHStyleDemoLine(chart, @[blue,JHDemoColor(0x929FBA)]);
+    chart.xLineDataArr = @[@"Mon",@"Tue",@"Wed",@"Thu",@"Fri",@"Sat",@"Sun"];
+    chart.yLineDataArr = @[@0,@5,@10,@15,@20,@25];
+    chart.valueArr = @[@[@7,@13,@11,@16,@15,@21,@19],@[@4,@6,@8,@8,@10,@11,@14]];
+    chart.yAxisLabelFormatter = ^NSString *(double value, BOOL right) {
+        return [NSString stringWithFormat:@"%.0f%%",value];
+    };
+    chart.showXLevelLine = YES;
+    chart.markerRadius = 4;
+    chart.markerHoleRatio = 0.5;
+    chart.contentFill = YES;
+    chart.contentFillColorArr = @[UIColor.clearColor, UIColor.clearColor];
+    chart.areaGradientColors = @[@[[blue colorWithAlphaComponent:0.35], [teal colorWithAlphaComponent:0.03]]];
+    chart.lineGradientColors = @[@[blue,teal]];
+    chart.lineDashPatterns = @[@[],@[@5,@4]];
+    [self showExampleChart:chart];
+}
+
+/// Demonstrate the signed baseline and per-bar styling with a custom total label.
+- (void)showSignedColumns {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:[self exampleFrameWithHeight:238]];
+    chart.animationDuration = 0;
+    chart.usesSignedVerticalScale = YES;
+    chart.xShowInfoText = @[@"Jan",@"Feb",@"Mar",@"Apr",@"May",@"Jun"];
+    chart.valueArr = @[@[@18],@[@(-8)],@[@23],@[@15],@[@(-4)],@[@32]];
+    chart.columnWidth = 30;
+    chart.typeSpace = 17;
+    chart.gridLineCount = 4;
+    chart.originSize = CGPointMake(32,24);
+    chart.xDescTextFontSize = chart.yDescTextFontSize = 10;
+    chart.colorForXYLine = JHDemoColor(0x8998AE);
+    chart.dashColor = JHDemoColor(0xD4DDEA);
+    chart.drawTextColorForX_Y = JHDemoColor(0x475872);
+    chart.barCornerRadius = 5;
+    chart.barGradientColors = @[JHDemoColor(0x3A4BB1),JHDemoColor(0x8594EA)];
+    chart.valueLabelFormatter = ^NSString *(double value) { return [NSString stringWithFormat:@"%+.0f",value]; };
+    [self showExampleChart:chart];
+}
+
+/// Use true fixed-size markers, including observations below zero, without a synthetic bubble-size series.
+- (void)showScatterMarkers {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:[self exampleFrameWithHeight:232]];
+    chart.markerShape = JHChartMarkerShapeDiamond;
+    chart.markerRadius = 7;
+    chart.markerHoleRatio = 0.52;
+    chart.markerColor = JHDemoPalette()[0];
+    chart.trendlineColor = JHDemoPalette()[1];
+    chart.xLineDataArray = @[@(-10),@(-5),@0,@5,@10];
+    chart.xAndYLineColor = JHDemoColor(0x76869F);
+    chart.contentInsets = UIEdgeInsetsMake(10,34,24,14);
+    NSMutableArray *points = [NSMutableArray array];
+    for (NSInteger i = -9; i <= 9; i++) {
+        double y = -0.52 * i + 2.9 * sin(2.7*i) + 0.9 * cos(i);
+        [points addObject:[NSValue valueWithCGPoint:CGPointMake(i,y)]];
+    }
+    chart.valueDataArray = points;
+    chart.dataInspectionEnabled = YES;
+    [self showExampleChart:chart];
+}
+
+/// Rotate the first slice to twelve o'clock and display only percentages that fit inside the sectors.
+- (void)showSliceValues {
+    JHPieChart *chart = [[JHPieChart alloc] initWithFrame:[self exampleFrameWithHeight:252]];
+    chart.valueArr = @[@44,@26,@18,@12];
+    chart.descArr = @[@"Delivery",@"Pickup",@"Locker",@"In-store"];
+    chart.colorArr = @[JHDemoColor(0x4354BD),JHDemoColor(0x067A72),JHDemoColor(0x8B53B7),JHDemoColor(0xC45A24)];
+    chart.startAngleDegrees = -90;
+    chart.sliceSpacingDegrees = 2;
+    chart.showsSliceValues = YES;
+    chart.sliceValueFont = [UIFont boldSystemFontOfSize:13];
+    chart.showDescripotion = NO;
+    chart.positionChangeLengthWhenClick = 5;
+    [self showExampleChart:chart];
 }
 
 /// Use a consistent readable palette, tap inspection, and margins across the additional demos.

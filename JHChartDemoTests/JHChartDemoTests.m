@@ -446,6 +446,18 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     return nil;
 }
 
+@interface JHCustomPaintLine : JHLineChart
+@end
+
+@implementation JHCustomPaintLine
+/// Paint an application-owned mark on the chart's own drawing surface.
+- (void)drawRect:(CGRect)rect {
+    [super drawRect:rect];
+    [UIColor.redColor setFill];
+    UIRectFill(CGRectMake(4,4,12,12));
+}
+@end
+
 @interface JHObservedLine : JHLineChart
 @property (nonatomic, strong) NSMutableArray<NSString *> *texts;
 @property (nonatomic, strong) NSMutableArray<NSValue *> *axisLabelFrames;
@@ -5417,6 +5429,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         chart.animationDuration = 0;
         chart.isShowLineChart = YES;
         chart.lineChartPathColor = UIColor.redColor;
+        chart.lineChartPathWidth = 4;
         chart.lineChartValuePointColor = UIColor.blueColor;
         NSMutableArray *groups = [NSMutableArray array];
         NSMutableArray *points = [NSMutableArray array];
@@ -5430,6 +5443,7 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
         UIScrollView *scroll = SubviewsOfClass(chart, UIScrollView.class).firstObject;
         CALayer *overlay = [chart valueForKey:@"overlayViewport"];
         XCTAssertNotNil(overlay);
+        XCTAssertEqualWithAccuracy(((CAShapeLayer *)overlay.sublayers.firstObject).lineWidth, 4, 0.01);
         CGRect first = overlay.frame;
         CGPoint target = [[[overlay valueForKey:@"points"] objectAtIndex:75] CGPointValue];
         BOOL horizontal = chart.orientation == JHColumnChartOrientationHorizontal;
@@ -7992,4 +8006,1049 @@ static JHColumnItem *MountedBarInGroup(UIScrollView *scroll, NSUInteger group) {
     }
 }
 
+/// Turning off decorations should drop the backing bitmap without dropping the background or the plotted line.
+- (void)testUndecoratedLineAndCanvasRestoration {
+    JHObservedLine *line = [self lineChart];
+    line.backgroundColor = UIColor.purpleColor;
+    line.valueArr = @[@[@2,@5,@3]];
+    XCTAssertTrue(line.showsAxes);
+    line.showsAxes = line.hasPoint = line.showPointDescription = line.showValueLeadingLine = NO;
+    [line showAnimation];
+    [line layoutIfNeeded];
+    [line.layer displayIfNeeded];
+    XCTAssertNil(line.layer.contents);
+    XCTAssertGreaterThan(line.layer.sublayers.count,0u);
+    ChartPixel background = PixelInChartLayer(line.layer, CGPointMake(100,12));
+    XCTAssertGreaterThan(background.red,90);
+    XCTAssertGreaterThan(background.blue,90);
+    XCTAssertLessThan(background.green,20);
+    line.showsAxes = YES;
+    [line showAnimation];
+    [line.layer displayIfNeeded];
+    XCTAssertNotNil(line.layer.contents);
+    line.showsAxes = NO;
+    line.referenceLineValue = @3;
+    [line showAnimation];
+    [line.layer displayIfNeeded];
+    XCTAssertNotNil(line.layer.contents);
+}
+
+/// A compact column plot still binds the original group and row and supports a late delegate.
+- (void)testUnlabelledColumnStackPreservesAnchorsAndSelection {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
+    XCTAssertTrue(chart.showsValueLabels);
+    chart.needXandYLine = NO;
+    chart.showsValueLabels = NO;
+    chart.animationDuration = 0;
+    chart.columnWidth = 40;
+    chart.typeSpace = 10;
+    chart.columnBGcolorsArr = @[@[UIColor.blueColor,UIColor.redColor]];
+    chart.valueArr = @[@[@[@6,@4]],@[@[@3,@7]]];
+    UIView *pin = [[UIView alloc] initWithFrame:CGRectMake(0,0,8,8)];
+    [chart addOverlayView:pin atIndex:1 secondaryIndex:0];
+    [chart showAnimation];
+    [chart layoutIfNeeded];
+    UIScrollView *scroll = SubviewsOfClass(chart, UIScrollView.class).firstObject;
+    XCTAssertEqual(SubviewsOfClass(scroll, JHColumnItem.class).count,0u);
+    XCTAssertEqualWithAccuracy([pin convertPoint:CGPointMake(4,4) toView:chart].x,80,0.5);
+    XCTAssertGreaterThan(PixelInChartLayer(chart.layer, CGPointMake(80,220)).blue,200);
+    XCTAssertGreaterThan(PixelInChartLayer(chart.layer, CGPointMake(80,110)).red,200);
+    chart.delegate = self;
+    [chart layoutIfNeeded];
+    JHColumnItem *item = SubviewsOfClass(scroll,JHColumnItem.class).lastObject;
+    XCTAssertEqual(item.subviews.count,2u);
+    [item itemsClick:(id)item.subviews.lastObject.gestureRecognizers.firstObject];
+    XCTAssertEqual(self.selectedIndex.section,1);
+    XCTAssertEqual(self.selectedIndex.index,1);
+}
+
+/// Negative segments extend left from zero. Adjacent positive segments share the opposite edge.
+- (void)testUnlabelledHorizontalStackKeepsBothSigns {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,300,160)];
+    chart.orientation = JHColumnChartOrientationHorizontal;
+    chart.animationDuration = 0;
+    chart.needXandYLine = NO;
+    chart.showsValueLabels = NO;
+    chart.typeSpace = 10;
+    chart.columnWidth = 50;
+    chart.columnBGcolorsArr = @[@[UIColor.blueColor,UIColor.redColor,UIColor.greenColor]];
+    chart.valueArr = @[@[@[@(-4),@3,@5]]];
+    [chart showAnimation];
+    XCTAssertGreaterThan(PixelInChartLayer(chart.layer, CGPointMake(50,30)).blue,200);
+    XCTAssertGreaterThan(PixelInChartLayer(chart.layer, CGPointMake(120,30)).red,200);
+    XCTAssertGreaterThan(PixelInChartLayer(chart.layer, CGPointMake(260,30)).green,200);
+    [chart clear];
+    XCTAssertEqual(SubviewsOfClass(SubviewsOfClass(chart,UIScrollView.class).firstObject,JHColumnItem.class).count,0u);
+}
+
+/// An explicit stroke budget retains spikes and missing-data gaps without reducing original values or anchors.
+- (void)testLineBudgetKeepsExtremaGapsAndOriginalSelection {
+    JHObservedLine *line = [self lineChart];
+    line.maximumRenderedPoints = 20;
+    line.hasPoint = line.showPointDescription = line.showValueLeadingLine = NO;
+    NSMutableArray *x = [NSMutableArray array], *y = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 300; i++) {
+        [x addObject:@(i)];
+        [y addObject:i >= 110 && i < 140 ? NSNull.null : @50];
+    }
+    y[88] = @5;
+    y[202] = @90;
+    line.xLineDataArr = x;
+    line.valueArr = @[y];
+    [line showAnimation];
+    CAShapeLayer *path = (id)line.layer.sublayers.firstObject;
+    LinePathElements count = {0};
+    CGPathApply(path.path, &count, CountLinePathElement);
+    XCTAssertLessThanOrEqual(count.lines,22u);
+    NSData *data = [[line valueForKey:@"pointSeries"] firstObject];
+    XCTAssertEqual(data.length,300*sizeof(CGPoint));
+    const CGPoint *points = data.bytes;
+    CGRect bounds = CGPathGetPathBoundingBox(path.path);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxY(bounds),points[88].y,0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMinY(bounds),points[202].y,0.001);
+    CGPathRef stroked = CGPathCreateCopyByStrokingPath(path.path,NULL,1,kCGLineCapButt,kCGLineJoinMiter,5);
+    XCTAssertFalse(CGPathContainsPoint(stroked,NULL,CGPointMake(points[124].x,points[12].y),NO));
+    CGPathRelease(stroked);
+    UIView *pin = [[UIView alloc] initWithFrame:CGRectMake(0,0,6,6)];
+    [line addOverlayView:pin series:0 index:177];
+    [line layoutIfNeeded];
+    XCTAssertEqualWithAccuracy([pin convertPoint:CGPointMake(3,3) toView:line].x,points[177].x,0.25);
+}
+
+/// A retained crosshair view only composites while the chart has a selection or a legend to draw.
+- (void)testFinancialReadoutVisibilityFollowsSelectionAndAverages {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0,0,380,300)];
+    chart.samples = FinancialSamples(50);
+    chart.animationDuration = 0;
+    [chart showAnimation];
+    UIView *readout = [chart valueForKey:@"readout"];
+    XCTAssertTrue(readout.hidden);
+    [chart selectSampleAtIndex:20];
+    XCTAssertFalse(readout.hidden);
+    [chart selectSampleAtIndex:NSNotFound];
+    XCTAssertTrue(readout.hidden);
+    chart.priceMovingAveragePeriods = @[@5];
+    XCTAssertFalse(readout.hidden);
+    chart.priceMovingAveragePeriods = @[];
+    XCTAssertTrue(readout.hidden);
+    chart.indicators = JHFinancialIndicatorRSI;
+    XCTAssertFalse(readout.hidden);
+    [chart clear];
+    XCTAssertTrue(readout.hidden);
+}
+
+/// Sublayer-only rendering must never bypass application drawing supplied by a client subclass.
+- (void)testLineSubclassCanPaintWithoutAxes {
+    JHCustomPaintLine *line = [[JHCustomPaintLine alloc] initWithFrame:CGRectMake(0,0,300,200)];
+    line.animationDuration = 0;
+    line.showsAxes = line.hasPoint = line.showPointDescription = line.showValueLeadingLine = NO;
+    line.xLineDataArr = @[@"x",@"y"];
+    line.valueArr = @[@[@1,@2]];
+    [line showAnimation];
+    ChartPixel mark = PixelInChartLayer(line.layer, CGPointMake(8,8));
+    XCTAssertGreaterThan(mark.red,245);
+    XCTAssertLessThan(mark.green,10);
+    XCTAssertLessThan(mark.blue,10);
+}
+
+/// Verify the same rotated, spaced wedge controls pixels, tap selection and overlay placement after a resize.
+- (void)testPieRotationSpacingAndPercentFormatterFollowSubmittedAngles {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0,0,240,240)];
+    pie.backgroundColor = UIColor.whiteColor;
+    pie.animationDuration = 0;
+    pie.showDescripotion = NO;
+    pie.valueArr = @[@1,@3];
+    pie.colorArr = @[UIColor.redColor, UIColor.blueColor];
+    pie.startAngleDegrees = -90;
+    pie.sliceSpacingDegrees = 12;
+    pie.showsSliceValues = YES;
+    __block NSUInteger calls = 0;
+    pie.sliceValueFormatter = ^NSString *(NSUInteger index, double value, double share) {
+        calls++;
+        XCTAssertEqualWithAccuracy(value,index ? 3 : 1,1e-6);
+        XCTAssertEqualWithAccuracy(share,index ? 0.75 : 0.25,1e-6);
+        return index ? nil : @"25%";
+    };
+    UIView *pin = [[UIView alloc] initWithFrame:CGRectMake(0,0,4,4)];
+    [pie addOverlayView:pin slice:0];
+    [pie showAnimation];
+    [pie layoutIfNeeded];
+    XCTAssertEqual(calls,2u);
+    CGPoint anchor = [pin convertPoint:CGPointMake(2,2) toView:pie];
+    XCTAssertGreaterThan(anchor.x,pie.chartOrigin.x);
+    XCTAssertLessThan(anchor.y,pie.chartOrigin.y);
+    ChartPixel first = PixelInChartLayer(pie.layer,CGPointMake(185,85));
+    XCTAssertGreaterThan(first.red,240);
+    XCTAssertLessThan(first.blue,15);
+    ChartPixel gap = PixelInChartLayer(pie.layer,CGPointMake(120,40));
+    XCTAssertGreaterThan(gap.green,240);
+    JHPieForeBGView *front = SubviewsOfClass(pie,JHPieForeBGView.class).firstObject;
+    front.select(0,CGPointMake(190,110));
+    XCTAssertEqual([[pie valueForKey:@"saveIndex"] unsignedIntegerValue],NSNotFound);
+    front.select(7 * M_PI_4,CGPointMake(180,40));
+    XCTAssertEqual([[pie valueForKey:@"saveIndex"] unsignedIntegerValue],0u);
+    pie.startAngleDegrees = 90;
+    pie.sliceSpacingDegrees = 0;
+    pie.bounds = CGRectMake(0,0,260,260);
+    [pie layoutIfNeeded];
+    XCTAssertEqual(calls,2u);
+    XCTAssertLessThan(PixelInChartLayer(pie.layer,CGPointMake(198,78)).blue,15);
+    [pie showAnimation];
+    XCTAssertEqual(calls,4u);
+    XCTAssertGreaterThan(PixelInChartLayer(pie.layer,CGPointMake(198,78)).blue,240);
+}
+
+/// Distinct opaque colors must cover every shared edge, including the closing boundary of a rotated pie.
+- (void)testOpaquePieSeamsDoNotRevealTheBackground {
+    JHPieChart *pie = [[JHPieChart alloc] initWithFrame:CGRectMake(0,0,201,201)];
+    pie.animationDuration = 0;
+    pie.backgroundColor = UIColor.greenColor;
+    pie.contentScaleFactor = 3;
+    pie.valueArr = @[@1,@2,@3,@4];
+    pie.colorArr = @[UIColor.blueColor,UIColor.redColor,UIColor.blueColor,UIColor.redColor];
+    pie.startAngleDegrees = 31;
+    [pie showAnimation];
+    for (NSNumber *angle in @[@31,@67,@139,@247]) {
+        CGFloat theta = angle.doubleValue * M_PI / 180;
+        for (NSInteger r = 3; r < 90; r += 9) {
+            CGPoint p = CGPointMake(pie.chartOrigin.x + r * cos(theta),pie.chartOrigin.y + r * sin(theta));
+            XCTAssertLessThanOrEqual(PixelInChartLayerAtScale(pie.layer,p,3).green,2);
+        }
+    }
+}
+
+/// Hollow square markers retain their empty center, signed domain and original hit indexes on both renderers.
+- (void)testFixedRadiusScatterWithSignedDataAndHollowMarkers {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
+    chart.showsAxes = NO;
+    chart.animationDuration = 0;
+    chart.markerColor = UIColor.redColor;
+    chart.markerShape = JHChartMarkerShapeSquare;
+    chart.markerHoleRatio = 0.5;
+    chart.markerRadius = 10;
+    for (NSNumber *count in @[@3,@130]) {
+        NSMutableArray *points = [NSMutableArray array];
+        for (NSUInteger i = 0; i < count.unsignedIntegerValue; i++) {
+            CGFloat v = i < 3 ? (CGFloat)i - 1 : NAN;
+            [points addObject:[NSValue valueWithCGPoint:CGPointMake(v,v)]];
+        }
+        chart.valueDataArray = points;
+        UIView *pin = [[UIView alloc] initWithFrame:CGRectMake(0,0,4,4)];
+        [chart addOverlayView:pin atIndex:1];
+        [chart showAnimation];
+        [chart layoutIfNeeded];
+        CGPoint center = [pin convertPoint:CGPointMake(2,2) toView:chart];
+        XCTAssertEqualWithAccuracy(center.x,160,1);
+        XCTAssertEqualWithAccuracy(center.y,125,1);
+        XCTAssertGreaterThan(PixelInChartLayer(chart.layer,center).green,245);
+        CGPoint edge = CGPointMake(center.x + 8,center.y + 8);
+        XCTAssertLessThan(PixelInChartLayer(chart.layer,edge).blue,10);
+        JHChartDataSelection *hit = [chart dataSelectionAtPoint:edge];
+        XCTAssertEqual(hit.index,1u);
+        XCTAssertEqualObjects(hit.readings[@"Y"],@0);
+        XCTAssertNil(hit.readings[@"Size"]);
+        XCTAssertEqualObjects([chart dataSelectionAtPoint:CGPointMake(30,220)].readings[@"X"],@(-1));
+    }
+    chart.markerColor = UIColor.greenColor;
+    chart.markerShape = JHChartMarkerShapeDiamond;
+    chart.markerHoleRatio = 0;
+    [chart showAnimation];
+    XCTAssertLessThan(PixelInChartLayer(chart.layer,CGPointMake(160,125)).red,15);
+    chart.showsAxes = YES;
+    [chart showAnimation];
+    [chart.layer displayIfNeeded];
+    XCTAssertNotNil(chart.layer.contents);
+}
+
+/// The gradient is the visible layer, while the original dashed path and fill stay attached as masks.
+- (void)testLineGradientsDashesCustomLabelsAndMarkerPaths {
+    JHObservedLine *line = [self lineChart];
+    line.valueArr = @[@[@1,@5,@2]];
+    line.contentFill = YES;
+    line.lineGradientColors = @[@[UIColor.redColor,UIColor.blueColor]];
+    line.areaGradientColors = @[@[UIColor.redColor,UIColor.clearColor]];
+    line.lineDashPatterns = @[@[@6,@3]];
+    line.markerRadius = 6;
+    line.markerShape = JHChartMarkerShapeDiamond;
+    line.markerHoleRatio = 0.5;
+    line.pointLabelFormatter = ^NSString *(NSUInteger series, NSUInteger index, double value) {
+        return index == 1 ? [NSString stringWithFormat:@"v%.0f",value] : nil;
+    };
+    line.xAxisLabelFormatter = ^NSString *(NSUInteger index, id label) { return [@"X" stringByAppendingString:label]; };
+    line.yAxisLabelFormatter = ^NSString *(double value, BOOL right) { return @"unit"; };
+    [line showAnimation];
+    DrawChart(line);
+    XCTAssertTrue([line.texts containsObject:@"XB"]);
+    XCTAssertTrue([line.texts containsObject:@"unit"]);
+    XCTAssertTrue([line.texts containsObject:@"v5"]);
+    CAGradientLayer *area = (id)line.layer.sublayers[0];
+    CAGradientLayer *stroke = (id)line.layer.sublayers[1];
+    XCTAssertTrue([area isKindOfClass:CAGradientLayer.class]);
+    XCTAssertTrue([stroke isKindOfClass:CAGradientLayer.class]);
+    XCTAssertEqual(area.colors.count,2u);
+    XCTAssertEqualObjects(((CAShapeLayer *)stroke.mask).lineDashPattern,(@[@6,@3]));
+    CAShapeLayer *point = (id)line.layer.sublayers.lastObject;
+    XCTAssertEqualWithAccuracy(point.bounds.size.width,12,0.01);
+    XCTAssertEqualObjects(point.fillRule,kCAFillRuleEvenOdd);
+    XCTAssertFalse(CGPathContainsPoint(point.path,NULL,CGPointMake(6,6),YES));
+    XCTAssertTrue(CGPathContainsPoint(point.path,NULL,CGPointMake(6,1),YES));
+    [line clear];
+    XCTAssertEqual(line.layer.sublayers.count,0u);
+}
+
+/// Large point sets keep the same marker shape even when the optimized circle stamp cache was used earlier.
+- (void)testDenseLineMarkersSwitchBetweenDefaultAndCustomStyles {
+    JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,390,230)];
+    line.animationDuration = 0;
+    line.showsAxes = line.showValueLeadingLine = line.showPointDescription = NO;
+    line.valueLineColorArr = @[UIColor.clearColor];
+    line.pointColorArr = @[UIColor.redColor];
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 2400; i++) [values addObject:@5];
+    line.valueArr = @[values];
+    line.xLineDataArr = values;
+    [line showAnimation];
+    line.markerShape = JHChartMarkerShapeSquare;
+    line.markerRadius = 9;
+    [line showAnimation];
+    NSData *data = [[line valueForKey:@"pointSeries"] firstObject];
+    const CGPoint *points = data.bytes;
+    CGPoint inside = CGPointMake(points[1200].x, points[1200].y + 7);
+    XCTAssertLessThan(PixelInChartLayer(line.layer,inside).green,15);
+    line.markerShape = JHChartMarkerShapeCircle;
+    line.markerRadius = 2.5;
+    [line showAnimation];
+    XCTAssertGreaterThan(PixelInChartLayer(line.layer,inside).green,245);
+}
+
+/// Repeated data-only changes should reuse fixed ticks. Style and size changes must invalidate them.
+- (void)testLineGridReusesUnchangedAxesAndHonorsInvalidation {
+    JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,360,240)];
+    line.animationDuration = 0;
+    line.yLineDataArr = @[@0,@10,@20];
+    line.xLineDataArr = @[@"A",@"B",@"C"];
+    line.showPointDescription = line.showValueLeadingLine = line.hasPoint = NO;
+    line.showXLevelLine = line.showYLevelLine = YES;
+    line.xGridLinesDashed = line.yGridLinesDashed = NO;
+    line.lineWidth = 2;
+    line.gridLineColor = UIColor.redColor;
+    line.valueArr = @[@[@2,@5,@7]];
+    [line showAnimation];
+    CALayer *grid = [line valueForKey:@"gridLayer"];
+    XCTAssertNotNil(grid);
+    [grid displayIfNeeded];
+    CALayer *old = grid.sublayers.firstObject;
+    XCTAssertNotNil(old);
+    XCTAssertNil(grid.contents);
+    line.valueArr = @[@[@3,@4,@8]];
+    [line showAnimation];
+    [grid displayIfNeeded];
+    XCTAssertEqual([line valueForKey:@"gridLayer"],grid);
+    XCTAssertEqual(grid.sublayers.firstObject,old);
+    NSData *data = [[line valueForKey:@"pointSeries"] firstObject];
+    CGPoint sample = ((const CGPoint *)data.bytes)[1];
+    CGPoint vertical = CGPointMake(sample.x,46);
+    XCTAssertLessThan(PixelInChartLayer(line.layer,vertical).blue,20);
+    line.gridLineColor = UIColor.blueColor;
+    [line setNeedsDisplay];
+    [grid displayIfNeeded];
+    XCTAssertLessThan(PixelInChartLayer(line.layer,vertical).red,20);
+    line.bounds = CGRectMake(0,0,310,210);
+    [line layoutIfNeeded];
+    XCTAssertTrue(CGRectEqualToRect(grid.bounds,line.bounds));
+    // A rotated label needs the full text layout. Switching back drops the obsolete bitmap.
+    line.showXDescVertical = YES;
+    [line showAnimation];
+    [grid displayIfNeeded];
+    XCTAssertNotNil(grid.contents);
+    XCTAssertEqual(grid.sublayers.count,0u);
+    line.showXDescVertical = NO;
+    [line showAnimation];
+    [grid displayIfNeeded];
+    XCTAssertNil(grid.contents);
+    XCTAssertGreaterThan(grid.sublayers.count,0u);
+    line.showsAxes = NO;
+    [line showAnimation];
+    XCTAssertNil(grid.superlayer);
+    XCTAssertNil([line valueForKey:@"gridLayer"]);
+}
+
+/// Validate every narrow cubic against the full parametric curve at both ends of the approximation range.
+- (void)testNarrowLineCubicErrorStaysBelowHalfDevicePixel {
+    for (NSNumber *width in @[@6,@8,@11]) {
+        JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,50 + width.doubleValue,200)];
+        line.contentScaleFactor = 1;
+        line.hasPoint = NO;
+        line.pathCurve = YES;
+        line.animationDuration = 0;
+        line.yLineDataArr = @[@0,@100];
+        line.xLineDataArr = @[@"A",@"B"];
+        line.valueArr = @[@[@1,@99]];
+        [line showAnimation];
+        CAShapeLayer *stroke = (id)line.layer.sublayers.firstObject;
+        LinePathElements elements = {0};
+        CGPathApply(stroke.path,&elements,CountLinePathElement);
+        XCTAssertEqual(elements.lines,5u);
+        NSData *data = [[line valueForKey:@"pointSeries"] firstObject];
+        const CGPoint *points = data.bytes;
+        XCTAssertEqualWithAccuracy(points[1].x - points[0].x,width.doubleValue,0.001);
+        CGPathRef tolerance = CGPathCreateCopyByStrokingPath(stroke.path,NULL,1,kCGLineCapRound,kCGLineJoinRound,1);
+        for (NSUInteger i = 0; i <= 128; i++) {
+            double t = i / 128.0;
+            double u = t * (1.5 - 1.5*t + t*t);
+            double v = t*t * (3 - 2*t);
+            CGPoint p = CGPointMake(points[0].x + u * (points[1].x - points[0].x),
+                                    points[0].y + v * (points[1].y - points[0].y));
+            XCTAssertTrue(CGPathContainsPoint(tolerance,NULL,p,NO));
+        }
+        CGPathRelease(tolerance);
+    }
+}
+
+/// Signed vertical stacks place positive and negative segments on opposite sides without losing source indexes.
+- (void)testSignedVerticalStacksMatchBatchedAndInteractiveRendering {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,300,240)];
+    XCTAssertFalse(chart.usesSignedVerticalScale);
+    chart.usesSignedVerticalScale = YES;
+    chart.animationDuration = 0;
+    chart.showsValueLabels = NO;
+    chart.needXandYLine = NO;
+    chart.typeSpace = 10;
+    chart.columnWidth = 50;
+    chart.columnBGcolorsArr = @[@[UIColor.redColor,UIColor.blueColor,UIColor.greenColor]];
+    chart.valueArr = @[@[@[@(-4),@3,@5]]];
+    [chart showAnimation];
+    for (NSUInteger phase = 0; phase < 2; phase++) {
+        XCTAssertGreaterThan(PixelInChartLayer(chart.layer,CGPointMake(35,45)).green,230);
+        XCTAssertGreaterThan(PixelInChartLayer(chart.layer,CGPointMake(35,123)).blue,230);
+        XCTAssertGreaterThan(PixelInChartLayer(chart.layer,CGPointMake(35,195)).red,230);
+        if (!phase) {
+            chart.delegate = self;
+            [chart layoutIfNeeded];
+        }
+    }
+    JHColumnItem *bar = SubviewsOfClass(SubviewsOfClass(chart, UIScrollView.class).firstObject, JHColumnItem.class).firstObject;
+    XCTAssertEqual(bar.subviews.count,3u);
+    XCTAssertEqualWithAccuracy(CGRectGetMinY(bar.subviews[0].frame),CGRectGetMaxY(bar.subviews[1].frame),0.001);
+    XCTAssertEqualWithAccuracy(CGRectGetMinY(bar.subviews[1].frame),CGRectGetMaxY(bar.subviews[2].frame),0.001);
+    [bar itemsClick:(id)bar.subviews[2].gestureRecognizers.firstObject];
+    XCTAssertEqual(self.selectedIndex.index,2);
+    chart.showsValueLabels = YES;
+    chart.needXandYLine = YES;
+    chart.valueLabelFormatter = ^NSString *(double value) { return [NSString stringWithFormat:@"%+.0f kg",value]; };
+    [chart showAnimation];
+    NSMutableArray *labels = [NSMutableArray array];
+    UIScrollView *scroll = SubviewsOfClass(chart,UIScrollView.class).firstObject;
+    for (CALayer *layer in scroll.layer.sublayers) {
+        if ([layer isKindOfClass:CATextLayer.class]) [labels addObject:((CATextLayer *)layer).string];
+    }
+    XCTAssertTrue([labels containsObject:@"-4 kg"]);
+    XCTAssertTrue([labels containsObject:@"+8 kg"]);
+}
+
+/// Gradients follow the direction of the value axis and never cover an individual stack's segment colors.
+- (void)testColumnBorderCornerAndGradientInBothOrientations {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
+    chart.showsValueLabels = NO;
+    chart.animationDuration = 0;
+    chart.barBorderWidth = 1.5;
+    chart.barBorderColor = UIColor.blackColor;
+    chart.barCornerRadius = 4;
+    chart.barGradientColors = @[UIColor.redColor,UIColor.blueColor];
+    chart.valueArr = @[@[@8,@[@1,@4]]];
+    for (NSNumber *orientation in @[@(JHColumnChartOrientationVertical),@(JHColumnChartOrientationHorizontal)]) {
+        chart.orientation = orientation.integerValue;
+        [chart showAnimation];
+        NSArray<JHColumnItem *> *bars = SubviewsOfClass(SubviewsOfClass(chart, UIScrollView.class).firstObject, JHColumnItem.class);
+        XCTAssertEqual(bars.count,2u);
+        XCTAssertEqualWithAccuracy(bars[0].layer.cornerRadius,4,0.001);
+        XCTAssertEqualWithAccuracy(bars[0].layer.borderWidth,1.5,0.001);
+        CAGradientLayer *gradient = (id)bars[0].layer.sublayers.firstObject;
+        XCTAssertTrue([gradient isKindOfClass:CAGradientLayer.class]);
+        XCTAssertTrue(CGRectEqualToRect(gradient.frame,bars[0].bounds));
+        XCTAssertEqual(gradient.startPoint.x,orientation.integerValue == JHColumnChartOrientationVertical ? 0.5 : 0);
+        XCTAssertEqual(bars[1].subviews.count,2u);
+        XCTAssertFalse([bars[1].layer.sublayers.firstObject isKindOfClass:CAGradientLayer.class]);
+    }
+}
+
+/// Retaining the grid must not invert the exported z-order of grid and line after an A/B/A refresh.
+- (void)testGridAndCurveCompositeInStableOrderAfterRefresh {
+    JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,390,300)];
+    line.animationDuration = 0;
+    line.contentScaleFactor = 3;
+    line.yLineDataArr = @[@0,@20,@40,@60,@80,@100];
+    line.xLineDataArr = @[@"A",@"B",@"C",@"D",@"E"];
+    line.showPointDescription = line.showValueLeadingLine = line.hasPoint = NO;
+    line.showXLevelLine = line.showYLevelLine = YES;
+    line.valueLineColorArr = @[UIColor.blueColor];
+    line.lineWidth = 2;
+    NSArray *samples = @[@[@62,@22,@81,@23,@69]];
+    line.valueArr = samples;
+    [line showAnimation];
+    NSData *first = UIImagePNGRepresentation([line chartImageWithScale:3]);
+    line.valueArr = @[@[@22,@84,@20,@77,@55]];
+    [line showAnimation];
+    XCTAssertFalse([UIImagePNGRepresentation([line chartImageWithScale:3]) isEqual:first]);
+    line.valueArr = samples;
+    [line showAnimation];
+    NSData *restored = UIImagePNGRepresentation([line chartImageWithScale:3]);
+    XCTAssertTrue([first isEqual:restored]);
+}
+
+/// Ratio sizing fills the available plot while preserving the submitted hole across resizing.
+- (void)testRingHoleRatioKeepsHitTestingAndLayoutInSync {
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0,0,390,300)];
+    ring.animationDuration = 0;
+    ring.labelPosition = JHRingChartLabelPositionHidden;
+    ring.segmentSpacingDegrees = 0;
+    ring.valueDataArr = @[@2,@1];
+    ring.backgroundColor = UIColor.whiteColor;
+    ring.holeRadiusRatio = 1.0 / 3;
+    ring.fillColorArray = @[UIColor.redColor, UIColor.blueColor];
+    [ring showAnimation];
+    XCTAssertEqualWithAccuracy([[ring valueForKey:@"renderedRingWidth"] doubleValue], 100, 0.001);
+    XCTAssertEqualWithAccuracy([[ring valueForKey:@"radius"] doubleValue], 100, 0.001);
+    XCTAssertGreaterThan(PixelInChartLayer(ring.layer, CGPointMake(244,150)).green, 220);
+    XCTAssertLessThan(PixelInChartLayer(ring.layer, CGPointMake(246,150)).green, 20);
+    ring.holeRadiusRatio = 0.75;
+    ring.bounds = CGRectMake(0,0,200,180);
+    [ring layoutIfNeeded];
+    XCTAssertEqualWithAccuracy([[ring valueForKey:@"renderedRingWidth"] doubleValue], 60, 0.001);
+    [ring showAnimation];
+    XCTAssertEqualWithAccuracy([[ring valueForKey:@"renderedRingWidth"] doubleValue], 22.5, 0.001);
+    ring.holeRadiusRatio = NAN;
+    ring.ringWidth = 12;
+    [ring showAnimation];
+    XCTAssertEqualWithAccuracy([[ring valueForKey:@"renderedRingWidth"] doubleValue], 12, 0.001);
+}
+
+/// Validate every skipped vertex of a straight area against its rendered segment, including a spike and gap.
+- (void)testLineSimplificationBoundsEverySkippedPointAtDeviceScale {
+    JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,720,300)];
+    line.animationDuration = 0;
+    line.hasPoint = NO;
+    line.pathCurve = NO;
+    line.showsAxes = NO;
+    line.contentFill = YES;
+    line.contentScaleFactor = 2;
+    line.lineChartQuadrantType = JHLineChartQuadrantTypeFirstQuardrant;
+    line.yLineDataArr = @[@0,@100];
+    NSMutableArray *ticks = [NSMutableArray array], *values = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 768; i++) {
+        [ticks addObject:@(i)];
+        [values addObject:i == 350 ? NSNull.null : @(50 + sin(i / 50.0) * 30)];
+    }
+    values[540] = @99;
+    line.xLineDataArr = ticks;
+    line.valueArr = @[values];
+    [line showAnimation];
+    CAShapeLayer *stroke = (id)line.layer.sublayers.lastObject;
+    NSData *source = [[line valueForKey:@"pointSeries"] firstObject];
+    const CGPoint *points = source.bytes;
+    __block NSUInteger runs = 0, segments = 0, index = 0;
+    __block CGPoint previous = CGPointZero;
+    __block CGFloat largestError = 0;
+    CGPathApplyWithBlock(stroke.path, ^(const CGPathElement *element) {
+        CGPoint end = element->points[0];
+        if (element->type == kCGPathElementMoveToPoint) {
+            if (runs) XCTAssertEqual(index, 350u);
+            while (index < ticks.count && !isfinite(points[index].y)) index++;
+            runs++;
+        } else {
+            segments++;
+            while (index < ticks.count && points[index].x < end.x) {
+                CGFloat t = (points[index].x - previous.x) / (end.x - previous.x);
+                CGFloat y = previous.y + t * (end.y - previous.y);
+                largestError = MAX(largestError, fabs(y - points[index].y));
+                index++;
+            }
+        }
+        XCTAssertLessThan(index, ticks.count);
+        if (index < ticks.count) XCTAssertTrue(CGPointEqualToPoint(points[index++], end));
+        previous = end;
+    });
+    XCTAssertEqual(index, ticks.count);
+    XCTAssertEqual(runs, 2u);
+    XCTAssertLessThan(segments, ticks.count / 2);
+    XCTAssertLessThanOrEqual(largestError * line.contentScaleFactor, 0.25001);
+    XCTAssertEqualWithAccuracy(CGRectGetMinY(CGPathGetPathBoundingBox(stroke.path)), points[540].y, 0.001);
+}
+
+/// Price, crosshair and annotation layers must survive resize, observation and mode changes in either direction.
+- (void)testFinancialCompactModeKeepsDataAcrossCanvasChanges {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0,0,360,260)];
+    chart.animationDuration = 0;
+    chart.showsAxes = NO;
+    chart.showsVolume = NO;
+    chart.style = JHFinancialChartStyleOHLC;
+    chart.samples = FinancialSamples(80);
+    [chart showAnimation];
+    NSData *initial = UIImagePNGRepresentation([chart chartImageWithScale:2]);
+    XCTAssertTrue(initial.length > 0);
+    XCTAssertNotNil([chart valueForKey:@"priceLayer"]);
+    chart.visibleRange = NSMakeRange(0,20);
+    NSData *zoomed = UIImagePNGRepresentation([chart chartImageWithScale:2]);
+    XCTAssertFalse([initial isEqual:zoomed]);
+    chart.showsAxes = YES;
+    XCTAssertNil([chart valueForKey:@"priceLayer"]);
+    XCTAssertFalse([zoomed isEqual:UIImagePNGRepresentation([chart chartImageWithScale:2])]);
+    chart.showsAxes = NO;
+    XCTAssertEqualObjects(zoomed, UIImagePNGRepresentation([chart chartImageWithScale:2]));
+    chart.eventHandler = ^(JHChart *sender, JHChartEvent *event) {};
+    XCTAssertNil([chart valueForKey:@"priceLayer"]);
+    chart.eventHandler = nil;
+    [chart selectSampleAtIndex:10];
+    XCTAssertFalse([zoomed isEqual:UIImagePNGRepresentation([chart chartImageWithScale:2])]);
+    chart.bounds = CGRectMake(6,8,240,180);
+    [chart layoutIfNeeded];
+    CALayer *price = [chart valueForKey:@"priceLayer"];
+    XCTAssertTrue(CGRectEqualToRect(price.bounds,chart.bounds));
+    XCTAssertTrue(CGRectEqualToRect(price.frame,chart.bounds));
+    [chart clear];
+    [chart chartImageWithScale:2];
+    XCTAssertEqual(chart.visibleRange.length, 0u);
+}
+
+/// The vector and bitmap scatter paths must keep red/blue channels and original hit indexes at density boundaries.
+- (void)testFixedScatterColorAndSelectionAcrossRenderingThresholds {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
+    chart.animationDuration = 0;
+    chart.contentScaleFactor = 3;
+    chart.showsAxes = NO;
+    chart.markerRadius = 4;
+    for (NSNumber *size in @[@127,@128,@511,@512,@2048]) {
+        NSMutableArray *points = [NSMutableArray array];
+        for (NSUInteger i = 0; i < size.unsignedIntegerValue - 1; i++) {
+            CGFloat value = i % 2 == 0 ? 4 : -4;
+            [points addObject:[NSValue valueWithCGPoint:CGPointMake(value,value)]];
+        }
+        [points addObject:[NSValue valueWithCGPoint:CGPointZero]];
+        chart.valueDataArray = points;
+        CGPoint center = CGPointMake(160,125);
+        for (UIColor *color in @[UIColor.redColor, UIColor.blueColor]) {
+            chart.markerColor = color;
+            [chart showAnimation];
+            ChartPixel pixel = PixelInChartLayerAtScale(chart.layer,center,3);
+            XCTAssertEqual(pixel.alpha,255);
+            XCTAssertEqual(pixel.red, [color isEqual:UIColor.redColor] ? 255 : 0);
+            XCTAssertEqual(pixel.blue, [color isEqual:UIColor.blueColor] ? 255 : 0);
+            XCTAssertEqual([chart dataSelectionAtPoint:center].index, points.count-1);
+        }
+    }
+}
+
+/// A narrow joining arc must keep its own color and hit region near the three-pixel crossover.
+- (void)testProportionalRingPreservesSmallestSegmentAndClosingBoundary {
+    JHRingChart *ring = [[JHRingChart alloc] initWithFrame:CGRectMake(0,0,300,300)];
+    ring.contentScaleFactor = 3;
+    ring.animationDuration = 0;
+    ring.holeRadiusRatio = 1.0/3;
+    ring.segmentSpacingDegrees = 0;
+    ring.backgroundColor = UIColor.greenColor;
+    ring.labelPosition = JHRingChartLabelPositionHidden;
+    ring.fillColorArray = @[UIColor.redColor, UIColor.blueColor];
+    for (NSNumber *weight in @[@3,@4]) {
+        ring.valueDataArr = @[weight,@996];
+        [ring showAnimation];
+        CGFloat mid = M_PI * weight.doubleValue / (996 + weight.doubleValue);
+        CGPoint point = CGPointMake(150 + 100*sin(mid),150 - 100*cos(mid));
+        XCTAssertGreaterThan(PixelInChartLayerAtScale(ring.layer,point,3).red,245);
+        XCTAssertEqual([ring dataSelectionAtPoint:point].index,0u);
+        XCTAssertLessThan(PixelInChartLayerAtScale(ring.layer,CGPointMake(150,50),3).green,4);
+        XCTAssertNil([ring dataSelectionAtPoint:ring.chartOrigin]);
+    }
+}
+
+/// Multiple horizontal thresholds share the original reference projection. Offscreen events must disappear when zoomed.
+- (void)testLineGuidesScaleFilterAndFollowTheContinuousDomain {
+    JHLineChart *line = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,390,240)];
+    line.animationDuration = 0;
+    line.showsAxes = line.hasPoint = line.showValueLeadingLine = line.showPointDescription = NO;
+    line.xValues = @[@0,@10,@20,@40,@100];
+    line.enablesViewportInteraction = YES;
+    line.valueArr = @[@[@1,@2,@1,@2,@1]];
+    line.referenceLineValue = @40;
+    [line showAnimation];
+    NSData *legacy = UIImagePNGRepresentation([line chartImageWithScale:2]);
+    JHLineChartGuide *threshold = [JHLineChartGuide horizontalAtValue:40 title:nil color:UIColor.redColor];
+    line.referenceLineValue = nil;
+    line.guides = @[threshold];
+    [line showAnimation];
+    XCTAssertGreaterThanOrEqual([line.yLineDataArr.lastObject doubleValue],40);
+    XCTAssertEqualObjects(legacy,UIImagePNGRepresentation([line chartImageWithScale:2]));
+    line.guides = @[threshold, [JHLineChartGuide verticalAtIndex:1 title:@"Event" color:UIColor.blueColor],
+                   [JHLineChartGuide verticalAtIndex:100 title:nil color:UIColor.blueColor]];
+    [line showAnimation];
+    XCTAssertFalse([legacy isEqual:UIImagePNGRepresentation([line chartImageWithScale:2])]);
+    XCTAssertTrue([line setViewportFromFraction:0.3 toFraction:1]);
+    NSData *afterPan = UIImagePNGRepresentation([line chartImageWithScale:2]);
+    line.guides = @[threshold];
+    [line setNeedsDisplay];
+    XCTAssertEqualObjects(afterPan,UIImagePNGRepresentation([line chartImageWithScale:2]));
+    line.yLineDataArr = @[@0,@10];
+    line.guides = @[threshold];
+    [line showAnimation];
+    NSData *explicitAxis = UIImagePNGRepresentation([line chartImageWithScale:2]);
+    line.guides = @[];
+    [line showAnimation];
+    XCTAssertEqualObjects(explicitAxis,UIImagePNGRepresentation([line chartImageWithScale:2]));
+}
+
+/// Caller-owned mutable numeric strings and labels must not mutate the active snapshot on the next layout.
+- (void)testLineSnapshotFreezesMutableStringsAndNestedArrays {
+    JHLineChart *chart = [[JHLineChart alloc] initWithFrame:CGRectMake(0,0,320,200)];
+    chart.animationDuration = 0;
+    NSMutableString *label = [@"Tuesday" mutableCopy];
+    NSMutableString *number = [@"17" mutableCopy];
+    NSMutableArray *values = [@[@2,number,@7] mutableCopy];
+    chart.xLineDataArr = @[@"Monday",label,@"Wednesday"];
+    chart.valueArr = @[values];
+    [chart showAnimation];
+    [label setString:@"Changed"];
+    [number setString:@"5"];
+    [values removeLastObject];
+    chart.frame = CGRectMake(0,0,420,230);
+    [chart layoutIfNeeded];
+    XCTAssertEqualObjects([chart valueForKey:@"xLabels"][1], @"Tuesday");
+    XCTAssertEqualObjects([[chart valueForKey:@"submittedLeftSeries"] firstObject], (@[@2,@"17",@7]));
+}
+
+/// Single-axis zoom keeps hit testing in the same category and lets UIKit continue handling both-axis zoom.
+- (void)testViewportSingleAxisReflowsAroundAnchorAndResets {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0,0,240,160)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.animationDuration = 0;
+    chart.showsColorScale = NO;
+    chart.values = @[@[@1,@2],@[@3,@4]];
+    JHChartViewportView *viewport = [[JHChartViewportView alloc] initWithChart:chart];
+    [chart showAnimation];
+    CGPoint anchor = CGPointMake(74,62);
+    for (NSNumber *axis in @[@(JHChartZoomAxisHorizontal),@(JHChartZoomAxisVertical)]) {
+        viewport.zoomAxis = axis.integerValue;
+        BOOL horizontal = axis.integerValue == JHChartZoomAxisHorizontal;
+        XCTAssertTrue([viewport setZoomScale:2 anchoredAtPoint:anchor animated:NO]);
+        XCTAssertEqual(viewport.zoomScale,2);
+        XCTAssertEqual(chart.bounds.size.width, horizontal ? 480 : 240);
+        XCTAssertEqual(chart.bounds.size.height, horizontal ? 160 : 320);
+        XCTAssertEqualWithAccuracy(viewport.contentOffset.x,horizontal ? anchor.x : 0,0.01);
+        XCTAssertEqualWithAccuracy(viewport.contentOffset.y,horizontal ? 0 : anchor.y,0.01);
+        CGPoint local = [viewport convertPoint:anchor toView:chart];
+        XCTAssertEqualObjects([chart dataSelectionAtPoint:local].readings[@"Value"], @1);
+        viewport.maximumZoomScale = 1.5;
+        [viewport layoutIfNeeded];
+        XCTAssertEqual(viewport.zoomScale,1.5);
+        XCTAssertEqual(chart.bounds.size.width,horizontal ? 360 : 240);
+        XCTAssertEqual(chart.bounds.size.height,horizontal ? 160 : 240);
+        viewport.maximumZoomScale = 4;
+    }
+    viewport.zoomAxis = JHChartZoomAxisBoth;
+    XCTAssertEqual(viewport.zoomScale,1);
+    XCTAssertTrue(CGPointEqualToPoint(viewport.contentOffset,CGPointZero));
+    XCTAssertTrue([viewport setZoomScale:2 anchoredAtPoint:anchor animated:NO]);
+    XCTAssertEqualWithAccuracy(viewport.zoomScale,2,0.01);
+    XCTAssertTrue(CGSizeEqualToSize(chart.bounds.size,CGSizeMake(240,160)));
+}
+
+/// Changing label orientation must discard cached axis views without discarding their data.
+- (void)testRadarAxisLabelsRotateHideAndRestore {
+    JHRadarChart *chart = [[JHRadarChart alloc] initWithFrame:CGRectMake(0,0,340,260)];
+    chart.animationDuration = 0;
+    chart.valueDescArray = @[@"Speed",@"Storage",@"Memory",@"Power",@"Battery",@"Size"];
+    chart.valueDataArray = @[@[@20,@40,@30,@60,@50,@75]];
+    chart.showsAxisValuesOnTap = YES;
+    chart.labelStyle = JHRadarChartLabelStyleTangent;
+    [chart showAnimation];
+    NSArray<UILabel *> *labels = SubviewsOfClass(chart,UILabel.class);
+    XCTAssertEqual(labels.count,6u);
+    XCTAssertFalse(CGAffineTransformIsIdentity(labels[1].transform));
+    for (UILabel *label in labels) {
+        XCTAssertGreaterThanOrEqual(label.transform.a,-0.001);
+        XCTAssertTrue(CGRectContainsRect(CGRectInset(chart.bounds,-0.1,-0.1),label.frame));
+        XCTAssertEqual(label.gestureRecognizers.count,1u);
+    }
+    chart.labelStyle = JHRadarChartLabelStyleHidden;
+    [chart showAnimation];
+    XCTAssertEqual(SubviewsOfClass(chart,UILabel.class).count,0u);
+    XCTAssertGreaterThan([[chart valueForKey:@"seriesLayers"] count],0u);
+    chart.labelStyle = JHRadarChartLabelStyleHorizontal;
+    [chart showAnimation];
+    labels = SubviewsOfClass(chart,UILabel.class);
+    XCTAssertEqual(labels.count,6u);
+    XCTAssertTrue(CGAffineTransformIsIdentity(labels[1].transform));
+}
+
+/// An animated reading should settle on its latest target when the view is detached or reused.
+- (void)testOverlayCounterTracksLatestTargetAndStopsOnDetach {
+    JHChartCounterLabel *label = [[JHChartCounterLabel alloc] initWithFrame:CGRectMake(0,0,96,30)];
+    label.valueFormatter = ^NSString *(double n) { return [NSString stringWithFormat:@"%.1f%%", n]; };
+    [label displayValue:15.5 duration:10];
+    XCTAssertEqualObjects(label.text, @"15.5%");
+    UIWindow *window = UIApplication.sharedApplication.delegate.window;
+    [window addSubview:label];
+    [label displayValue:85 duration:10];
+    if (UIView.areAnimationsEnabled && !UIAccessibilityIsReduceMotionEnabled()) {
+        XCTAssertEqual(label.displayedValue, 15.5);
+        XCTAssertNotNil([label valueForKey:@"clock"]);
+    }
+    [label displayValue:-2 duration:10];
+    [label removeFromSuperview];
+    XCTAssertNil([label valueForKey:@"clock"]);
+    XCTAssertEqual(label.displayedValue, -2);
+    XCTAssertEqualObjects(label.text, @"-2.0%");
+    [label displayValue:NAN duration:0];
+    XCTAssertEqual(label.displayedValue, -2);
+    [label displayValue:3 duration:0];
+    XCTAssertEqualObjects(label.text, @"3.0%");
+}
+
+/// Explicit reveals keep the complete model for export and leave caller-owned masks alone.
+- (void)testDirectionalRevealProtectsTheModelAndCallerMask {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0,0,210,120)];
+    chart.animationDuration = 0;
+    chart.values = @[@[@1, @2], @[@3, @4]];
+    [chart showAnimation];
+    XCTAssertFalse([chart revealWithHorizontalDuration:0 verticalDuration:0]);
+    XCTAssertFalse([chart revealWithHorizontalDuration:-1 verticalDuration:2]);
+    [UIView performWithoutAnimation:^{
+        XCTAssertFalse([chart revealWithHorizontalDuration:1 verticalDuration:1]);
+    }];
+    CALayer *custom = [CALayer layer];
+    chart.layer.mask = custom;
+    XCTAssertFalse([chart revealWithHorizontalDuration:1 verticalDuration:2]);
+    XCTAssertEqual(chart.layer.mask, custom);
+    chart.layer.mask = nil;
+    BOOL active = [chart revealWithHorizontalDuration:3 verticalDuration:5];
+    XCTAssertEqual(active, UIView.areAnimationsEnabled && !UIAccessibilityIsReduceMotionEnabled());
+    if (!active) return;
+    CALayer *mask = chart.layer.mask;
+    XCTAssertTrue(CGRectEqualToRect(mask.frame, chart.bounds));
+    XCTAssertEqual([mask animationForKey:@"bounds.size.width"].duration, 3);
+    XCTAssertEqual([mask animationForKey:@"bounds.size.height"].duration, 5);
+    XCTAssertNotNil([chart chartImageWithScale:1]);
+    [chart showAnimation];
+    XCTAssertNil(chart.layer.mask);
+    XCTAssertTrue([chart revealWithHorizontalDuration:5 verticalDuration:0]);
+    XCTAssertNil([chart.layer.mask animationForKey:@"bounds.size.height"]);
+    chart.bounds = CGRectMake(0,0,250,140);
+    [chart layoutIfNeeded];
+    XCTAssertNil(chart.layer.mask);
+    XCTAssertTrue([chart revealWithHorizontalDuration:0 verticalDuration:5]);
+    chart.layer.mask = custom;
+    [chart clear];
+    XCTAssertEqual(chart.layer.mask, custom);
+}
+
+/// Compare compact and annotated candle bodies with the same prices, including a flat candle.
+- (void)testCompactCandlesPreserveWicksBodiesAndPartialRedraws {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0,0,300,200)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.animationDuration = 0;
+    chart.showsAxes = NO;
+    chart.showsVolume = NO;
+    chart.risingColor = UIColor.blueColor;
+    chart.fallingColor = UIColor.redColor;
+    chart.flatColor = UIColor.greenColor;
+    NSMutableArray *samples = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 3; i++) {
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:100 + i];
+        [samples addObject:[[JHFinancialSample alloc] initWithDate:date open:5 high:10 low:0
+                                                              close:i == 0 ? 8 : (i == 1 ? 2 : 5) volume:10]];
+    }
+    chart.samples = samples;
+    [chart showAnimation];
+    for (NSUInteger pass = 0; pass < 2; pass++) {
+        if (pass) chart.eventHandler = ^(JHChart *sender, JHChartEvent *event) {};
+        [chart chartImageWithScale:2];
+        CGRect plot = [chart plotRect];
+        for (NSUInteger i = 0; i < 3; i++) {
+            CGFloat x = CGRectGetMinX(plot) + (i + 0.5) * plot.size.width / 3;
+            CGFloat mid = (5 + ((JHFinancialSample *)samples[i]).close) / 2;
+            for (NSValue *location in @[
+                [NSValue valueWithCGPoint:CGPointMake(x + 4,[chart priceY:mid plot:plot])],
+                [NSValue valueWithCGPoint:CGPointMake(x,[chart priceY:9 plot:plot])]]) {
+                ChartPixel pixel = PixelInChartLayerAtScale(chart.layer,location.CGPointValue,2);
+                XCTAssertGreaterThan(i == 0 ? pixel.blue : (i == 1 ? pixel.red : pixel.green),190);
+                XCTAssertLessThan(i == 0 ? pixel.green : pixel.blue,90);
+            }
+        }
+        if (!pass) {
+            CALayer *layer = [chart valueForKey:@"priceLayer"];
+            XCTAssertEqual(layer.sublayers.count,6u);
+            [chart setNeedsDisplayInRect:CGRectMake(10,10,5,5)];
+            XCTAssertTrue(layer.needsDisplay);
+        }
+    }
+}
+
+/// An opaque triangle batch fills overlaps. Two coincident hollow marks must still leave a hole.
+- (void)testScatterCoincidentOpaqueAndHollowTriangles {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.backgroundColor = UIColor.whiteColor;
+    chart.markerColor = UIColor.blueColor;
+    chart.markerRadius = 9;
+    chart.markerShape = JHChartMarkerShapeTriangle;
+    chart.showsAxes = NO;
+    chart.animationDuration = 0;
+    NSMutableArray *points = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1024; i++) {
+        CGFloat n = i % 2 ? -4 : 4;
+        [points addObject:[NSValue valueWithCGPoint:CGPointMake(n,n)]];
+    }
+    [points addObject:[NSValue valueWithCGPoint:CGPointZero]];
+    [points addObject:[NSValue valueWithCGPoint:CGPointZero]];
+    chart.valueDataArray = points;
+    CGPoint center = CGPointMake(155,125);
+    [chart showAnimation];
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, center, 2));
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer, CGPointMake(center.x+6,center.y-6), 2));
+    chart.markerHoleRatio = 0.55;
+    [chart showAnimation];
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer, center, 2));
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer, CGPointMake(center.x,center.y+7), 2));
+    XCTAssertNotNil([chart dataSelectionAtPoint:center]);
+}
+
+/// Variable-radius bubbles keep their original area ratio and hit indexes when the bitmap changes size.
+- (void)testDenseBubbleAreaAndSampleIndexAfterUpdate {
+    JHScatterChart *chart = [[JHScatterChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
+    chart.animationDuration = 0;
+    chart.contentInsets = UIEdgeInsetsZero;
+    chart.contentScaleFactor = 3;
+    chart.showsAxes = NO;
+    chart.maxRadius = 8;
+    chart.markerColor = UIColor.blueColor;
+    NSMutableArray *points = [NSMutableArray array], *sizes = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 1000; i++) {
+        CGFloat value = i % 2 ? -1 : 1;
+        [points addObject:[NSValue valueWithCGPoint:CGPointMake(value,value)]];
+        [sizes addObject:@16];
+    }
+    [points addObject:[NSValue valueWithCGPoint:CGPointZero]];
+    [sizes addObject:@4];
+    chart.valueDataArray = points;
+    chart.bubbleSizeArray = sizes;
+    [chart showAnimation];
+    CGPoint center = CGPointMake(155,125);
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer,CGPointMake(center.x+3,center.y),3));
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer,CGPointMake(center.x+5,center.y),3));
+    XCTAssertEqual([chart dataSelectionAtPoint:center].index,1000u);
+    sizes[1000] = @16;
+    chart.bubbleSizeArray = sizes;
+    [chart showAnimation];
+    XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer,CGPointMake(center.x+5,center.y),3));
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer,CGPointMake(center.x+9,center.y),3));
+}
+
+/// A zero-size SwiftUI host keeps the data without constructing invisible bars or losing the first layout.
+- (void)testDeferredCompactColumnsAndVisibleTotals {
+    for (NSNumber *orientation in @[@(JHColumnChartOrientationVertical),@(JHColumnChartOrientationHorizontal)]) {
+        JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectZero];
+        chart.animationDuration = 0;
+        chart.needXandYLine = NO;
+        chart.orientation = orientation.integerValue;
+        chart.columnWidth = 22;
+        chart.typeSpace = 6;
+        chart.valueLabelFormatter = ^NSString *(double value) { return [NSString stringWithFormat:@"%.0f", value]; };
+        chart.valueArr = @[@[@8],@[@3],@[@7]];
+        [chart showAnimation];
+        UIScrollView *scroll = SubviewsOfClass(chart,UIScrollView.class).firstObject;
+        XCTAssertEqual(SubviewsOfClass(scroll,JHColumnItem.class).count,0u);
+        chart.valueArr = @[@[@42]];
+        chart.bounds = CGRectMake(0,0,260,170);
+        [chart layoutIfNeeded];
+        NSMutableArray *captions = [NSMutableArray array];
+        for (CALayer *layer in scroll.layer.sublayers) {
+            if ([layer isKindOfClass:CATextLayer.class]) [captions addObject:((CATextLayer *)layer).string];
+        }
+        XCTAssertTrue([captions containsObject:@"8"]);
+        XCTAssertTrue([captions containsObject:@"3"]);
+        XCTAssertTrue([captions containsObject:@"7"]);
+        XCTAssertFalse([captions containsObject:@"42"]);
+        if (chart.orientation == JHColumnChartOrientationVertical) {
+            XCTAssertEqual(SubviewsOfClass(scroll,JHColumnItem.class).count,0u);
+            chart.delegate = self;
+            [chart layoutIfNeeded];
+            XCTAssertEqual(SubviewsOfClass(scroll,JHColumnItem.class).count,3u);
+        }
+    }
+}
+
+/// A margin change must reposition cached labels and data points in the same submission.
+- (void)testRadarLabelMarginReprojectsGridAndSeries {
+    JHRadarChart *chart = [[JHRadarChart alloc] initWithFrame:CGRectMake(0,0,320,300)];
+    chart.valueDescArray = @[@"N",@"E",@"S",@"W"];
+    chart.valueDataArray = @[@[@100,@100,@100,@100]];
+    [chart showAnimation];
+    CALayer *grid = [chart valueForKey:@"gridLayers"][0];
+    XCTAssertEqualWithAccuracy([[chart valueForKey:@"chartRadius"] doubleValue], 100, 0.01);
+    chart.labelMargin = 16;
+    [chart showAnimation];
+    XCTAssertNil(grid.superlayer);
+    CAShapeLayer *series = [[chart valueForKey:@"seriesLayers"] firstObject];
+    XCTAssertEqualWithAccuracy(CGPathGetBoundingBox(series.path).size.width, 268, 0.01);
+    chart.labelMargin = -10;
+    XCTAssertEqual(chart.labelMargin, 0);
+    chart.labelMargin = NAN;
+    XCTAssertEqual(chart.labelMargin, 50);
+    chart.labelMargin = 500;
+    [chart showAnimation];
+    XCTAssertEqualWithAccuracy([[chart valueForKey:@"chartRadius"] doubleValue], 75, 0.01);
+    chart.labelStyle = JHRadarChartLabelStyleHidden;
+    [chart showAnimation];
+    XCTAssertEqualWithAccuracy([[chart valueForKey:@"chartRadius"] doubleValue], 148, 0.01);
+}
+
+/// A static overlay with a custom line width must match the scrollable chart and the documented default.
+- (void)testColumnOverlayWidthControlsVisibleStroke {
+    JHColumnChart *chart = [[JHColumnChart alloc] initWithFrame:CGRectMake(0,0,320,240)];
+    chart.animationDuration = 0;
+    chart.isShowLineChart = YES;
+    chart.needXandYLine = NO;
+    chart.showsValueLabels = NO;
+    chart.showsLineMarkers = NO;
+    chart.lineChartPathColor = UIColor.blueColor;
+    chart.columnBGcolorsArr = @[UIColor.redColor];
+    chart.valueArr = @[@[@10],@[@10],@[@10]];
+    chart.lineValueArray = @[@5,@5,@5];
+    XCTAssertEqual(chart.lineChartPathWidth,2.5);
+    chart.lineChartPathWidth = 12;
+    [chart showAnimation];
+    CGPoint point = [[[chart valueForKey:@"drawLineValue"] objectAtIndex:1] CGPointValue];
+    CGPoint edge = CGPointMake(point.x,point.y+4);
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer,edge));
+    chart.lineChartPathWidth = NAN;
+    XCTAssertEqual(chart.lineChartPathWidth,2.5);
+    [chart showAnimation];
+    XCTAssertTrue(LayerDrawsBlueAtPoint(chart.layer,point));
+    XCTAssertFalse(LayerDrawsBlueAtPoint(chart.layer,edge));
+    chart.lineChartPathWidth = -2;
+    XCTAssertEqual(chart.lineChartPathWidth,2.5);
+}
+
+/// A clipped wick spans the visible band without painting the offscreen body or the chart margins.
+- (void)testCompactPriceWickClipsAtBothEndsOfManualRange {
+    JHFinancialChart *chart = [[JHFinancialChart alloc] initWithFrame:CGRectMake(0,0,300,200)];
+    chart.contentInsets = UIEdgeInsetsMake(16,16,16,16);
+    chart.animationDuration = 0;
+    chart.showsAxes = NO;
+    chart.showsVolume = NO;
+    chart.showsLatestPrice = NO;
+    chart.flatColor = UIColor.blueColor;
+    chart.samples = @[[[JHFinancialSample alloc] initWithDate:[NSDate dateWithTimeIntervalSince1970:1]
+                                                        open:1 high:10 low:0 close:1 volume:0]];
+    [chart showAnimation];
+    XCTAssertTrue([chart setPriceRangeFrom:3 to:7]);
+    [chart chartImageWithScale:2];
+    CGRect plot = [chart plotRect];
+    CGFloat x = CGRectGetMidX(plot);
+    for (NSNumber *level in @[@3.1,@5,@6.9]) {
+        CGFloat y = [chart priceY:level.doubleValue plot:plot];
+        XCTAssertTrue(LayerDrawsBlueAtScale(chart.layer,CGPointMake(x,y),2));
+        XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer,CGPointMake(x+3,y),2));
+    }
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer,CGPointMake(x,8),2));
+    XCTAssertFalse(LayerDrawsBlueAtScale(chart.layer,CGPointMake(x,192),2));
+}
 @end

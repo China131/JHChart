@@ -2,6 +2,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NS_ENUM(NSInteger, JHChartZoomAxis) {
+    JHChartZoomAxisBoth,
+    JHChartZoomAxisHorizontal,
+    JHChartZoomAxisVertical
+};
+
 /// Optional viewport for charts that need sheet-like scrolling and pinch zoom.
 /// The contained chart keeps its normal API, gestures, and local coordinate space.
 @interface JHChartViewportView : UIView
@@ -9,6 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, readonly) JHChart *chart;
 /// Unzoomed size in points. A zero component fits the corresponding viewport dimension.
 @property (nonatomic) CGSize chartSize;
+/// Both axes magnify the canvas. One axis reflows the chart along that dimension, preserving font sizes.
+/// Changing the axis resets zoom and scrolling to the initial position.
+@property (nonatomic) JHChartZoomAxis zoomAxis;
 /// Allowed scale is 1 through maximumZoomScale. Defaults to 4.
 @property (nonatomic) CGFloat maximumZoomScale;
 @property (nonatomic, readonly) CGFloat zoomScale;

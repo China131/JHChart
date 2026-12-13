@@ -96,6 +96,8 @@ typedef void (^JHFinancialHistoryCompletion)(NSArray<JHFinancialSample *> * _Nul
 
 /// Use the UIKit view and quote update methods on the main thread. The history completion can run on any thread.
 @interface JHFinancialChart : JHChart
+/// Draw axis lines, ticks and their labels. Defaults to YES. Set before showAnimation.
+@property (nonatomic) BOOL showsAxes;
 /// Follow an exact candle opening time and price when history is prepended.
 - (JHChartOverlay *)addOverlayView:(UIView *)view date:(NSDate *)date price:(double)price;
 

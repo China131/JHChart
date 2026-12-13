@@ -8,6 +8,18 @@ Use [custom overlays](chart-overlays.md) to pin a control, follow an input mark 
 
 [Readout formatting, loading and empty states, and export](extended-charts.md#export-and-presentation) work with the shared chart API. [Parallel coordinates](extended-charts.md#multivariate-data) also support filtering a dimension by range.
 
+## Directional reveal
+
+To reveal a chart from the lower left, submit the data and set a duration in seconds for each direction. Zero keeps that dimension fully visible.
+
+```objc
+chart.animationDuration = 0;
+[chart showAnimation];
+[chart revealWithHorizontalDuration:0.5 verticalDuration:0.25];
+```
+
+This optional animation masks the whole view, including overlays. It leaves geometry, export and hit testing unchanged. The method returns `NO` when the chart already has a custom mask, the bounds are empty, animations are disabled, Reduce Motion is active or the durations are invalid or both zero. A new submission, a size change or `clear` ends the reveal.
+
 ## Tap and long-press readout
 
 Charts with the shared readout support `dataInspectionEnabled`. Set it to `YES` to enable tap and long-press inspection. Move an active long press across the plot to inspect additional elements. A miss clears the previous readout. The optional `dataSelectionHandler` runs when a different element is selected.
@@ -41,12 +53,21 @@ viewport.maximumZoomScale = 4;
 [heatmap showAnimation];
 ```
 
+The default `JHChartZoomAxisBoth` magnifies the canvas. For a wider timeline or taller heatmap, set `viewport.zoomAxis` to `JHChartZoomAxisHorizontal` or `JHChartZoomAxisVertical`. A directional zoom changes the chart's layout along that axis and keeps fonts and overlay controls at their normal size. Changing the axis resets the previous zoom. Pinch, or pass a point in the wrapper's coordinate space to `setZoomScale:anchoredAtPoint:animated:`.
+
+```objc
+viewport.zoomAxis = JHChartZoomAxisHorizontal;
+CGPoint center = CGPointMake(CGRectGetMidX(viewport.bounds), CGRectGetMidY(viewport.bounds));
+[viewport setZoomScale:2 anchoredAtPoint:center animated:NO];
+```
+
 Call `resetViewportAnimated:` to return to the original scale and scroll position.
 
 ## Support by chart
 
 | Chart | Data interaction and navigation | Animation |
 | --- | --- | --- |
+| Combined series | Tap to read a category and the original series index. Filter series with `hiddenSeriesIndexes`. | Fade in |
 | Line, step, and stacked area | Tap, drag to inspect with a long press, range selection, horizontal pan and pinch with `enablesViewportInteraction`. Negative X layouts support inspection. | Stroke reveal |
 | Order book depth | Uses the line chart's inspection, pan, and pinch options. | Stroke reveal |
 | Column, horizontal bar, and column with line | Bar and overlay selection, category scrolling, optional pinch with `enablesCategoryZoom`. | Bar growth and overlay reveal |

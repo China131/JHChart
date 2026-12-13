@@ -2,6 +2,15 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// An optional numeric overlay for a progress ring, gauge or any other chart.
+/// Set a formatter before the first update. The default displays whole numbers.
+@interface JHChartCounterLabel : UILabel
+@property (nonatomic, copy, nullable) NSString *(^valueFormatter)(double value);
+@property (nonatomic, readonly) double displayedValue;
+/// Start from the currently visible number. A zero duration updates the label immediately.
+- (void)displayValue:(double)value duration:(NSTimeInterval)duration;
+@end
+
 /// Fixed positions use the visible chart, including when it is inside a JHChartViewportView.
 typedef NS_ENUM(NSInteger, JHChartPosition) {
     JHChartPositionTopLeft, JHChartPositionTopCenter, JHChartPositionTopRight,

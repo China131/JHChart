@@ -70,22 +70,19 @@ private struct TrendExample: View {
 }
 
 @available(iOS 13.0, *)
-private struct TrendChart: UIViewRepresentable {
+private struct TrendChart: View {
     var batch: Int
     var debugEnabled: Bool
     var selected: (UInt, Double) -> Void
 
-    final class Coordinator {
-        var currentBatch: Int?
-    }
-
-    /// Tracks which data set the UIKit view has already rendered.
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
+    /// Use the batch as a revision key so feedback text does not reset the selected sample.
+    var body: some View {
+        JHChartView(batch, make: makeChart, bind: bindChart, cleanup: { $0.selectionHandler = nil },
+                    update: loadSamples)
     }
 
     /// Builds the view once and configures its visual and accessibility settings.
-    func makeUIView(context: Context) -> JHLineChart {
+    private func makeChart() -> JHLineChart {
         let chart = JHLineChart(frame: .zero)
         chart.animationDuration = 0
         chart.enablesViewportInteraction = true
@@ -121,13 +118,15 @@ private struct TrendChart: UIViewRepresentable {
     }
 
     /// Synchronizes state and selection without refreshing for unrelated SwiftUI updates.
-    func updateUIView(_ chart: JHLineChart, context: Context) {
+    private func bindChart(_ chart: JHLineChart) {
         chart.debugEnabled = debugEnabled
         chart.selectionHandler = { _, _, index, value in
             selected(index, value)
         }
-        guard context.coordinator.currentBatch != batch else { return }
-        context.coordinator.currentBatch = batch
+    }
+
+    /// Generate an irregular time series only for the selected batch.
+    private func loadSamples(_ chart: JHLineChart, batch: Int) {
         let beginning = Date(timeIntervalSince1970: 1_735_689_600)
         chart.xValues = (0..<500).map { index in
             beginning.addingTimeInterval(Double(index * 60 + index * index % 45))
@@ -140,11 +139,5 @@ private struct TrendChart: UIViewRepresentable {
         }
         chart.valueArr = [samples]
         chart.chartAccessibilitySummary = "Five hundred irregularly spaced latency samples."
-        chart.showAnimation()
-    }
-
-    /// Disconnects state updates when SwiftUI removes the view.
-    static func dismantleUIView(_ chart: JHLineChart, coordinator: Coordinator) {
-        chart.selectionHandler = nil
     }
 }

@@ -55,7 +55,7 @@ static BOOL JHBadgeVisible(UIView *view, JHChart *chart) {
 - (void)testCatalogBindings {
     NSMutableSet *classes = [NSMutableSet set];
     NSUInteger count = 0;
-    for (NSInteger index = 0; index < 72; index++) @autoreleasepool {
+    for (NSInteger index = 0; index < 78; index++) @autoreleasepool {
         JHChart *chart = [self example:index];
         NSArray *plots = _demo.trendOverview ? @[_demo.trendOverview,_demo.trendDetail] : @[chart];
         for (JHChart *plot in plots) {
@@ -64,8 +64,8 @@ static BOOL JHBadgeVisible(UIView *view, JHChart *chart) {
             [self checkBindings:plot index:index];
         }
     }
-    XCTAssertEqual(count,73u);
-    XCTAssertEqual(classes.count,40u);
+    XCTAssertEqual(count,79u);
+    XCTAssertEqual(classes.count,41u);
 }
 
 /// A provider's first visible mark should also work as an individual persistent anchor.
@@ -905,5 +905,24 @@ static BOOL JHBadgeVisible(UIView *view, JHChart *chart) {
     XCTAssertEqual(merged,1u);
     XCTAssertEqualWithAccuracy(selected.value,6,0.001);
     XCTAssertEqualWithAccuracy(CGRectGetMidY(selected.frame),155,0.5);
+}
+
+/// Directional zoom adjusts layout dimensions without stretching fixed viewport controls.
+- (void)testSingleAxisViewportKeepsOverlayAtNativeSize {
+    JHHeatmapChart *chart = [[JHHeatmapChart alloc] initWithFrame:CGRectMake(0,0,320,200)];
+    chart.values = @[@[@1,@2,@3,@4],@[@5,@6,@7,@8]];
+    chart.animationDuration = 0;
+    JHChartViewportView *viewport = [[JHChartViewportView alloc] initWithChart:chart];
+    viewport.zoomAxis = JHChartZoomAxisHorizontal;
+    JHChartOverlay *badge = [chart addOverlayView:JHBadge() position:JHChartPositionTopRight];
+    [chart showAnimation];
+    XCTAssertTrue([viewport setZoomScale:2 anchoredAtPoint:CGPointMake(100,80) animated:NO]);
+    [viewport layoutIfNeeded];
+    CGRect frame = JHBadgeRect(badge.view, viewport);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxX(frame),320,0.5);
+    XCTAssertEqualWithAccuracy(frame.size.width,12,0.5);
+    [viewport resetViewportAnimated:NO];
+    [viewport layoutIfNeeded];
+    XCTAssertTrue(CGSizeEqualToSize(viewport.bounds.size,chart.bounds.size));
 }
 @end
